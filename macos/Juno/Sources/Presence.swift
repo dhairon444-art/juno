@@ -32,8 +32,8 @@ struct PresenceView: View {
     private var moving: Bool { state != .idle && state != .paused }
 
     var body: some View {
-        // 30 fps at rest, the display rate while anything moves.
-        TimelineView(.animation(minimumInterval: moving ? nil : 1.0 / 30, paused: false)) { tl in
+        // Stop the display clock at rest and under Reduce Motion.
+        TimelineView(.animation(minimumInterval: nil, paused: !moving || reduceMotion)) { tl in
             Canvas { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 let raw = state == .listening || state == .hearing ? meter.mic : state == .speaking ? meter.out : 0

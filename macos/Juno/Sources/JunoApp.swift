@@ -27,6 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        if UserDefaults.standard.bool(forKey: "JunoIslandPreview") {
+            // Isolated UI review: no engine, sync, tracking, windows or permission requests.
+            web.loadDemo(UserDefaults.standard.string(forKey: "JunoDemo") ?? "speaking")
+            island = IslandController(web: web, prefs: prefs, open: {})
+            island?.demo = true
+            island?.refresh()
+            return
+        }
         installSignalHandlers()
         AppearanceMode.apply()
         IconArt.applyDockIcon()

@@ -1,0 +1,21 @@
+# Notch island
+
+The compact island uses the notched display's safe-area height and auxiliary menu-bar areas. It widens within the menu bar, with the live voice line on the left and Juno on the right. At rest its window is hidden.
+
+Hover over the physical notch for 180 ms, or click it, to open the panel. Leaving the panel collapses it after 350 ms, including when the type field was focused. Confirmations wait in the compact island until opened. Opening the panel never makes it key; clicking its type field can accept keyboard input without activating Juno.
+
+The pure-black outline includes inverse shoulder curves and rounded bottom corners. It deliberately bypasses the window-wide AMOLED background modifier, which otherwise paints an opaque rectangle behind its transparent corners. Expansion takes 450 ms; Reduce Motion skips the window animation. The voice line uses the display clock while active and pauses at rest or under Reduce Motion.
+
+For an isolated UI preview, build without accessing the local signing key:
+
+```sh
+JUNO_SIGN_IDENTITY=- ./macos/Juno/build.sh
+JUNO_HOME=/tmp/juno-island-home macos/Juno/build/Juno.app/Contents/MacOS/Juno \
+  -JunoVault /tmp/juno-island-vault \
+  -JunoIslandPreview YES -JunoDemo speaking \
+  -JunoIslandMode expanded -junoShowInDock NO -junoBackground amoled
+```
+
+Use `idle`, `compact`, or `expanded` for `JunoIslandMode`. Omit that argument to exercise normal hover behaviour. The preview creates no main window and starts no models, check-ins, sync or screen tracking. It requests no microphone, Calendar, Reminders or screen permission. Forced preview states deliberately bypass full-screen hiding to allow screenshots; ordinary operation retains it. Use a notched display.
+
+Do not install the preview or quit another running copy of Juno. A running installed copy may still show its old overlay in preview screenshots.

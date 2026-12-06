@@ -1,0 +1,43 @@
+{
+  "idle": {
+    "frontPID": 12658,
+    "previewPID": 23389,
+    "windows": [],
+    "frontBefore": 12658,
+    "cpu": "0.1"
+  },
+  "compact": {
+    "frontPID": 12658,
+    "previewPID": 23446,
+    "windows": [
+      {
+        "bounds": {
+          "Height": 50,
+          "Width": 433,
+          "X": 1063,
+          "Y": 0
+        },
+        "layer": 25
+      }
+    ],
+    "frontBefore": 12658,
+    "cpu": "9.6"
+  },
+  "expanded": {
+    "frontPID": 12658,
+    "previewPID": 23505,
+    "windows": [
+      {
+        "bounds": {
+          "Height": 178,
+          "Width": 433,
+          "X": 1063,
+          "Y": 0
+        },
+        "layer": 25
+      }
+    ],
+    "frontBefore": 12658,
+    "cpu": "11.8"
+  }
+}

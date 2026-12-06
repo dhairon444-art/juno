@@ -3,6 +3,7 @@
 #   ./build.sh            -> builds macos/Juno/build/Juno.app
 #   ./build.sh --install  -> also copies it to /Applications/Juno.app
 # Environment: JUNO_PYTHON (mlx-audio/mlx-lm venv; default ~/Library/Application Support/Juno/venv-smart)
+#              JUNO_SIGN_IDENTITY (- for ad hoc preview builds without Keychain access)
 #              JUNO_BUNDLE_ID (default local.personaplex.juno; macOS permissions are
 #              tied to it: a new one asks again for mic, screen, Reminders, Calendar and Automation)
 set -euo pipefail
@@ -50,11 +51,11 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 # A stable local identity keeps macOS permissions (Screen Recording, Calendar...) across rebuilds.
 # Create it once with ./make_signing_identity.sh; without it, Juno is signed ad hoc.
-IDENTITY="Juno Local Code Signing"
-if ! security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && security find-certificate -c "Air Local Code Signing" >/dev/null 2>&1; then
+IDENTITY="${JUNO_SIGN_IDENTITY:-Juno Local Code Signing}"
+if [[ -z "${JUNO_SIGN_IDENTITY:-}" ]] && ! security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && security find-certificate -c "Air Local Code Signing" >/dev/null 2>&1; then
   IDENTITY="Air Local Code Signing"   # legacy Air path - keep: the identity from before the rename, until ./make_signing_identity.sh runs
 fi
-if security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
+if [[ "$IDENTITY" != "-" ]] && security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
   echo "==> Signing ($IDENTITY)"
   codesign --force --deep --sign "$IDENTITY" "$APP"
 else

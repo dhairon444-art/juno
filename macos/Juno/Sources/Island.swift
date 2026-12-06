@@ -4,9 +4,9 @@ import SwiftUI
 
 /// The Island: Juno inside the notch, like a Dynamic Island. It is pure black and flush with the top of the
 /// screen, so it reads as part of the notch. At rest it is invisible. During a conversation it grows only
-/// SIDEWAYS within the menu bar height (the voice line on the left wing, a one-word status on the right),
+/// SIDEWAYS within the menu bar height (the voice line on the left wing, Juno on the right),
 /// never covering anything below the menu bar, and lets every click through to the menu bar. It drops down
-/// into the compact panel only when the pointer rests on the notch (or for a confirmation), and folds back
+/// into the compact panel only when the pointer rests on the notch (including a pending confirmation), and folds back
 /// when the pointer leaves. Notched displays only (the menu bar icon covers the rest); hidden over
 /// full-screen apps.
 @MainActor
@@ -33,6 +33,7 @@ final class IslandController: ObservableObject {
     private var timer: Timer?
     private var monitors: [Any] = []
     private var collapseWork: DispatchWorkItem?
+    private var hoverWork: DispatchWorkItem?
     /// -JunoIslandDemo: keep the Island visible without a live session (screenshots).
     var demo = false
 
@@ -67,45 +68,66 @@ final class IslandController: ObservableObject {
             }
             .store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-            .sink { [weak self] _ in self?.place(animated: false) }.store(in: &bag)
+            .sink { [weak self] _ in self?.refresh(); self?.place(animated: false) }.store(in: &bag)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }.store(in: &bag)
         // Pointer on the physical notch opens the panel. Watching the pointer needs no permission; the
         // island itself ignores the mouse while compact, so the menu bar keeps every click.
-        let handler: (NSEvent) -> Void = { [weak self] _ in Task { @MainActor in self?.pointerMoved() } }
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: handler) { monitors.append(g) }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved], handler: { e in handler(e); return e }) { monitors.append(l) }
+        let handler: (NSEvent) -> Void = { [weak self] e in Task { @MainActor in self?.pointerMoved(clicked: e.type == .leftMouseDown) } }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown], handler: handler) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown], handler: { e in handler(e); return e }) { monitors.append(l) }
     }
 
-    /// The physical notch on screen (bottom-left origin), a few points taller so the pointer finds it.
+    /// The physical notch on screen (bottom-left origin), from the real safe menu-bar areas.
     private func notchRect(_ s: NSScreen) -> NSRect {
         let h = s.safeAreaInsets.top
         let left = s.auxiliaryTopLeftArea?.width ?? (s.frame.width - 200) / 2
         let right = s.auxiliaryTopRightArea?.width ?? (s.frame.width - 200) / 2
-        let w = max(120, s.frame.width - left - right)
+        let w = max(1, s.frame.width - left - right)
         return NSRect(x: s.frame.minX + left, y: s.frame.maxY - h, width: w, height: h)
     }
 
-    private func pointerMoved() {
-        guard Self.enabled, let s = Self.notchedScreen, !frontIsFullScreen(s) else { return }
+    private func pointerMoved(clicked: Bool = false) {
+        guard Self.enabled, let s = Self.notchedScreen else { return }
+        updateHitTesting()
         let p = NSEvent.mouseLocation
-        if !hovering, notchRect(s).insetBy(dx: -4, dy: -2).contains(p) {
-            collapseWork?.cancel()
-            hovering = true
+        let target = notchRect(s)
+        if target.contains(p), !hovering {
+            guard hoverWork == nil, !frontIsFullScreen(s) else { return }
+            if clicked { hovering = true; return }
+            let work = DispatchWorkItem { [weak self] in
+                self?.hoverWork = nil
+                guard target.contains(NSEvent.mouseLocation) else { return }
+                self?.hovering = true
+            }
+            hoverWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+        } else if !target.contains(p) {
+            hoverWork?.cancel(); hoverWork = nil
+            if hovering, panel?.frame.contains(p) != true { pointerLeft() }
         }
+    }
+
+    private func updateHitTesting() {
+        guard let panel, let s = Self.notchedScreen else { return }
+        let p = NSEvent.mouseLocation, n = notchRect(s)
+        // Even when open, menu bar items outside the physical notch keep their clicks.
+        panel.ignoresMouseEvents = mode == .compact || (p.y >= n.minY && !n.contains(p))
     }
 
     /// The island's own content reports the pointer leaving: fold back after a moment.
     func pointerLeft() {
-        collapseWork?.cancel()
+        guard collapseWork == nil else { return }
         let w = DispatchWorkItem { [weak self] in
-            guard let self, !self.typing else { return }
+            guard let self else { return }
+            self.collapseWork = nil
+            self.typing = false
             self.hovering = false
         }
         collapseWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
     }
-    func pointerEntered() { collapseWork?.cancel() }
+    func pointerEntered() { collapseWork?.cancel(); collapseWork = nil }
 
     /// A full-screen app is in front on that display (its window covers the whole screen): stay out of the way.
     private func frontIsFullScreen(_ s: NSScreen) -> Bool {
@@ -117,24 +139,22 @@ final class IslandController: ObservableObject {
             guard (w[kCGWindowOwnerPID as String] as? pid_t) == front.processIdentifier, (w[kCGWindowLayer as String] as? Int) == 0,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
             let r = NSRect(x: b["X"] ?? 0, y: primaryH - (b["Y"] ?? 0) - (b["Height"] ?? 0), width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            return abs(r.width - s.frame.width) < 2 && abs(r.height - s.frame.height) < 2 && abs(r.minX - s.frame.minX) < 2
+            return abs(r.width - s.frame.width) < 2 && abs(r.height - s.frame.height) < 2 && abs(r.minX - s.frame.minX) < 2 && abs(r.minY - s.frame.minY) < 2
         }
     }
 
     func refresh() {
         let next: Mode
         if demo, let f = UserDefaults.standard.string(forKey: "JunoIslandMode"),
-           let m = ["compact": Mode.compact, "pill": .compact, "expanded": .expanded, "confirm": .confirm][f] {
+           let m = ["idle": Mode.hidden, "compact": Mode.compact, "pill": .compact, "expanded": .expanded, "confirm": .confirm][f] {
             next = m
         } else if !Self.enabled || Self.notchedScreen == nil {
             next = .hidden   // no notch: the menu bar icon's panel does this job
-        } else if web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) {
-            next = .confirm
         } else if Self.notchedScreen.map(frontIsFullScreen) == true {
             next = .hidden
         } else if hovering || typing {
-            next = .expanded
-        } else if web.live || unread {
+            next = web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) ? .confirm : .expanded
+        } else if web.live || web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) {
             next = .compact
         } else {
             next = .hidden   // at rest: just the notch
@@ -159,16 +179,16 @@ final class IslandController: ObservableObject {
             }
         }
         // Compact: clicks go through to the menu bar. Open: the panel takes the mouse.
-        panel?.ignoresMouseEvents = mode == .compact
         place(animated: panel?.isVisible == true)
+        updateHitTesting()
         panel?.orderFrontRegardless()
-        if mode == .confirm || typing { panel?.makeKey() }
+        // A text-field click may make this nonactivating panel key; presenting it never does.
     }
 
     /// Height of what drops below the notch.
     private var dropHeight: CGFloat {
         switch mode {
-        case .expanded: return 172
+        case .expanded: return 128
         case .confirm: return web.choice != nil && web.confirm == nil ? 76 + CGFloat(min(web.choice?.options.count ?? 0, 6)) * 30 : 132
         default: return 0
         }
@@ -178,7 +198,7 @@ final class IslandController: ObservableObject {
         switch m {
         case .hidden: return .zero
         case .compact: return CGSize(width: notch.width + 2 * Self.wing, height: notch.height)
-        case .expanded: return CGSize(width: max(440, notch.width + 2 * Self.wing), height: notch.height + 172)
+        case .expanded: return CGSize(width: max(420, notch.width + 2 * Self.wing), height: notch.height + 128)
         case .confirm: return CGSize(width: max(420, notch.width + 2 * Self.wing), height: notch.height + dropHeight)
         }
     }
@@ -198,9 +218,13 @@ final class IslandController: ObservableObject {
         p.appearance = NSAppearance(named: .darkAqua)   // always black with light ink
         let root = IslandView(controller: self, openJuno: open)
             .environmentObject(web).environmentObject(prefs)
-            .junoThemed()
+            // Window-wide AMOLED backgrounds would fill the transparent curved corners.
+            .environment(\.junoTheme, .mono)
+            .tint(.white)
             .environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: root)
+        // The native window owns the animated bounds; content must not impose its expanded minimum.
+        host.sizingOptions = []
         host.wantsLayer = true
         host.layer?.backgroundColor = .clear
         p.contentView = host
@@ -217,7 +241,7 @@ final class IslandController: ObservableObject {
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let growing = frame.width * frame.height > panel.frame.width * panel.frame.height
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = growing ? 0.38 : 0.3
+                ctx.duration = growing ? 0.45 : 0.35
                 ctx.timingFunction = growing ? CAMediaTimingFunction(controlPoints: 0.32, 1.2, 0.6, 1)
                                              : CAMediaTimingFunction(controlPoints: 0.25, 1.0, 0.35, 1)
                 ctx.allowsImplicitAnimation = true
@@ -272,7 +296,6 @@ struct IslandView: View {
 
     var body: some View {
         let l = look
-        let size = controller.size(for: controller.mode)
         Group {
             switch controller.mode {
             case .confirm:
@@ -283,34 +306,24 @@ struct IslandView: View {
                 wings(l)
             }
         }
-        .frame(width: size.width, height: size.height, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            GeometryReader { g in
+                NotchShape(radius: min(26, max(18, g.size.height * 0.17))).fill(.black)
+            }
+        }
+        .clipShape(NotchShape(radius: controller.mode == .compact ? 18 : 26))
         .onHover { inside in if inside { controller.pointerEntered() } else { controller.pointerLeft() } }
-        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.85), value: controller.mode)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: web.state)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(AssistantName.current): \(l.text)")
-    }
-
-    /// One word for the right wing.
-    private var shortStatus: String {
-        if controller.unread && !web.live { return "Reply" }
-        if web.micMuted && (web.state == .listening || web.state == .hearing) { return "Muted" }
-        switch web.state {
-        case .idle, .connecting: return AssistantName.current
-        case .listening, .hearing: return "Listening"
-        case .thinking: return "Thinking"
-        case .checking: return "Online"
-        case .working: return "Working"
-        case .speaking: return AssistantName.current
-        case .paused: return "Paused"
-        }
     }
 
     /// Compact: black wings either side of the notch, within the menu bar height.
     private func wings(_ l: (text: String, symbol: String, tint: Color)) -> some View {
         let n = controller.notch, w = IslandController.wing
         return HStack(spacing: 0) {
-            PresenceView(meter: controller.mainVisible ? AudioMeter.still : web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle,
+            PresenceView(meter: web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle,
                          form: .line, compact: true)
                 .frame(width: w - 20, height: n.height * 0.55)
                 .padding(.leading, 14).padding(.trailing, 6)
@@ -318,13 +331,12 @@ struct IslandView: View {
             HStack(spacing: 4) {
                 if controller.unread { Circle().fill(Mono.text).frame(width: 5, height: 5) }
                 IslandEye()
-                Text(shortStatus).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                Text(AssistantName.current).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(width: w - 14, alignment: .trailing)
             .padding(.trailing, 14)
         }
         .frame(width: n.width + 2 * w, height: n.height)
-        .background(NotchShape(radius: n.height * 0.42).fill(.black))
         .accessibilityHidden(true)
     }
 
@@ -334,8 +346,7 @@ struct IslandView: View {
             Color.clear.frame(height: controller.notch.height)
             content()
         }
-        .background(NotchShape(radius: 22).fill(.black))
-        .clipShape(NotchShape(radius: 22))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func choiceCard(_ ch: ChoicePrompt) -> some View {
@@ -506,23 +517,35 @@ struct IslandSettingsSection: View {
         } header: {
             Text("Island")
         } footer: {
-            Text("During a conversation the notch grows sideways within the menu bar: the voice line on the left, a one-word status on the right. Clicks still reach the menu bar. Rest the pointer on the notch for the panel: the line, the last reply, your day, talk, mute and a type field. Hidden at rest and over full-screen apps. Displays without a notch: click the menu bar icon.")
+            Text("During a conversation the notch grows sideways within the menu bar: the voice line on the left, Juno on the right. Clicks still reach the menu bar. Rest the pointer on the notch for the panel: the line, the last reply, your day, talk, mute and a type field. Hidden at rest and over full-screen apps. Displays without a notch: click the menu bar icon.")
         }
     }
 }
 
-/// The notch's own outline: square top (flush with the screen edge), rounded bottom corners.
+/// Inverse fillets at the screen edge and circular bottom corners, one continuous silhouette.
 struct NotchShape: Shape {
     var radius: CGFloat
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
     func path(in r: CGRect) -> Path {
-        let c = min(radius, r.height / 2, r.width / 2)
+        let shoulder: CGFloat = min(12, r.height / 3)
+        let left = r.minX + shoulder, right = r.maxX - shoulder
+        let c = min(radius, max(0, r.height - shoulder), (right - left) / 2)
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
         p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - c))
-        p.addQuadCurve(to: CGPoint(x: r.maxX - c, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX + c, y: r.maxY))
-        p.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - c), control: CGPoint(x: r.minX, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: right, y: r.minY + shoulder),
+                       control: CGPoint(x: right, y: r.minY))
+        p.addLine(to: CGPoint(x: right, y: r.maxY - c))
+        p.addArc(center: CGPoint(x: right - c, y: r.maxY - c), radius: c,
+                 startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: left + c, y: r.maxY))
+        p.addArc(center: CGPoint(x: left + c, y: r.maxY - c), radius: c,
+                 startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: left, y: r.minY + shoulder))
+        p.addQuadCurve(to: CGPoint(x: r.minX, y: r.minY), control: CGPoint(x: left, y: r.minY))
         p.closeSubpath()
         return p
     }
