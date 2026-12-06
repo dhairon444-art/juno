@@ -605,12 +605,13 @@ struct JunoMain {
     static func main() {
         // Before anything reads settings or files: Juno's settings and folders become Juno's (nothing deleted).
         DefaultsMigration.run()
-        let migrated = JunoPaths.migrate()
         if CommandLine.arguments.contains("-JunoMigrateOnly") {
+            let migrated = JunoPaths.migrate()
             // Test hook: run the data migration (under a test JUNO_HOME) and exit before any UI or permission prompt.
             print(migrated.joined(separator: "\n"))
             exit(0)
         }
+        JunoPaths.migrateInBackground()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

@@ -41,6 +41,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+# Keep imports from adding unsigned __pycache__ files inside the signed app bundle.
+sys.dont_write_bytecode = True
+
 from juno_common import SessionRecorder, call_app_tool, caches_dir, emit, ensure_vault, env, support_dir as _support_dir, watch_parent, write_index
 from memory import (Memory, add_review_to_note, add_summary_to_note, build_summary_prompt, merge_profile, parse_json_object,
                     transcript_of)

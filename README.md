@@ -92,11 +92,11 @@ python -m personaplex_mlx.offline \
 ### Renamed from Air
 
 Juno was called Air (with an assistant called Aria) up to v0.6. On its first launch the installed app moves
-`~/Library/Application Support/Air`, `~/Library/Logs/Air`, `~/Library/Caches/Air` and `~/Documents/Air Exports` to their Juno names and leaves an
+`~/Library/Application Support/Air`, `~/Library/Logs/Air`, `~/Library/Caches/Air` to their Juno names in background steps and leaves a
 link at each old path, so nothing is lost and older paths keep working. Settings keys and the
 Keychain entries for cloud keys are copied over; the old ones are kept. The Obsidian vault moved from
 `Obsidian vaults/Air` to `Obsidian vaults/Juno` (the vault
-location is a setting in Settings > Memory). The bundle identifier is `local.personaplex.juno` (Air's was
+location is a setting in Settings > Memory). Documents exports are not renamed automatically: iCloud/File Provider can block that operation. If `Air Exports` exists, Juno continues to use it through the legacy fallback. Filesystem migrations never hold up the startup thread, and slow steps are reported after two seconds without interrupting an in-flight rename. The bundle identifier is `local.personaplex.juno` (Air's was
 `local.personaplex.air`), so macOS asks once more for the microphone, Calendar, Reminders, Automation and, when first
 used, Screen Recording; Juno copies Air's settings from the old domain on its first launch. `JUNO_BUNDLE_ID` in
 `build.sh` sets the identifier.

@@ -56,44 +56,81 @@ enum JunoPaths {
     static var installed: Bool { Bundle.main.bundlePath.hasPrefix("/Applications/") }
     static var mayMigrate: Bool { ProcessInfo.processInfo.environment["JUNO_HOME"] != nil || installed }
 
-    /// Moves each legacy folder once and leaves a link. Returns (and logs to migration.log) what it did.
+    /// Every filesystem step runs independently off the startup thread. A slow provider cannot hold
+    /// up the UI or the other steps. Do not cancel an in-flight atomic rename between move and alias.
+    static func migrateInBackground() {
+        guard mayMigrate else { return }
+        for m in legacyMoves where m.parent != "Documents" {
+            let progress = MigrationProgress()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                if !progress.finished {
+                    FileHandle.standardError.write(Data("Juno migration: \(m.parent)/\(m.old) exceeded 2 seconds; startup continues independently.\n".utf8))
+                }
+            }
+            DispatchQueue(label: "local.personaplex.juno.migration.\(m.parent)", qos: .utility).async {
+                let lines = migrateStep(m)
+                progress.finish()
+                writeMigrationLog(lines)
+            }
+        }
+    }
+
+    private final class MigrationProgress: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        var finished: Bool { lock.lock(); defer { lock.unlock() }; return done }
+        func finish() { lock.lock(); done = true; lock.unlock() }
+    }
+
+    /// Explicit test/maintenance hook only; ordinary startup never waits for these operations.
     @discardableResult
     static func migrate() -> [String] {
         guard mayMigrate else { return ["skipped: not the installed app and no test JUNO_HOME"] }
-        var log: [String] = []
-        let fm = FileManager.default
-        for m in legacyMoves {
-            let base = home.appendingPathComponent(m.parent, isDirectory: true)
-            let old = base.appendingPathComponent(m.old, isDirectory: true)
-            let new = base.appendingPathComponent(m.new, isDirectory: true)
-            let what = "\(m.parent)/\(m.old)"
-            let oldIsLink = (try? fm.destinationOfSymbolicLink(atPath: old.path)) != nil
-            guard fm.fileExists(atPath: old.path), !oldIsLink else { continue }   // nothing to move, or already moved
-            if fm.fileExists(atPath: new.path) {
-                log.append("\(what): both old and new folders exist; left both untouched, using \(m.new)")
-                continue
-            }
-            do {
-                try fm.moveItem(at: old, to: new)
-                do {
-                    try fm.createSymbolicLink(atPath: old.path, withDestinationPath: m.new)   // relative link
-                    log.append("\(what): moved to \(m.new), left a link at the old path")
-                } catch {
-                    try? fm.moveItem(at: new, to: old)   // without the link the venv's scripts would break: undo
-                    log.append("\(what): couldn't create the link (\(error.localizedDescription)); moved back")
-                }
-            } catch {
-                log.append("\(what): couldn't move (\(error.localizedDescription))")
-            }
-        }
-        if !log.isEmpty {
-            let line = log.map { "\(Date()) \($0)" }.joined(separator: "\n") + "\n"
-            let f = support.appendingPathComponent("migration.log")
-            if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
-            else { try? line.write(to: f, atomically: true, encoding: .utf8) }
-        }
-        return log
+        let lines = legacyMoves.flatMap { migrateStep($0) }
+        writeMigrationLog(lines)
+        return lines
     }
+
+    private static func migrateStep(_ m: (parent: String, old: String, new: String)) -> [String] {
+        // Documents may be managed by iCloud/File Provider. Keep using the existing export folder;
+        // even a metadata probe or rename here can hang. No automatic migration touches Documents.
+        guard m.parent != "Documents" else {
+            return ["Documents/Air Exports: deferred; existing folder remains available through legacy fallback"]
+        }
+        let fm = FileManager.default
+        let base = home.appendingPathComponent(m.parent, isDirectory: true)
+        let old = base.appendingPathComponent(m.old, isDirectory: true)
+        let new = base.appendingPathComponent(m.new, isDirectory: true)
+        let what = "\(m.parent)/\(m.old)"
+        let oldIsLink = (try? fm.destinationOfSymbolicLink(atPath: old.path)) != nil
+        guard fm.fileExists(atPath: old.path), !oldIsLink else { return [] }
+        guard !fm.fileExists(atPath: new.path) else {
+            return ["\(what): both old and new folders exist; left both untouched, using \(m.new)"]
+        }
+        do {
+            try fm.moveItem(at: old, to: new)
+            do {
+                try fm.createSymbolicLink(atPath: old.path, withDestinationPath: m.new)
+                return ["\(what): moved to \(m.new), left a link at the old path"]
+            } catch {
+                try? fm.moveItem(at: new, to: old)
+                return ["\(what): couldn't create the link (\(error.localizedDescription)); moved back"]
+            }
+        } catch {
+            return ["\(what): couldn't move (\(error.localizedDescription))"]
+        }
+    }
+
+    private static let migrationLogLock = NSLock()
+    private static func writeMigrationLog(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        migrationLogLock.lock(); defer { migrationLogLock.unlock() }
+        let line = lines.map { "\(Date()) \($0)" }.joined(separator: "\n") + "\n"
+        let f = support.appendingPathComponent("migration.log")
+        if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? line.write(to: f, atomically: true, encoding: .utf8) }
+    }
+
 }
 
 /// Settings from before the rename: the old app's domain and key names become Juno's. The old values are
