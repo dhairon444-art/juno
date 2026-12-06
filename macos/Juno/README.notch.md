@@ -1,6 +1,6 @@
 # Notch island
 
-The compact island uses the notched display's safe-area height and auxiliary menu-bar areas. It widens within the menu bar, with the live voice line on the left and Juno on the right. At rest its window is hidden.
+The compact island uses the notched display's safe-area height and auxiliary menu-bar areas. It widens within the menu bar, with a short live voice line on the left and a fixed-size status dot on the right. The wings are symmetric and at most 44 pt each. Visible menu-extra windows reserve six points of separation; the smaller free side sets both widths. If another notch app occupies the wings, Juno keeps its compact window inside the physical notch and hides both indicators. Screen-wide menu-bar backing windows do not expose individual item bounds, so detection is best effort. At rest its window is hidden.
 
 Hover over the physical notch for 180 ms, or click it, to open the panel. Leaving the panel collapses it after 350 ms, including when the type field was focused. Confirmations wait in the compact island until opened. Opening the panel never makes it key; clicking its type field can accept keyboard input without activating Juno.
 

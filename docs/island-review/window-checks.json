@@ -1,31 +1,31 @@
 {
   "idle": {
     "frontPID": 12658,
-    "previewPID": 23389,
+    "previewPID": 27218,
     "windows": [],
     "frontBefore": 12658,
-    "cpu": "0.1"
+    "cpu": "0.0"
   },
   "compact": {
     "frontPID": 12658,
-    "previewPID": 23446,
+    "previewPID": 27270,
     "windows": [
       {
         "bounds": {
           "Height": 50,
-          "Width": 433,
-          "X": 1063,
+          "Width": 277,
+          "X": 1141,
           "Y": 0
         },
         "layer": 25
       }
     ],
     "frontBefore": 12658,
-    "cpu": "9.6"
+    "cpu": "2.8"
   },
   "expanded": {
     "frontPID": 12658,
-    "previewPID": 23505,
+    "previewPID": 27323,
     "windows": [
       {
         "bounds": {
@@ -38,6 +38,6 @@
       }
     ],
     "frontBefore": 12658,
-    "cpu": "11.8"
+    "cpu": "12.1"
   }
 }

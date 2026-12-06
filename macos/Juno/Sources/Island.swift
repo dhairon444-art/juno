@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The Island: Juno inside the notch, like a Dynamic Island. It is pure black and flush with the top of the
 /// screen, so it reads as part of the notch. At rest it is invisible. During a conversation it grows only
-/// SIDEWAYS within the menu bar height (the voice line on the left wing, Juno on the right),
+/// SIDEWAYS within the menu bar height (the voice line on the left wing, a status dot on the right),
 /// never covering anything below the menu bar, and lets every click through to the menu bar. It drops down
 /// into the compact panel only when the pointer rests on the notch (including a pending confirmation), and folds back
 /// when the pointer leaves. Notched displays only (the menu bar icon covers the rest); hidden over
@@ -37,7 +37,8 @@ final class IslandController: ObservableObject {
     /// -JunoIslandDemo: keep the Island visible without a live session (screenshots).
     var demo = false
 
-    static let wing: CGFloat = 78
+    static let wing: CGFloat = 44
+    @Published private(set) var compactWing: CGFloat = 44
     static var enabled: Bool { (UserDefaults.standard.object(forKey: "junoIslandEnabled") == nil || UserDefaults.standard.bool(forKey: "junoIslandEnabled")) }
     /// The display with a notch (the island lives only there).
     static var notchedScreen: NSScreen? { NSScreen.screens.first { $0.safeAreaInsets.top > 0 } }
@@ -159,10 +160,34 @@ final class IslandController: ObservableObject {
         } else {
             next = .hidden   // at rest: just the notch
         }
+        let wingsChanged = next == .compact ? refreshCompactSpace() : false
         if next == .expanded { unread = false }
-        guard next != mode || (next != .hidden && panel?.isVisible != true) else { return }
+        guard wingsChanged || next != mode || (next != .hidden && panel?.isVisible != true) else { return }
         mode = next
         apply()
+    }
+
+    /// Window bounds are available without asking for Accessibility or Screen Recording access.
+    /// Some menu extras share a screen-wide system window, so this is deliberately best effort.
+    private func refreshCompactSpace() -> Bool {
+        guard let screen = Self.notchedScreen else { return false }
+        let n = notchRect(screen)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let occupied: [CGRect] = windows.compactMap { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) != ProcessInfo.processInfo.processIdentifier,
+                  (w[kCGWindowLayer as String] as? Int ?? 0) >= Int(NSWindow.Level.mainMenu.rawValue),
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            let r = CGRect(x: b["X"] ?? 0, y: primaryHeight - (b["Y"] ?? 0) - (b["Height"] ?? 0),
+                           width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            // The menu bar backing window provides no per-item information.
+            guard r.width < screen.frame.width * 0.75 else { return nil }
+            return r
+        }
+        let width = CompactIslandSpace.wing(notch: n, occupied: occupied, maximum: Self.wing)
+        guard width != compactWing else { return false }
+        compactWing = width
+        return true
     }
 
     private func apply() {
@@ -197,9 +222,9 @@ final class IslandController: ObservableObject {
     func size(for m: Mode) -> CGSize {
         switch m {
         case .hidden: return .zero
-        case .compact: return CGSize(width: notch.width + 2 * Self.wing, height: notch.height)
-        case .expanded: return CGSize(width: max(420, notch.width + 2 * Self.wing), height: notch.height + 128)
-        case .confirm: return CGSize(width: max(420, notch.width + 2 * Self.wing), height: notch.height + dropHeight)
+        case .compact: return CGSize(width: notch.width + 2 * compactWing, height: notch.height)
+        case .expanded: return CGSize(width: max(420, notch.width + 156), height: notch.height + 128)
+        case .confirm: return CGSize(width: max(420, notch.width + 156), height: notch.height + dropHeight)
         }
     }
 
@@ -321,20 +346,21 @@ struct IslandView: View {
 
     /// Compact: black wings either side of the notch, within the menu bar height.
     private func wings(_ l: (text: String, symbol: String, tint: Color)) -> some View {
-        let n = controller.notch, w = IslandController.wing
+        let n = controller.notch, w = controller.compactWing
         return HStack(spacing: 0) {
-            PresenceView(meter: web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle,
-                         form: .line, compact: true)
-                .frame(width: w - 20, height: n.height * 0.55)
-                .padding(.leading, 14).padding(.trailing, 6)
-            Spacer(minLength: n.width)
-            HStack(spacing: 4) {
-                if controller.unread { Circle().fill(Mono.text).frame(width: 5, height: 5) }
-                IslandEye()
-                Text(AssistantName.current).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+            if w > 0 {
+                PresenceView(meter: web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle,
+                             form: .line, compact: true)
+                    .frame(width: w - 20, height: min(18, n.height * 0.45))
+                    .frame(width: w, height: n.height)
             }
-            .frame(width: w - 14, alignment: .trailing)
-            .padding(.trailing, 14)
+            Color.clear.frame(width: n.width, height: n.height)
+            if w > 0 {
+                // A fixed-size dot cannot truncate or compete with another app's label.
+                Circle().fill(.white.opacity(web.paused ? 0.35 : 0.8))
+                    .frame(width: 4, height: 4)
+                    .frame(width: w, height: n.height)
+            }
         }
         .frame(width: n.width + 2 * w, height: n.height)
         .accessibilityHidden(true)
@@ -517,8 +543,24 @@ struct IslandSettingsSection: View {
         } header: {
             Text("Island")
         } footer: {
-            Text("During a conversation the notch grows sideways within the menu bar: the voice line on the left, Juno on the right. Clicks still reach the menu bar. Rest the pointer on the notch for the panel: the line, the last reply, your day, talk, mute and a type field. Hidden at rest and over full-screen apps. Displays without a notch: click the menu bar icon.")
+            Text("During a conversation the notch grows sideways within the menu bar: the voice line on the left, a status dot on the right. Clicks still reach the menu bar. Rest the pointer on the notch for the panel: the line, the last reply, your day, talk, mute and a type field. Hidden at rest and over full-screen apps. Displays without a notch: click the menu bar icon.")
         }
+    }
+}
+
+/// Reserve the same space on each side, leaving six points before another menu extra.
+/// A competing notch overlay leaves no room; keep Juno inside the physical notch in that case.
+struct CompactIslandSpace {
+    static func wing(notch: CGRect, occupied: [CGRect], maximum: CGFloat) -> CGFloat {
+        var available = maximum
+        let band = notch.insetBy(dx: -maximum - 6, dy: 0)
+        for r in occupied where r.intersects(band) {
+            if r.intersects(notch) { return 0 }
+            if r.maxX <= notch.minX { available = min(available, notch.minX - r.maxX - 6) }
+            if r.minX >= notch.maxX { available = min(available, r.minX - notch.maxX - 6) }
+        }
+        // Below this width the line would be cramped by the curved shoulder: hide both wings.
+        return available >= 36 ? available : 0
     }
 }
 
