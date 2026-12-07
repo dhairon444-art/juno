@@ -78,8 +78,11 @@ final class CalendarStore: ObservableObject {
     private var pending: DispatchWorkItem?
     private var generation = 0
 
+    /// Screenshots and UI checks (-JunoDemo): sample items, no EventKit access and no permission dialogs.
+    private var demo: Bool { UserDefaults.standard.string(forKey: "JunoDemo") != nil }
+
     func start() {
-        guard observer == nil else { return }
+        guard observer == nil, !demo else { return }
         observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: ek, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.scheduleReload() }
         }
@@ -105,6 +108,7 @@ final class CalendarStore: ObservableObject {
 
     func reload() {
         guard let (from, to) = range else { return }
+        if demo { loadDemo(from, to); return }
         generation += 1
         let gen = generation
         let prefs = CalendarPrefs.shared
@@ -175,6 +179,31 @@ final class CalendarStore: ObservableObject {
                 self.loadedRange = from...to
             }
         }
+    }
+
+    private func loadDemo(_ from: Date, _ to: Date) {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        func at(_ day: Int, _ hour: Int?) -> Date {
+            let d = cal.date(byAdding: .day, value: day, to: today)!
+            return hour.map { cal.date(bySettingHour: $0, minute: 30, second: 0, of: d)! } ?? d
+        }
+        let samples: [CalItem] = [
+            CalItem(id: "demo-1", kind: .event, title: "Team stand-up", start: at(0, 9), end: at(0, 10), hasTime: true, done: false, source: "Work", sourceID: "w"),
+            CalItem(id: "demo-2", kind: .reminder, title: "Send the brief", start: at(0, 14), end: nil, hasTime: true, done: false, source: "Reminders", sourceID: "r"),
+            CalItem(id: "demo-3", kind: .reminder, title: "Book the venue", start: at(-2, nil), end: nil, hasTime: false, done: false, source: "Reminders", sourceID: "r"),
+            CalItem(id: "demo-4", kind: .event, title: "Dinner", start: at(0, 19), end: at(0, 21), hasTime: true, done: false, source: "Home", sourceID: "h"),
+            CalItem(id: "demo-5", kind: .event, title: "Holiday", start: at(1, nil), end: at(2, nil), hasTime: false, done: false, source: "Home", sourceID: "h"),
+            CalItem(id: "demo-6", kind: .reminder, title: "Pay the rent", start: at(3, nil), end: nil, hasTime: false, done: true, source: "Reminders", sourceID: "r"),
+        ]
+        var map: [Date: [CalItem]] = [:]
+        for i in samples { if let s = i.start { map[cal.startOfDay(for: s), default: []].append(i) } }
+        byDay = map
+        undated = [CalItem(id: "demo-7", kind: .reminder, title: "Read the contract", start: nil, end: nil, hasTime: false, done: false, source: "Reminders", sourceID: "r")]
+        completed = samples.filter(\.done)
+        eventCalendars = [("w", "Work"), ("h", "Home")]
+        reminderLists = [("r", "Reminders")]
+        loadedRange = from...to
     }
 
     func items(on day: Date) -> [CalItem] { byDay[Calendar.current.startOfDay(for: day)] ?? [] }
