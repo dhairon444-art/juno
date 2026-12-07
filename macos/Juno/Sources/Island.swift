@@ -88,6 +88,35 @@ final class IslandController: ObservableObject {
         return NSRect(x: s.frame.minX + left, y: s.frame.maxY - h, width: w, height: h)
     }
 
+    /// Opened by a click or the hotkey while another app holds the notch: stays open until the pointer leaves
+    /// the panel (or the hotkey again), since hovering there belongs to the other app.
+    private var openedOnPurpose = false
+    /// The pointer has been over the open panel since it opened.
+    private var visited = false
+
+    /// Control-Option-J: open the panel, or close it.
+    func toggleOpen() {
+        guard Self.enabled, Self.notchedScreen != nil else { open(); return }
+        collapseWork?.cancel(); collapseWork = nil
+        if hovering { openedOnPurpose = false; visited = false; hovering = false } else { openedOnPurpose = true; visited = false; hovering = true }
+    }
+
+    /// Another app keeps a window over the physical notch (Vorssaint and the like): window bounds only,
+    /// no permission needed.
+    private func notchTaken(_ s: NSScreen) -> Bool {
+        let n = notchRect(s)
+        let primaryH = NSScreen.screens.first?.frame.height ?? 0
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) != ProcessInfo.processInfo.processIdentifier,
+                  (w[kCGWindowLayer as String] as? Int ?? 0) >= Int(NSWindow.Level.mainMenu.rawValue),
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            let r = CGRect(x: b["X"] ?? 0, y: primaryH - (b["Y"] ?? 0) - (b["Height"] ?? 0), width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            guard r.width < s.frame.width * 0.75 else { return false }   // not the menu bar's own backing window
+            return r.intersection(n).width > n.width * 0.6
+        }
+    }
+
     private func pointerMoved(clicked: Bool = false) {
         guard Self.enabled, let s = Self.notchedScreen else { return }
         updateHitTesting()
@@ -95,7 +124,9 @@ final class IslandController: ObservableObject {
         let target = notchRect(s)
         if target.contains(p), !hovering {
             guard hoverWork == nil, !frontIsFullScreen(s) else { return }
-            if clicked { hovering = true; return }
+            if clicked { openedOnPurpose = true; visited = true; hovering = true; return }
+            // The other app owns hover on a shared notch; Juno opens on a click (above it) or the hotkey.
+            if notchTaken(s) { return }
             let work = DispatchWorkItem { [weak self] in
                 self?.hoverWork = nil
                 guard target.contains(NSEvent.mouseLocation) else { return }
@@ -105,7 +136,11 @@ final class IslandController: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
         } else if !target.contains(p) {
             hoverWork?.cancel(); hoverWork = nil
-            if hovering, panel?.frame.contains(p) != true { pointerLeft() }
+            if hovering, let f = panel?.frame {
+                if f.contains(p) { visited = true }
+                // Opened by the hotkey away from the notch: it waits for the pointer to visit before folding.
+                else if !openedOnPurpose || visited { pointerLeft() }
+            }
         }
     }
 
@@ -124,6 +159,8 @@ final class IslandController: ObservableObject {
             self.collapseWork = nil
             self.typing = false
             self.hovering = false
+            self.openedOnPurpose = false
+            self.visited = false
         }
         collapseWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
@@ -206,6 +243,10 @@ final class IslandController: ObservableObject {
         // Compact: clicks go through to the menu bar. Open: the panel takes the mouse.
         place(animated: panel?.isVisible == true)
         updateHitTesting()
+        // Open, Juno's panel goes above other notch apps (Vorssaint draws its own hover panel one level up
+        // from ours, which hid Juno's); compact it stays below them, where it already steps aside.
+        let open = mode == .expanded || mode == .confirm
+        panel?.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + (open ? 3 : 1))
         panel?.orderFrontRegardless()
         // A text-field click may make this nonactivating panel key; presenting it never does.
     }

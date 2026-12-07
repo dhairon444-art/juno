@@ -55,10 +55,19 @@ else
   idx=$(python3 -c "import json,sys,re;t=json.load(open(sys.argv[1]))['result']['snapshot']['treeText'];print([re.match(r'\s*(\d+)',l).group(1) for l in t.splitlines() if 'text field' in l and not l.startswith('The')][0])" "$WORK/field.json" 2>/dev/null)
   [[ -n "$idx" ]] || { echo "FAIL could not find the type field: $(head -c 300 "$WORK/field.json")"; stop; exit 1; }
   orca computer type-text --app pid:$PID --window-id $wid --element-index $idx --text "Count from four to six." --no-screenshot --json > "$WORK/type.json"
-  check live-typed-turn 1 --confirm
+  # Submit: click the field and press Return (needs the test window on the current Space);
+  # otherwise press Return on the focused field through accessibility.
+  orca computer click --app pid:$PID --window-id $wid --element-index $idx --no-screenshot --json >/dev/null 2>&1
+  if ! orca computer press-key --app pid:$PID --window-id $wid --key Return --no-screenshot --json 2>/dev/null | grep -q '"ok": true'; then
+    "$WORK/walk" "$PID" 0 --confirm >/dev/null 2>&1
+  fi
+  sleep 1
+  check live-typed-turn 1
   for i in {1..5}; do check "live-reply-$i" 1; done
   sleep 3
-  if [[ $(grep -c "JUNO_ROUTE" "$WORK/home/Library/Logs/Juno/server.log") -lt 2 ]]; then echo "FAIL the typed turn was not submitted, so the live case was not exercised"; fail=1; fi
+  if [[ $(grep -c "JUNO_ROUTE" "$WORK/home/Library/Logs/Juno/server.log") -lt 2 ]]; then
+    echo "FAIL the typed turn was not submitted (is the test window on another Space?), so the live case was not exercised"; fail=1
+  fi
 fi
 stop
 [[ $fail == 0 ]] && echo "OK: no window state crashed Juno" || echo "FAILED"

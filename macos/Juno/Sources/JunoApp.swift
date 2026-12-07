@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var liveSub: Any?
     private var statusItem: NSStatusItem?
     private var hotKeyRef: EventHotKeyRef?
+    private var islandHotKeyRef: EventHotKeyRef?
     private var assistantHotKeyRef: EventHotKeyRef?
     private var keyMonitor: Any?
     private var signalSources: [DispatchSourceSignal] = []
@@ -476,7 +477,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                               MemoryLayout<EventHotKeyID>.size, nil, &hk)
             let which = hk.id
             Task { @MainActor in
-                if which == 2 { AppDelegate.shared?.showAssistant(start: true) } else { AppDelegate.shared?.hotKeyPressed() }
+                switch which {
+                case 2: AppDelegate.shared?.showAssistant(start: true)
+                case 3: AppDelegate.shared?.island?.toggleOpen()
+                default: AppDelegate.shared?.hotKeyPressed()
+                }
             }
             return noErr
         }, 1, &spec, nil, nil)
@@ -484,6 +489,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Finder uses it for Applications).
         RegisterEventHotKey(UInt32(kVK_ANSI_A), UInt32(controlKey | optionKey), EventHotKeyID(signature: OSType(0x4A554E31), id: 2),
                             GetApplicationEventTarget(), 0, &assistantHotKeyRef)
+        // Control-Option-J: open or close Juno's notch panel (needed when another app holds the notch).
+        RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(controlKey | optionKey), EventHotKeyID(signature: OSType(0x4A554E31), id: 3),
+                            GetApplicationEventTarget(), 0, &islandHotKeyRef)
         let id = EventHotKeyID(signature: OSType(0x4A554E31), id: 1)  // 'JUN1'
         RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
     }
@@ -491,6 +499,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func unregisterHotKey() {
         if let r = hotKeyRef { UnregisterEventHotKey(r); hotKeyRef = nil }
         if let r = assistantHotKeyRef { UnregisterEventHotKey(r); assistantHotKeyRef = nil }
+        if let r = islandHotKeyRef { UnregisterEventHotKey(r); islandHotKeyRef = nil }
     }
 
     /// ⌃⌥Space from anywhere: bring Juno forward and start talking, then pause and resume (like the orb).
