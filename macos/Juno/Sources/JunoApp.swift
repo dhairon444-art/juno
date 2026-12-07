@@ -92,6 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try? log.write(to: u, atomically: true, encoding: .utf8)
             }
         }
+        if ud.bool(forKey: "JunoCalendarSyncTest") {
+            Task { await CalendarSyncTest.run() }
+        }
         if ud.bool(forKey: "JunoCleanupTest") {
             Task {
                 let r = await ToolRunner.shared.run(name: "assistant_cleanup_test", args: [:])

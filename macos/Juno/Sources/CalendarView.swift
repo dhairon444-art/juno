@@ -154,17 +154,7 @@ final class CalendarStore: ObservableObject {
             // Open reminders: in range by due date, plus everything overdue (shown on its due day); done ones by due day.
             for r in openItems where r.start != nil { items.append(r) }
             for r in doneItems where r.start.map({ $0 >= from && $0 <= to }) ?? false { items.append(r) }
-            var map: [Date: [CalItem]] = [:]
-            for i in items {
-                guard let s = i.start else { continue }
-                map[cal.startOfDay(for: s), default: []].append(i)
-            }
-            for k in map.keys {
-                map[k]!.sort { a, b in
-                    if a.hasTime != b.hasTime { return a.hasTime }
-                    return (a.start ?? .distantPast) < (b.start ?? .distantPast)
-                }
-            }
+            let map = CalendarStore.byDay(items, cal)
             let undated = openItems.filter { $0.start == nil }.sorted { $0.title < $1.title }
             let completed = doneItems.sorted { ($0.start ?? .distantPast) > ($1.start ?? .distantPast) }
             let evList = evCals.map { (id: $0.calendarIdentifier, title: $0.title) }.sorted { $0.title < $1.title }
@@ -193,17 +183,39 @@ final class CalendarStore: ObservableObject {
             CalItem(id: "demo-2", kind: .reminder, title: "Send the brief", start: at(0, 14), end: nil, hasTime: true, done: false, source: "Reminders", sourceID: "r"),
             CalItem(id: "demo-3", kind: .reminder, title: "Book the venue", start: at(-2, nil), end: nil, hasTime: false, done: false, source: "Reminders", sourceID: "r"),
             CalItem(id: "demo-4", kind: .event, title: "Dinner", start: at(0, 19), end: at(0, 21), hasTime: true, done: false, source: "Home", sourceID: "h"),
-            CalItem(id: "demo-5", kind: .event, title: "Holiday", start: at(1, nil), end: at(2, nil), hasTime: false, done: false, source: "Home", sourceID: "h"),
+            CalItem(id: "demo-5", kind: .event, title: "Holiday", start: at(1, nil), end: at(3, nil), hasTime: false, done: false, source: "Home", sourceID: "h"),
             CalItem(id: "demo-6", kind: .reminder, title: "Pay the rent", start: at(3, nil), end: nil, hasTime: false, done: true, source: "Reminders", sourceID: "r"),
         ]
-        var map: [Date: [CalItem]] = [:]
-        for i in samples { if let s = i.start { map[cal.startOfDay(for: s), default: []].append(i) } }
-        byDay = map
+        byDay = CalendarStore.byDay(samples, cal)
         undated = [CalItem(id: "demo-7", kind: .reminder, title: "Read the contract", start: nil, end: nil, hasTime: false, done: false, source: "Reminders", sourceID: "r")]
         completed = samples.filter(\.done)
         eventCalendars = [("w", "Work"), ("h", "Home")]
         reminderLists = [("r", "Reminders")]
         loadedRange = from...to
+    }
+
+    /// Items by start of day. An event that runs over several days is listed on each of them (up to 6 weeks);
+    /// within a day, timed items come first in time order, then all-day ones.
+    nonisolated static func byDay(_ items: [CalItem], _ cal: Calendar) -> [Date: [CalItem]] {
+        var map: [Date: [CalItem]] = [:]
+        for i in items {
+            guard let s = i.start else { continue }
+            var d = cal.startOfDay(for: s)
+            // An all-day event ends at midnight after its last day, a timed one any time on its last day.
+            let last = i.end.map { e in cal.startOfDay(for: i.hasTime ? e : e.addingTimeInterval(-1)) } ?? d
+            var n = 0
+            repeat {
+                map[d, default: []].append(i)
+                d = cal.date(byAdding: .day, value: 1, to: d)!; n += 1
+            } while i.kind == .event && d <= last && n < 42
+        }
+        for k in map.keys {
+            map[k]!.sort { a, b in
+                if a.hasTime != b.hasTime { return a.hasTime }
+                return (a.start ?? .distantPast) < (b.start ?? .distantPast)
+            }
+        }
+        return map
     }
 
     func items(on day: Date) -> [CalItem] { byDay[Calendar.current.startOfDay(for: day)] ?? [] }
@@ -366,6 +378,15 @@ struct CalendarView: View {
             store.start()
             load()
             focused = true
+            // Screenshots: -JunoCalendarShow chat | vault | settings | lists | month
+            switch UserDefaults.standard.string(forKey: "JunoCalendarShow") {
+            case "chat": drawer = .chat
+            case "vault": drawer = .vault
+            case "settings": DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { showSettings = true }
+            case "lists": listsMode = true
+            case "month": listsMode = false
+            default: break
+            }
             if let d = UserDefaults.standard.string(forKey: "JunoCalendarDemoDay"), let dd = ISO8601DateFormatter().date(from: d + "T12:00:00Z") {
                 selected = cal.startOfDay(for: dd)
                 month = cal.dateInterval(of: .month, for: dd)!.start
@@ -384,15 +405,21 @@ struct CalendarView: View {
         HStack(spacing: 8) {
             MonoIconButton(symbol: "chevron.left", help: "Previous month") { month = cal.date(byAdding: .month, value: -1, to: month)! }
             Button("Today") { today() }.buttonStyle(.plain)
+                .fixedSize()
                 .padding(.horizontal, 10).frame(height: 26)
                 .background(Capsule().fill(Mono.raised)).overlay(Capsule().strokeBorder(Mono.line))
                 .help("Today (T)")
             MonoIconButton(symbol: "chevron.right", help: "Next month") { month = cal.date(byAdding: .month, value: 1, to: month)! }
-            Text(month.formatted(.dateTime.month(.wide).year())).font(.system(size: 15, weight: .semibold)).padding(.leading, 6)
+            Text(month.formatted(.dateTime.month(.wide).year())).font(.system(size: 15, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(-1).padding(.leading, 6)
             Spacer()
             Picker("", selection: $listsMode) { Text("Month").tag(false); Text("Lists").tag(true) }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
-            MonoIconButton(symbol: "plus", help: "New (N)") { newFocus = true }
+            Button("+ New") { newFocus = true }.buttonStyle(.plain)
+                .fixedSize()
+                .padding(.horizontal, 10).frame(height: 26)
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Mono.line))
+                .help("New for the selected day (N)")
             MonoIconButton(symbol: "gearshape", help: "Calendar settings") { showSettings.toggle() }
                 .popover(isPresented: $showSettings, arrowEdge: .bottom) { CalendarSettings().frame(width: 280).padding(14) }
         }
@@ -445,6 +472,9 @@ struct DayColumn: View {
             .padding(.horizontal, 14).padding(.top, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if items.isEmpty {
+                        Text("Nothing planned. Enjoy it.").font(.system(size: 12)).foregroundStyle(Mono.muted).padding(.top, 14)
+                    }
                     ForEach(DayPart.allCases) { p in
                         let list = items.filter { prefs.part(of: $0) == p }
                         if !list.isEmpty || p != .anytime {
@@ -480,7 +510,9 @@ struct DayColumn: View {
                 Button { day = cal.date(byAdding: .day, value: -7, to: day)! } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.plain).help("Previous week")
                 Spacer()
-                Text("Week of \(start.formatted(.dateTime.day().month(.abbreviated)))").font(.caption).foregroundStyle(Mono.muted)
+                let end = cal.date(byAdding: .day, value: 6, to: start)!
+                Text("Week \(cal.component(.weekOfYear, from: start)) · \(start.formatted(.dateTime.month(.abbreviated).day())) – \(end.formatted(.dateTime.month(.abbreviated).day()))")
+                    .font(.caption).foregroundStyle(Mono.muted)
                 Spacer()
                 Button { day = cal.date(byAdding: .day, value: 7, to: day)! } label: { Image(systemName: "chevron.right") }
                     .buttonStyle(.plain).help("Next week")
@@ -785,8 +817,18 @@ struct CalendarSettings: View {
             Stepper("Morning ends at \(prefs.morningEnd):00", value: $prefs.morningEnd, in: 9...14)
             Stepper("Afternoon ends at \(prefs.afternoonEnd):00", value: $prefs.afternoonEnd, in: max(prefs.morningEnd + 1, 15)...20)
             Text("New calendars and lists appear automatically and are shown.").font(.caption).foregroundStyle(Mono.faint)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .toggleStyle(.checkbox)
+        .onAppear {
+            // Opened from Settings before the Calendar area: load the calendars and lists to choose from.
+            store.start()
+            if store.eventCalendars.isEmpty && store.reminderLists.isEmpty {
+                let today = Calendar.current.startOfDay(for: Date())
+                store.show(from: Calendar.current.date(byAdding: .day, value: -7, to: today)!,
+                           to: Calendar.current.date(byAdding: .day, value: 35, to: today)!)
+            }
+        }
     }
 }
 
@@ -828,33 +870,50 @@ struct DayDrawer: View {
         let list = history.entries.filter { cal.isDate($0.date, inSameDayAs: day) }.sorted { $0.date < $1.date }
         if list.isEmpty { Text("No conversations with \(AssistantName.current) that day.").foregroundStyle(Mono.muted) }
         ForEach(list) { e in
-            VStack(alignment: .leading, spacing: 3) {
-                Text(e.date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(Mono.muted)
-                Text(history.title(e)).font(.system(size: 12.5, weight: .medium))
-                if !e.note.summary.isEmpty { Text(e.note.summary).font(.caption).foregroundStyle(Mono.muted).lineLimit(3) }
-                Button("Open in History") { ui.tab = .history }.buttonStyle(.plain).font(.caption.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(history.title(e)).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Spacer()
+                    Text(e.date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(Mono.muted)
+                }
+                let lines = e.note.transcript().prefix(4)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                    let you = l.speaker == "You"
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(you ? l.time : "\(l.time) · \(l.speaker)").font(.system(size: 9.5)).foregroundStyle(Mono.muted)
+                        Text(l.text).font(.system(size: 11.5)).lineLimit(3)
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(you ? Mono.sel : .clear))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(you ? .clear : Mono.line))
+                    .frame(maxWidth: 250, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: you ? .trailing : .leading)
+                }
+                if lines.isEmpty, !e.note.summary.isEmpty {
+                    Text(e.note.summary).font(.caption).foregroundStyle(Mono.muted).lineLimit(3)
+                }
+                Button("Open the full conversation in History") { history.focus = e.id; ui.tab = .history }
+                    .buttonStyle(.plain).font(.caption.weight(.semibold))
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Mono.raised))
+            .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Mono.line))
         }
     }
 
     @ViewBuilder private var vault: some View {
         let files = Self.files(on: day)
         if files.isEmpty { Text("Nothing in the vault or exports from that day.").foregroundStyle(Mono.muted) }
+        else { Text("Notes open in Obsidian, other files in Finder.").font(.caption).foregroundStyle(Mono.muted).padding(.bottom, 2) }
         ForEach(files, id: \.self) { u in
             Button {
                 if u.pathExtension == "md" { Vault.open(u) } else { NSWorkspace.shared.activateFileViewerSelecting([u]) }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: u.pathExtension == "md" ? "doc.text" : "doc")
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(u.deletingPathExtension().lastPathComponent).font(.system(size: 12.5)).lineLimit(1)
-                        Text(u.deletingLastPathComponent().lastPathComponent).font(.caption2).foregroundStyle(Mono.muted)
-                    }
-                    Spacer()
-                    Text(u.pathExtension == "md" ? "Obsidian" : "Finder").font(.caption2).foregroundStyle(Mono.muted)
+                    Text(Self.shownPath(u)).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    Text(Self.kind(u)).font(.caption2).foregroundStyle(Mono.muted)
                 }
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Mono.raised))
@@ -862,6 +921,20 @@ struct DayDrawer: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// Where a file sits: its path inside the vault, or the file name for an export.
+    static func shownPath(_ u: URL) -> String {
+        let root = Vault.url.path + "/"
+        return u.path.hasPrefix(root) ? String(u.path.dropFirst(root.count)) : u.lastPathComponent
+    }
+
+    static func kind(_ u: URL) -> String {
+        let p = shownPath(u)
+        if p.hasPrefix("Journal/") { return "Journal" }
+        if p.hasPrefix("Sessions/") { return "Conversation" }
+        if p.hasPrefix("Assistant/") { return "Assistant" }
+        return "Export"
     }
 
     /// The journal note, conversation notes and exported files from that day.
@@ -885,5 +958,127 @@ struct DayDrawer: View {
             }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         }
         return out
+    }
+}
+
+// MARK: - Live sync check (-JunoCalendarSyncTest YES)
+
+/// Two-way EventKit check against a scratch calendar and reminder list it creates and deletes itself
+/// ("JUNO TEST Calendar", "JUNO TEST List"). Touches nothing else. Results: Logs/test-calendar.txt.
+@MainActor
+enum CalendarSyncTest {
+    static func run() async {
+        var log: [String] = []
+        var failures = 0
+        func note(_ s: String) { log.append("\(Date().formatted(date: .omitted, time: .standard)) \(s)"); FileHandle.standardError.write(Data("CALTEST \(s)\n".utf8)) }
+        func check(_ ok: Bool, _ what: String) { if !ok { failures += 1 }; note("\(ok ? "PASS" : "FAIL") \(what)") }
+        let store = CalendarStore.shared
+        let ek = store.ek
+        let outside = EKEventStore()           // stands in for Reminders, Calendar or the iPhone
+        let cal = Calendar.current
+        func wait(_ what: String, _ cond: () -> Bool) async -> Bool {
+            for _ in 0..<40 { if cond() { return true }; try? await Task.sleep(nanoseconds: 250_000_000) }
+            note("timed out waiting for \(what)"); return false
+        }
+        _ = try? await ek.requestFullAccessToEvents()
+        _ = try? await ek.requestFullAccessToReminders()
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess, EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
+            note("FAIL no full Calendar and Reminders access"); write(log, failures: 1); return
+        }
+        store.start()
+        let today = cal.startOfDay(for: Date())
+        let tomorrow = cal.date(byAdding: .day, value: 1, to: today)!
+        store.show(from: cal.date(byAdding: .day, value: -7, to: today)!, to: cal.date(byAdding: .day, value: 35, to: today)!)
+
+        // Scratch calendar and list, in the sources that hold the defaults (iCloud on most Macs).
+        let tc = EKCalendar(for: .event, eventStore: ek)
+        tc.title = "JUNO TEST Calendar"
+        tc.source = ek.defaultCalendarForNewEvents?.source ?? ek.sources.first { $0.sourceType == .local }
+        let tl = EKCalendar(for: .reminder, eventStore: ek)
+        tl.title = "JUNO TEST List"
+        tl.source = ek.defaultCalendarForNewReminders()?.source ?? ek.sources.first { $0.sourceType == .local }
+        do { try ek.saveCalendar(tc, commit: true); try ek.saveCalendar(tl, commit: true) } catch {
+            note("FAIL could not create the scratch calendar or list: \(error.localizedDescription)"); write(log, failures: 1); return
+        }
+        defer {
+            // Always clean up, even after a failure.
+            try? ek.removeCalendar(tc, commit: true)
+            try? ek.removeCalendar(tl, commit: true)
+        }
+        check(await wait("new calendar and list to appear") { store.eventCalendars.contains { $0.id == tc.calendarIdentifier } && store.reminderLists.contains { $0.id == tl.calendarIdentifier } },
+              "new calendar and list appear automatically and are shown")
+
+        // Outside -> Juno: an event and a reminder made by another app.
+        let oc = outside.calendar(withIdentifier: tc.calendarIdentifier)!, ol = outside.calendar(withIdentifier: tl.calendarIdentifier)!
+        let e = EKEvent(eventStore: outside)
+        e.title = "JUNO TEST lunch"; e.calendar = oc
+        e.startDate = cal.date(bySettingHour: 13, minute: 0, second: 0, of: tomorrow)!; e.endDate = e.startDate.addingTimeInterval(3600)
+        let r = EKReminder(eventStore: outside)
+        r.title = "JUNO TEST call"; r.calendar = ol
+        r.dueDateComponents = cal.dateComponents([.year, .month, .day, .hour, .minute], from: cal.date(bySettingHour: 9, minute: 30, second: 0, of: tomorrow)!)
+        try? outside.save(e, span: .thisEvent, commit: true); try? outside.save(r, commit: true)
+        let t0 = Date()
+        let seen = await wait("outside items") { store.items(on: tomorrow).contains { $0.title == "JUNO TEST lunch" } && store.items(on: tomorrow).contains { $0.title == "JUNO TEST call" } }
+        check(seen, String(format: "an event and a reminder added elsewhere appear (%.1f s)", Date().timeIntervalSince(t0)))
+        check(store.items(on: tomorrow).filter { $0.title.hasPrefix("JUNO TEST") }.count == 2, "no duplicates")
+        let prefs = CalendarPrefs.shared
+        if let lunch = store.items(on: tomorrow).first(where: { $0.title == "JUNO TEST lunch" }) { check(prefs.part(of: lunch) == .afternoon, "1 pm event is under Afternoon") }
+        if let call = store.items(on: tomorrow).first(where: { $0.title == "JUNO TEST call" }) { check(prefs.part(of: call) == .morning, "9:30 reminder is under Morning") }
+
+        // Juno -> outside: complete, move to another part and day, quick add.
+        if let call = store.items(on: tomorrow).first(where: { $0.title == "JUNO TEST call" }) {
+            store.toggle(call)
+            outside.reset()
+            let done = await wait("completion to reach EventKit") { (outside.calendarItem(withIdentifier: call.id) as? EKReminder)?.isCompleted == true }
+            check(done, "ticking a reminder completes it in Reminders")
+            store.move(call, to: today, part: .evening)
+            let moved = await wait("move") {
+                outside.reset()
+                guard let rr = outside.calendarItem(withIdentifier: call.id) as? EKReminder, let dc = rr.dueDateComponents, let d = cal.date(from: dc) else { return false }
+                return cal.isDate(d, inSameDayAs: today) && (dc.hour ?? 0) >= prefs.afternoonEnd
+            }
+            check(moved, "dragging a reminder to this evening reschedules it in Reminders")
+        }
+        if let lunch = store.items(on: tomorrow).first(where: { $0.title == "JUNO TEST lunch" }) {
+            store.move(lunch, to: cal.date(byAdding: .day, value: 2, to: today)!, part: nil)
+            let moved = await wait("event move") {
+                outside.reset()
+                guard let ev = outside.event(withIdentifier: lunch.id) else { return false }
+                return cal.isDate(ev.startDate, inSameDayAs: cal.date(byAdding: .day, value: 2, to: today)!) && cal.component(.hour, from: ev.startDate) == 13
+                    && abs(ev.endDate.timeIntervalSince(ev.startDate) - 3600) < 1
+            }
+            check(moved, "dragging an event to another day keeps its time and length")
+        }
+        let before = tl.calendarIdentifier
+        prefs.hiddenLists.remove(before)
+        store.quickAdd("JUNO TEST pick up parcel 4pm", on: tomorrow)
+        let added = await wait("quick add") { store.items(on: tomorrow).contains { $0.title.hasPrefix("JUNO TEST pick up parcel") || $0.title.hasPrefix("Juno TEST pick up parcel") } }
+        check(added, "quick add files a timed reminder for the day")
+        if let q = store.items(on: tomorrow).first(where: { $0.title.lowercased().hasPrefix("juno test pick up parcel") }) {
+            check(q.hasTime && cal.component(.hour, from: q.start!) == 16, "quick add read the time (4 pm)")
+            // Quick add files into a list of its choosing: remove it wherever it went.
+            if let item = ek.calendarItem(withIdentifier: q.id) as? EKReminder { try? ek.remove(item, commit: true) }
+        }
+
+        // Month render: the cost of building every cell's items for a 6-week grid.
+        let t1 = Date()
+        for _ in 0..<20 { for i in 0..<42 { _ = store.items(on: cal.date(byAdding: .day, value: i - 7, to: today)!) } }
+        check(Date().timeIntervalSince(t1) / 20 < 0.05, String(format: "month data for 42 cells in %.2f ms", Date().timeIntervalSince(t1) / 20 * 1000))
+
+        // Hiding the list removes its items; deleting the scratch calendar and list leaves nothing behind.
+        prefs.hiddenCalendars.insert(tc.calendarIdentifier)
+        let hidden = await wait("hidden calendar") { !store.items(on: cal.date(byAdding: .day, value: 2, to: today)!).contains { $0.title == "JUNO TEST lunch" } }
+        check(hidden, "hiding a calendar in settings hides its events")
+        prefs.hiddenCalendars.remove(tc.calendarIdentifier)
+        try? ek.removeCalendar(tc, commit: true); try? ek.removeCalendar(tl, commit: true)
+        let gone = await wait("cleanup") { !store.byDay.values.joined().contains { $0.title.hasPrefix("JUNO TEST") } && !store.eventCalendars.contains { $0.title.hasPrefix("JUNO TEST") } }
+        check(gone, "scratch calendar and list deleted, nothing left")
+        write(log, failures: failures)
+    }
+
+    private static func write(_ log: [String], failures: Int) {
+        let text = log.joined(separator: "\n") + "\n" + (failures == 0 ? "ALL PASSED" : "\(failures) FAILED") + "\n"
+        try? text.write(to: JunoPaths.logs.appendingPathComponent("test-calendar.txt"), atomically: true, encoding: .utf8)
+        FileHandle.standardError.write(Data("CALTEST \(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")\n".utf8))
     }
 }

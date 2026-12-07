@@ -557,6 +557,11 @@ struct AssistantSettings: View {
                 Text("The Assistant window opens with today's events, what's due and what's overdue. You can also say \"move my morning brief to 8\". A check-in more than two hours late is skipped.")
             }
             Section {
+                CalendarSettings()
+            } header: { Text("Calendar") } footer: {
+                Text("What the Calendar area shows. The same settings are behind its gear button.")
+            }
+            Section {
                 LabeledContent("Tasks", value: "Reminders: Freelance, Job Search, Personal, Subscriptions, Shopping")
                 LabeledContent("Events", value: "Calendar")
                 LabeledContent("Ideas", value: "Apple Notes, folder Ideas (tagged)")

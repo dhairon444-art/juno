@@ -53,6 +53,8 @@ struct HistoryEntry: Identifiable, Hashable {
 final class HistoryStore: ObservableObject {
     static let shared = HistoryStore()
     @Published private(set) var entries: [HistoryEntry] = []
+    /// Set by other areas (Calendar's "Chat that day") to open one conversation in History.
+    @Published var focus: URL?
     @Published var pins: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "junoHistoryPins") ?? []) {
         didSet { UserDefaults.standard.set(Array(pins), forKey: "junoHistoryPins") }
     }
@@ -205,7 +207,11 @@ struct HistoryView: View {
             .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
             .surface(.background)
         }
-        .onAppear { store.reload(); if selection == nil { selection = filtered.first?.id } }
+        .onAppear {
+            store.reload()
+            if let f = store.focus { selection = f; store.focus = nil } else if selection == nil { selection = filtered.first?.id }
+        }
+        .onChange(of: store.focus) { _, f in if let f { selection = f; store.focus = nil } }
         .onChange(of: model.sessionsChanged) { _, _ in store.reload() }
     }
 
