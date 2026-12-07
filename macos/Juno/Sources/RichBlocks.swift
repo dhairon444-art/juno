@@ -156,6 +156,8 @@ struct MarkdownTableView: View {
         }
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.25)))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        // A SwiftUI container carries the label, never the selectable text inside (see TurnView in TalkView.swift).
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Table with \(max(0, r.count - 1)) rows")
     }
 
@@ -205,6 +207,8 @@ struct MermaidBlock: View {
                 }
                 .frame(minWidth: 760, minHeight: 560)
             }
+            // A SwiftUI container carries the label, never the web view inside it.
+            .accessibilityElement(children: .contain)
             .accessibilityLabel("Diagram")
     }
 }

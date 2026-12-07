@@ -736,16 +736,27 @@ struct TurnView: View {
     @Environment(\.junoTheme) private var theme
     @EnvironmentObject var web: WebController
     let turn: Turn
+    private var saidLabel: String {
+        var parts = ["\(AssistantName.current) said: \(turn.text)"]
+        if let lens = turn.lens { parts.insert("\(lens) lens.", at: 0) }
+        if turn.interrupted { parts.append("Interrupted.") }
+        return parts.joined(separator: " ")
+    }
     var body: some View {
         if turn.speaker == .you {
+            // Accessibility labels never go directly on selectable text: .textSelection makes the Text an
+            // AppKit element, SwiftUI pushes the label onto it, and resolving that label asks the same element
+            // again until the stack overflows (crash on any accessibility read, 6 Dec). The label lives on a
+            // SwiftUI-only element that ignores its children instead.
             HStack {
                 Spacer(minLength: 80)
                 Text(turn.text)
                     .textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .accessibilityLabel("You said: \(turn.text)")
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("You said: \(turn.text)")
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 8) {
@@ -766,8 +777,9 @@ struct TurnView: View {
                             Text("Interrupted").font(.caption).foregroundStyle(.tertiary)
                         }
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(AssistantName.current) said: \(turn.text)")
+                    // Ignore, not combine: combining would resolve the selectable text's AppKit label (see above).
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(saidLabel)
                 }
                 ForEach(turn.blocks) { DisplayBlockView(block: $0).padding(.leading, 24) }
                 if web.doItText != nil, turn.id == web.turns.last?.id {
