@@ -51,6 +51,7 @@ from web_tools import Connectivity, WebSession
 from vision import Vision
 from research import Researcher, search as web_search_backend
 from vad import FRAME, TurnDetector, use_silero
+from speech_text import pause_after, silence, speakable, trim_silence
 import assistant as asst
 # Things worth capturing (only then the extraction step runs; plain chat costs nothing extra).
 CAPTURE = re.compile(r"\b(remind me|reminder|to-?do|need to|have to|got to|gotta|must|don't forget|dont forget|buy|pick up|"
@@ -294,7 +295,22 @@ def clean_for_speech(s: str) -> str:
     s = re.sub(r"[*_#`>|]+", "", s)
     s = re.sub(r"^\s*[-•]\s+", "", s, flags=re.M)
     s = re.sub(r"\s+", " ", s)
-    return to_ascii_quotes(s).strip()
+    return speakable(to_ascii_quotes(s).strip())
+
+
+def paced(segments, chunk: str, rate: int = TTS_RATE):
+    """One chunk's audio with the engine's padding cut and a pause that follows its punctuation, so
+    clauses run on and sentences breathe instead of a fixed ~0.75 s gap at every chunk."""
+    import numpy as np
+    prev = None
+    for pcm in segments:
+        if prev is not None:
+            yield np.concatenate([prev, silence(pause_after("."), rate)])
+            prev = trim_silence(pcm, rate, lead=True, tail=True)
+        else:
+            prev = trim_silence(pcm, rate, lead=True, tail=True)
+    if prev is not None:
+        yield np.concatenate([prev, silence(pause_after(chunk), rate)])
 
 
 _SENT_END = re.compile(r"([.!?]+[\"')\]]?)(\s+|$)")
@@ -302,7 +318,9 @@ _SENT_END = re.compile(r"([.!?]+[\"')\]]?)(\s+|$)")
 
 def pop_sentence(buf: str, first: bool) -> tuple[str | None, str]:
     """Return (chunk, rest) once `buf` holds a complete sentence worth speaking."""
-    min_len = 4 if first else 40
+    # After the first clause, speak a sentence or two at a time: the voice carries its intonation across
+    # them instead of resetting every few words. Synthesis runs ~20x faster than playback, so this adds no wait.
+    min_len = 4 if first else 90
     if first:
         # Start speaking as early as possible: a clause ending in a comma is enough.
         m = re.search(r"[,;:]\s", buf[8:])
@@ -311,6 +329,9 @@ def pop_sentence(buf: str, first: bool) -> tuple[str | None, str]:
             return buf[:cut].strip(), buf[cut:]
     for m in _SENT_END.finditer(buf):
         if m.end() >= min_len and m.group(2):
+            nxt = buf[m.end():m.end() + 1]
+            if not nxt or nxt.islower():
+                continue   # "e.g. the", "Dr. who": not a sentence end (or the next word hasn't arrived yet)
             return buf[: m.end()].strip(), buf[m.end():]
     # Very long run-on with no full stop yet: break at a comma so speech can start.
     if len(buf) > (90 if first else 160):
@@ -1551,7 +1572,7 @@ def main() -> None:
                     spoken.append(chunk)
                     return not cancelled()
                 v_ = FRENCH_VOICE if lang["code"] == "fr" and is_french(chunk) else voice
-                for pcm in tts_pcm(chunk, v_, speed_box["v"]):
+                for pcm in paced(tts_pcm(chunk, v_, speed_box["v"]), chunk):
                     if st.get("mute_voice"):
                         break  # muted mid-sentence: stop the audio, keep the caption
                     if cancelled():
@@ -2766,7 +2787,8 @@ def main() -> None:
             import io
             import wave as wavemod
             try:
-                parts = list(tts_pcm(clean_for_speech(text), voice_, speed_box["v"]))
+                said = clean_for_speech(text)
+                parts = list(paced(tts_pcm(said, voice_, speed_box["v"]), said))
                 pcm = (np.clip(np.concatenate(parts) if parts else np.zeros(1), -1, 1) * 32767).astype("<i2")
                 buf = io.BytesIO()
                 with wavemod.open(buf, "wb") as w:
