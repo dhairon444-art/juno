@@ -701,6 +701,24 @@
    "size_mb": 1620,
    "accent": "American",
    "verified": true
+  },
+  {
+   "id": "breeze:female",
+   "name": "Breeze (woman)",
+   "engine": "Breeze TTS 2",
+   "licence": "research, non-commercial: personal use only",
+   "size_mb": 3040,
+   "accent": "American",
+   "verified": true
+  },
+  {
+   "id": "breeze:male",
+   "name": "Breeze (man)",
+   "engine": "Breeze TTS 2",
+   "licence": "research, non-commercial: personal use only",
+   "size_mb": 3040,
+   "accent": "American",
+   "verified": true
   }
  ]
 }

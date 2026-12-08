@@ -30,6 +30,12 @@ PACKS = {
     "ming": (str(Path.home() / ".cache/juno-voice-models/mlx-community/Ming-3.0-tts-0.5B-8bit"), 44100),
 }
 MING_VOICES = ("US_Emma", "US_James", "UK_Charlotte", "UK_George", "US_Stella")
+PACKS["breeze"] = (str(Path.home() / ".cache/juno-voice-models/mlx-community/Breeze-TTS-2-mlx-4bit"), 24000)
+# Breeze TTS 2 designs a voice from a description (research / non-commercial weights: personal use only).
+BREEZE_VOICES = {
+    "female": "A warm, clear young woman speaking naturally, friendly and calm.",
+    "male": "A warm, clear man in his thirties speaking naturally, friendly and calm.",
+}
 MELO_SPEAKERS = ("EN-US", "EN-BR", "EN_INDIA", "EN-AU")
 # The talk-speed setting works by changing the speaking rate where the engine supports it.
 SPEED_OK = {"melo", "mac"}
@@ -79,6 +85,8 @@ class PackVoices:
             return True
         if p == "ming":
             return arg in MING_VOICES and Path(PACKS["ming"][0], "config.json").exists()
+        if p == "breeze":
+            return arg in BREEZE_VOICES and Path(PACKS["breeze"][0], "config.json").exists()
         if p == "mac":
             return bool(re.fullmatch(r"com\.apple\.[\w.-]{3,120}", arg)) and JUNO_SAY.exists()
         return bool(re.fullmatch(r"[\w .-]{1,40}", arg)) and arg in self.clone_names()
@@ -107,8 +115,8 @@ class PackVoices:
         mx.clear_cache()
         t = time.time()
         self.models[p] = load_model(PACKS[p][0])
-        if p == "ming":   # the first generation compiles kernels (~1 s more): do it now, not in the first reply
-            for _ in self.models[p].generate(text="Hi.", voice=voice.split(":", 1)[1], stream=True, streaming_interval=0.5):
+        if p in ("ming", "breeze"):   # the first generation compiles kernels (~1 s more): do it now, not in the first reply
+            for _ in self.generate(voice, "Hi."):
                 pass
         self.emit("MEMORY", f"voice pack {p} loaded in {time.time() - t:.1f}s, active={mx.get_active_memory() / 1e9:.2f}GB")
 
@@ -140,6 +148,8 @@ class PackVoices:
             it = m.generate(text, voice=arg, speed=speed)
         elif p == "soprano":
             it = m.generate(text)
+        elif p == "breeze":
+            it = m.generate(text=text, voice="S0", instruct=BREEZE_VOICES[arg], stream=True, streaming_interval=0.5)
         elif p == "ming":
             # Streams half-second chunks: speech starts in about 2 s next to the talker (measured 7 Dec).
             it = m.generate(text=text, voice=arg, stream=True, streaming_interval=0.5)
