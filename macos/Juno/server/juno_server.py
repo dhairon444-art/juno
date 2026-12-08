@@ -461,10 +461,7 @@ def main() -> None:
         for secs in (1.0, 2.5, 4.0):  # realistic shapes so real turns don't pay kernel compile
             speech["stt"].generate(mx.array((rng.standard_normal(int(STT_RATE * secs)) * 0.05).astype(np.float32)))
         emit("STATUS", f"Warm-up: speech recognition {time.time() - tw:.1f}s")
-        tw = time.time()
-        for _ in tts.generate("Hello there.", voice=args.voice, lang_code=args.voice[0]):
-            pass
-        emit("STATUS", f"Warm-up: voice {time.time() - tw:.1f}s")
+        # The voice (Breeze or Ming) loads and warms itself after the brain; Kokoro isn't used any more.
     tw = time.time()
     for _ in stream_generate(lm, tokenizer, "Hello", max_tokens=2):
         pass
@@ -511,6 +508,8 @@ def main() -> None:
     def tts_pcm(text_: str, v_: str, speed_: float = 1.0):
         """Float32 audio at 24 kHz for one sentence from the voice pack (GPU thread). Breeze failing mid-reply falls
         back to Ming Emma for that sentence, so Juno doesn't go silent."""
+        if not pack_of(v_):   # an old Kokoro voice id: Kokoro is never loaded any more
+            v_ = FALLBACK_VOICE
         if pack_of(v_):
             try:
                 yield from packs.generate(v_, text_, speed_)
