@@ -34,6 +34,8 @@ cp "$HERE/Resources/personas.json" "$HERE/Resources/professionals.json" "$HERE/R
 cp "$HERE/Resources/catalog.json" "$APP/Contents/Resources/catalog.json"
 cp -R "$HERE/Resources/models" "$APP/Contents/Resources/models"   # Silero VAD (MIT), music-tolerant barge-in
 cp "$HERE/tools/build_catalog.py" "$APP/Contents/Resources/server/build_catalog.py"
+# macOS system voices (Premium / Enhanced) for the engine: a small helper, signed with the app below.
+xcrun swiftc -O -target arm64-apple-macos14.0 -o "$APP/Contents/Resources/juno-say" "$HERE/tools/juno_say.swift" -framework AVFoundation
 
 echo "==> Icon"
 ICONSET="$BUILD/AppIcon.iconset"

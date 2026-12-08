@@ -3,6 +3,8 @@
     melo:EN-US / melo:EN-BR / melo:EN_INDIA / melo:EN-AU   MeloTTS English (44.1 kHz)
     soprano                                               Soprano 1.1 80M (32 kHz, one voice)
     clone:<name>                                          MOSS-TTS-Nano with a reference clip (48 kHz)
+    mac:<voice identifier>                                macOS Premium / Enhanced voices through the bundled juno-say
+                                                          helper (AVSpeechSynthesizer): no GPU, no download
 
 Clone voices are made in the app from a 10-30 s clip the owner has the right to use; the clip and its
 consent record live in Juno's support folder (voices/<name>.wav + .json) and never leave the Mac.
@@ -27,12 +29,14 @@ PACKS = {
 }
 MELO_SPEAKERS = ("EN-US", "EN-BR", "EN_INDIA", "EN-AU")
 # The talk-speed setting works by changing the speaking rate where the engine supports it.
-SPEED_OK = {"melo"}
+SPEED_OK = {"melo", "mac"}
+# macOS voices are not MLX models: a small helper process speaks them (Resources/juno-say).
+JUNO_SAY = Path(__file__).resolve().parent.parent / "juno-say"
 
 
 def pack_of(voice: str) -> str | None:
     p = (voice or "").split(":", 1)[0]
-    return p if p in PACKS else None
+    return p if p in PACKS or (p == "mac" and ":" in (voice or "")) else None
 
 
 def _resample(a: np.ndarray, sr: int) -> np.ndarray:
@@ -70,6 +74,8 @@ class PackVoices:
             return arg in MELO_SPEAKERS
         if p == "soprano":
             return True
+        if p == "mac":
+            return bool(re.fullmatch(r"com\.apple\.[\w.-]{3,120}", arg)) and JUNO_SAY.exists()
         return bool(re.fullmatch(r"[\w .-]{1,40}", arg)) and arg in self.clone_names()
 
     # ---- loading (GPU thread) ----
@@ -77,12 +83,21 @@ class PackVoices:
         p = pack_of(voice)
         if p is None or p in self.models:
             return
+        if p == "mac":
+            # A helper process, not a model: no GPU memory to free for it, and MLX packs can stay loaded.
+            import subprocess
+            self.models["mac"] = subprocess.Popen([str(JUNO_SAY), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            # Warm the voice once (about 1 s cold), so the first reply starts at once.
+            for _ in self._mac(self.models["mac"], voice.split(":", 1)[1], "Hi.", 1.0):
+                pass
+            self.emit("MEMORY", "voice pack mac (system voices) ready")
+            return
         import gc
         import time
         import mlx.core as mx
         from mlx_audio.tts.utils import load_model
         for other in list(self.models):   # one pack at a time
-            self.models.pop(other, None)
+            self._drop(other)
         gc.collect()
         mx.clear_cache()
         t = time.time()
@@ -92,7 +107,8 @@ class PackVoices:
     def unload(self) -> None:
         import gc
         import mlx.core as mx
-        self.models.clear()
+        for other in list(self.models):
+            self._drop(other)
         gc.collect()
         mx.clear_cache()
 
@@ -109,6 +125,9 @@ class PackVoices:
         p = pack_of(voice)
         m = self.models[p]
         arg = voice.split(":", 1)[1] if ":" in voice else ""
+        if p == "mac":
+            yield from self._mac(m, arg, text, speed)
+            return
         if p == "melo":
             it = m.generate(text, voice=arg, speed=speed)
         elif p == "soprano":
@@ -118,3 +137,26 @@ class PackVoices:
         for r in it:
             sr = int(getattr(r, "sample_rate", 0) or PACKS[p][1])
             yield _resample(np.array(r.audio, dtype=np.float32).reshape(-1), sr)
+
+    def _drop(self, name: str) -> None:
+        m = self.models.pop(name, None)
+        if hasattr(m, "terminate"):   # the juno-say helper
+            m.terminate()
+
+    def _mac(self, proc, voice_id: str, text: str, speed: float) -> Iterator[np.ndarray]:
+        """Stream one sentence from juno-say: 4-byte length + float32 PCM at 24 kHz, zero length to end."""
+        import struct
+        if proc.poll() is not None:   # the helper exited: start a new one
+            self.models.pop("mac", None)
+            self.ensure("mac:" + voice_id)
+            proc = self.models["mac"]
+        proc.stdin.write((json.dumps({"voice": voice_id, "text": text, "rate": speed}) + "\n").encode())
+        proc.stdin.flush()
+        while True:
+            head = proc.stdout.read(4)
+            if len(head) < 4:
+                return
+            n = struct.unpack("<I", head)[0]
+            if n == 0:
+                return
+            yield np.frombuffer(proc.stdout.read(n), dtype=np.float32).copy()

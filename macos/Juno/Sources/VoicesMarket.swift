@@ -89,6 +89,7 @@ struct VoicesMarket: View {
                         }
                     }
                 }
+                MacVoicesSection()
                 HStack {
                     Text("Your voices").font(.headline)
                     Spacer()
@@ -210,6 +211,7 @@ extension VoiceCatalog {
     /// Picker entries beyond Kokoro: added (verified) pack voices and every clone voice.
     static var extraVoices: [(id: String, name: String, note: String)] {
         packs.filter { $0.verified && added.contains($0.id) }.map { ($0.id, $0.name, $0.engine) }
+            + MacVoices.all.map { ($0.id, $0.name, $0.note) }
             + clones.map { ("clone:" + $0, $0, "your voice clone") }
     }
 }
@@ -321,5 +323,80 @@ struct CloneVoiceSheet: View {
         } catch {
             self.error = "Couldn't save the voice: \(error.localizedDescription)"
         }
+    }
+}
+
+// MARK: Mac voices (macOS Premium / Enhanced, spoken by the engine through the bundled juno-say helper)
+
+enum MacVoices {
+    /// English Premium and Enhanced voices installed on this Mac, and Personal Voice once allowed.
+    /// Siri voices are not offered to apps by macOS, so they never appear here.
+    static var all: [(id: String, name: String, note: String)] {
+        AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.hasPrefix("en") && ($0.quality == .enhanced || $0.quality == .premium || $0.voiceTraits.contains(.isPersonalVoice)) }
+            .sorted { $0.name < $1.name }
+            .map { v in
+                let kind = v.voiceTraits.contains(.isPersonalVoice) ? "Personal Voice" : (v.quality == .premium ? "Premium" : "Enhanced")
+                let name = v.name.replacingOccurrences(of: " (Enhanced)", with: "").replacingOccurrences(of: " (Premium)", with: "")
+                return ("mac:" + v.identifier, name, "Mac voice, \(kind), \(Locale.current.localizedString(forIdentifier: v.language) ?? v.language)")
+            }
+    }
+
+    /// System Settings > Accessibility > Spoken Content, where more voices are downloaded (Manage Voices).
+    static func openSpokenContent() {
+        for s in ["x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent",
+                  "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent"] {
+            if let u = URL(string: s), NSWorkspace.shared.open(u) { return }
+        }
+    }
+}
+
+struct MacVoicesSection: View {
+    @EnvironmentObject var web: WebController
+    @EnvironmentObject var prefs: Prefs
+    @State private var personal = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
+    @State private var voices = MacVoices.all
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Mac voices").font(.headline).padding(.top, 6)
+            Text("The Premium and Enhanced voices installed on this Mac. They start at once and use no graphics memory.")
+                .font(.callout).foregroundStyle(.secondary)
+            if voices.isEmpty {
+                Text("None installed yet.").font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(voices, id: \.id) { v in
+                HStack {
+                    Image(systemName: "macbook").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(v.name).font(.callout.weight(.semibold))
+                        Text(v.note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button { web.preview(v.id) } label: { Image(systemName: web.previewing == v.id ? "stop.circle" : "play.circle") }
+                        .buttonStyle(.plain).disabled(!web.engineReady).help("Preview")
+                    Button(prefs.voice == v.id ? "In use" : "Use") { prefs.voice = v.id }
+                        .controlSize(.small).disabled(prefs.voice == v.id || web.live)
+                }
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text("Download more in System Settings > Accessibility > Spoken Content > System voice > Manage Voices. Siri voices can't be used by other apps.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Open Spoken Content") { MacVoices.openSpokenContent() }.controlSize(.small)
+            }
+            if personal == .notDetermined {
+                HStack {
+                    Text("Use your Personal Voice (made in Accessibility > Personal Voice).").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Allow Personal Voice") {
+                        AVSpeechSynthesizer.requestPersonalVoiceAuthorization { s in
+                            Task { @MainActor in personal = s; voices = MacVoices.all }
+                        }
+                    }.controlSize(.small)
+                }
+            }
+        }
+        .onAppear { voices = MacVoices.all; personal = AVSpeechSynthesizer.personalVoiceAuthorizationStatus }
     }
 }
