@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 /// What Juno is doing right now, as shown by the orb and the state label.
@@ -146,6 +147,8 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
     /// v0.10: what Juno is doing right now, as one short line under the voice line ("Reading your calendar").
     /// From the engine's route and tool calls; it stays until the next one (no dots) and clears with the turn.
     @Published private(set) var heading: String?
+    /// An image picked to send with the next typed message (the icon row and the type box share it).
+    @Published var draftImage: URL?
     /// Mute: the mic (nothing captured or transcribed; the session stays open) and Juno's voice
     /// (captions only). Not remembered across launches: Juno always starts unmuted.
     @Published private(set) var micMuted = false
@@ -340,6 +343,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
     /// "New conversation": end this one and start a fresh note.
     func newConversation() {
         currentNote = nil
+        draftImage = nil
         trace = []; heading = nil   // the screen clears too; the talk itself is saved in History and the vault
         if live {
             stop()
@@ -347,6 +351,13 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         } else {
             turns = []
         }
+    }
+    /// Pick an image to send with the next typed message.
+    func pickDraftImage() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.image]
+        p.allowsMultipleSelection = false
+        if p.runModal() == .OK { draftImage = p.url }
     }
     /// A JSON message straight to the engine (e.g. the live screen context).
     func sendToEngine(_ obj: [String: Any]) {

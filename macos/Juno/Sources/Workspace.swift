@@ -262,6 +262,7 @@ struct TalkHome: View {
                     .padding(.horizontal, 20).padding(.top, 48)
             }
             Spacer(minLength: 24)
+            if showMark { JunoMark().padding(.bottom, 8) }
             VStack(spacing: 3) {
                 Text(topic.isEmpty ? "Say something, or type below" : topic)
                     .font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.tail)
@@ -272,7 +273,6 @@ struct TalkHome: View {
                     .contentTransition(.opacity)
             }
             .padding(.horizontal, 40)
-            ThinkingPop().frame(height: 26).padding(.top, 6)
             Group {
                 if let card = model.current {
                     StepLine(card: card, height: 70).padding(.horizontal, 60)
@@ -288,8 +288,12 @@ struct TalkHome: View {
                         .transition(.opacity)
                 }
             }
-            .frame(height: 150)
+            .frame(height: 130)
+            .padding(.bottom, -30)   // the line keeps its full swing; the heading and icons sit close under it
             .animation(.easeInOut(duration: 0.35), value: model.current == nil)
+            // v0.10 layout C: what Juno is doing, then the controls, right under the line.
+            ThinkingPop().frame(height: 22)
+            TalkIconRow().padding(.top, 4).padding(.bottom, 14)
             Text(caption.isEmpty ? (web.live ? web.state.hint : "Press Space, or click the line.") : "“\(caption)”")
                 .font(.system(size: 12.5)).foregroundStyle(caption.isEmpty ? Mono.muted : Mono.text.opacity(0.85))
                 .multilineTextAlignment(.center).lineLimit(3)
@@ -303,10 +307,85 @@ struct TalkHome: View {
                 if let card = web.confirm { ConfirmCardView(card: card).padding(.horizontal, 20).padding(.bottom, 8) }
             }
             JunoReceipt().padding(.horizontal, 20).padding(.bottom, 6)
-            JunoControlBar(docked: false)
+            JunoControlBar(docked: false, fieldOnly: true)
         }
         .foregroundStyle(Mono.text)
         .animation(.easeInOut(duration: 0.2), value: web.state)
+    }
+
+    @AppStorage("junoMark") private var markStyle = 2
+    private var showMark: Bool { markStyle > 0 }
+}
+
+/// The Talk screen's controls, centred under the voice line (v0.10 layout C): mic, voice, start fresh, attach, pause,
+/// plus interrupt and end while they apply.
+struct TalkIconRow: View {
+    @EnvironmentObject var web: WebController
+    /// Start-fresh symbol; the owner picks between the three in docs/juno-v0.10-talk-options.html.
+    @AppStorage("junoResetSymbol") private var resetSymbol = "arrow.counterclockwise"
+
+    var body: some View {
+        HStack(spacing: 8) {
+            MonoIconButton(symbol: web.micMuted ? "mic.slash.fill" : "mic.fill", on: web.micMuted,
+                           help: web.micMuted ? "Unmute mic (⇧⌘M)" : "Mute mic (⇧⌘M)") { web.toggleMicMute() }
+            MonoIconButton(symbol: web.voiceMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", on: web.voiceMuted,
+                           help: web.voiceMuted ? "Unmute voice (⇧⌘V)" : "Mute voice (⇧⌘V)") { web.toggleVoiceMute() }
+            MonoIconButton(symbol: resetSymbol, help: "Start fresh (⌘K). This talk stays in History.") { web.newConversation() }
+                .disabled(!web.live && web.turns.isEmpty)
+            MonoIconButton(symbol: "paperclip", on: web.draftImage != nil,
+                           help: web.draftImage == nil ? "Attach an image" : "Image attached: \(web.draftImage!.lastPathComponent)") {
+                web.pickDraftImage()
+            }
+            if web.state == .speaking {
+                MonoIconButton(symbol: "hand.raised.fill", help: "Interrupt (⌘.)") { web.interrupt() }
+                    .transition(.opacity)
+            }
+            if web.live {
+                MonoIconButton(symbol: "xmark", help: "End the conversation (Esc)") { web.stop() }
+                    .transition(.opacity)
+            }
+            MonoIconButton(symbol: web.live && !web.paused ? "pause.fill" : "play.fill", on: !web.live || web.paused,
+                           help: !web.live ? "Talk (Space)" : (web.paused ? "Carry on (Space)" : "Pause (Space)")) { web.orbAction() }
+                .disabled(!web.engineReady || web.state == .connecting)
+        }
+        .animation(.snappy(duration: 0.25), value: web.state == .speaking)
+        .animation(.snappy(duration: 0.25), value: web.live)
+    }
+}
+
+/// A small monochrome Juno mark above the topic (v0.10 layout C). 1: a dot on the line, 2: the line through a ring,
+/// 3: a J on the line; 0 hides it.
+struct JunoMark: View {
+    @AppStorage("junoMark") private var style = 2
+    var size: CGFloat = 18
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let k = sz.width / 34
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
+            let shade = GraphicsContext.Shading.color(Mono.text)
+            let stroke = StrokeStyle(lineWidth: 1.7 * k * 1.6, lineCap: .round, lineJoin: .round)
+            switch style {
+            case 1:
+                var l = Path(); l.move(to: p(3, 17)); l.addLine(to: p(31, 17))
+                ctx.stroke(l, with: shade, style: stroke)
+                ctx.fill(Path(ellipseIn: CGRect(x: (21 - 3.6) * k, y: (17 - 3.6) * k, width: 7.2 * k, height: 7.2 * k)), with: shade)
+            case 3:
+                var l = Path(); l.move(to: p(3, 26)); l.addLine(to: p(31, 26))
+                var j = Path(); j.move(to: p(20, 6)); j.addLine(to: p(20, 19))
+                j.addArc(center: p(15, 19), radius: 5 * k, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+                ctx.stroke(l, with: shade, style: stroke); ctx.stroke(j, with: shade, style: stroke)
+            default:
+                ctx.stroke(Path(ellipseIn: CGRect(x: 6 * k, y: 6 * k, width: 22 * k, height: 22 * k)), with: shade, style: stroke)
+                var w = Path(); w.move(to: p(2, 17))
+                for (x, y) in [(9.0, 17.0), (11.5, 12.0), (14.5, 22.0), (17.5, 8.0), (20.5, 20.0), (23, 17), (32, 17)] {
+                    w.addLine(to: p(x, y))
+                }
+                ctx.stroke(w, with: shade, style: stroke)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
