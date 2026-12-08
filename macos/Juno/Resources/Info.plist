@@ -2,28 +2,48 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleName</key><string>Juno</string>
-	<key>CFBundleDisplayName</key><string>Juno</string>
-	<key>CFBundleIdentifier</key><string>__BUNDLE_ID__</string>
-	<key>CFBundleExecutable</key><string>Juno</string>
-	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>0.7.1</string>
-	<key>CFBundleVersion</key><string>701</string>
-	<key>CFBundleIconFile</key><string>AppIcon</string>
-	<key>LSMinimumSystemVersion</key><string>14.0</string>
-	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
-	<key>NSHighResolutionCapable</key><true/>
-	<key>NSPrincipalClass</key><string>NSApplication</string>
-	<key>NSMicrophoneUsageDescription</key><string>Juno listens to your voice so the on-device speech model can talk with you. Audio never leaves this Mac.</string>
-	<key>NSCalendarsFullAccessUsageDescription</key><string>Juno reads and, after you say yes, changes your calendar events when you ask.</string>
-	<key>NSCalendarsUsageDescription</key><string>Juno reads and, after you say yes, changes your calendar events when you ask.</string>
-	<key>NSRemindersFullAccessUsageDescription</key><string>Juno reads and, after you say yes, changes your reminders when you ask.</string>
-	<key>NSRemindersUsageDescription</key><string>Juno reads and, after you say yes, changes your reminders when you ask.</string>
-	<key>NSAppleEventsUsageDescription</key><string>Juno controls apps such as Music, Mail and Messages only when you ask, and asks before sending anything.</string>
+	<key>CFBundleDisplayName</key>
+	<string>Juno</string>
+	<key>CFBundleExecutable</key>
+	<string>Juno</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>__BUNDLE_ID__</string>
+	<key>CFBundleName</key>
+	<string>Juno</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.8</string>
+	<key>CFBundleVersion</key>
+	<string>800</string>
+	<key>JunoPythonPath</key>
+	<string>__JUNO_PYTHON__</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<key>NSAllowsLocalNetworking</key><true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
 	</dict>
-	<key>JunoPythonPath</key><string>__JUNO_PYTHON__</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Juno controls apps such as Music, Mail and Messages only when you ask, and asks before sending anything.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Juno reads and, after you say yes, changes your calendar events when you ask.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Juno reads and, after you say yes, changes your calendar events when you ask.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Juno listens to your voice so the on-device speech model can talk with you. Audio never leaves this Mac.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Juno reads and, after you say yes, changes your reminders when you ask.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Juno reads and, after you say yes, changes your reminders when you ask.</string>
 </dict>
 </plist>
