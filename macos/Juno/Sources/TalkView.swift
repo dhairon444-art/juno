@@ -529,7 +529,7 @@ struct ThinkingSidebar: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if web.trace.isEmpty {
-                            Text("\(AssistantName.current)'s reasoning and activity appear here as she works: what she heard, the tools she calls and with what, searches, pages, sources and memory. Reasoning text needs the Deeper brain with Think first.")
+                            Text("\(AssistantName.current)'s reasoning and activity appear here as she works. Reasoning text needs Thinker reasons first (Settings › Brain map).")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                         let gs = groups
@@ -1005,7 +1005,7 @@ struct ChoiceCardView: View {
                     .buttonStyle(.plain)
                     .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [])
                     .disabled(choice.answered != nil)
-                    .help("Option \(letters[i]) (key \(i + 1), or say it)")
+                    .help("Option \(String(letters[i])) (key \(i + 1), or say it)")
                 }
             }
             if choice.allowOther && choice.answered == nil {

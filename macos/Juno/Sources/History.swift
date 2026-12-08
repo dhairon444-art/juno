@@ -201,7 +201,7 @@ struct HistoryView: View {
                     HistoryDetail(entry: e, query: query) { selection = nil }
                 } else {
                     ContentUnavailableView("Pick a conversation", systemImage: "text.bubble",
-                                           description: Text("Each conversation is also a note in your Obsidian vault in Obsidian."))
+                                           description: Text("Each conversation is also a note in your Obsidian vault."))
                 }
             }
             .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
@@ -253,9 +253,13 @@ struct HistoryView: View {
                 Picker("Date", selection: $range) {
                     Text("Any time").tag("all"); Text("Today").tag("today"); Text("Last 7 days").tag("7"); Text("Last 30 days").tag("30")
                 }
-                Picker("Personality", selection: $personality) {
-                    Text("Any personality").tag("any")
-                    ForEach(Array(Set(store.entries.map { $0.note.personality })).sorted(), id: \.self) { Text($0).tag($0) }
+                // Older conversations may carry a personality from before Juno had one assistant.
+                let roles = Array(Set(store.entries.map { $0.note.personality })).sorted()
+                if roles.count > 1 {
+                    Picker("Personality", selection: $personality) {
+                        Text("Any personality").tag("any")
+                        ForEach(roles, id: \.self) { Text($0).tag($0) }
+                    }
                 }
                 Picker("Length", selection: $lengthFilter) {
                     Text("Any length").tag("any"); Text("Under 2 min").tag("short"); Text("2–10 min").tag("medium"); Text("Over 10 min").tag("long")

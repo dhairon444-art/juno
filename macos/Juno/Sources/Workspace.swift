@@ -396,9 +396,9 @@ struct WorkPanel: View {
                 VStack(alignment: .leading, spacing: 8) {
                     switch tab {
                     case 0:
-                        if let c = model.current { WorkCardView(card: c) } else { empty("Nothing running. Ask \(AssistantName.current) to look something up or get something done.") }
+                        if let c = model.current { WorkCardView(card: c) } else { empty("Nothing running.") }
                     case 1:
-                        if model.done.isEmpty { empty("Finished work from this session shows here.") }
+                        if model.done.isEmpty { empty("Nothing finished yet.") }
                         ForEach(model.done) { WorkCardView(card: $0) }
                     case 2:
                         NeedsYouList()

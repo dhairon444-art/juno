@@ -294,7 +294,7 @@ struct DayView: View {
                     }
                 }
                 if let e = store.lastError { Text(e).font(.caption).foregroundStyle(Mono.muted) }
-                Text("Synced both ways with Reminders and Calendar. Say \"remind me…\" or \"add…\" and \(AssistantName.current) files it.")
+                Text("Synced with Reminders and Calendar.")
                     .font(.caption).foregroundStyle(Mono.faint)
             }
             .padding(24)

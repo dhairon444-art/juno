@@ -584,7 +584,7 @@ struct IslandSettingsSection: View {
         } header: {
             Text("Island")
         } footer: {
-            Text("During a conversation the notch grows sideways within the menu bar: the voice line on the left, a status dot on the right. Clicks still reach the menu bar. Rest the pointer on the notch for the panel: the line, the last reply, your day, talk, mute and a type field. Hidden at rest and over full-screen apps. Displays without a notch: click the menu bar icon.")
+            Text("During a conversation the notch widens: the voice line on the left, a status dot on the right. Rest the pointer on the notch (or click it) for the panel. Hidden at rest and over full-screen apps. Without a notch, click the menu bar icon.")
         }
     }
 }

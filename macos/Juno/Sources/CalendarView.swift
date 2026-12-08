@@ -348,23 +348,21 @@ struct CalendarView: View {
     private let cal = Calendar.current
 
     var body: some View {
-        HStack(spacing: 0) {
-            DayColumn(day: $selected, drawer: $drawer, newFocus: $newFocus)
-                .frame(width: 300)
-                .background(Mono.surface)
-                .overlay(alignment: .trailing) { Rectangle().fill(Mono.line).frame(width: 1) }
-            VStack(spacing: 0) {
-                toolbar
-                if listsMode { ListsView() } else { MonthGrid(month: month, selected: $selected) }
-            }
-            .overlay(alignment: .leading) {
-                if let d = drawer {
-                    DayDrawer(kind: d, day: selected) { withAnimation(.snappy) { drawer = nil } }
-                        .frame(width: 320)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+        // The day column gives way first when the window is narrow (side panels open): the month or lists side
+        // needs ~400 pt for its toolbar, and an overflowing row would push the whole window sideways.
+        GeometryReader { g in
+            let dayW = min(300, g.size.width - 400)
+            HStack(spacing: 0) {
+                if dayW >= 220 {
+                    DayColumn(day: $selected, drawer: $drawer, newFocus: $newFocus)
+                        .frame(width: dayW)
+                        .background(Mono.surface)
+                        .overlay(alignment: .trailing) { Rectangle().fill(Mono.line).frame(width: 1) }
                 }
+                main
             }
         }
+        .clipped()
         .foregroundStyle(Mono.text)
         .background(Mono.bg)
         .focusable()
@@ -403,6 +401,20 @@ struct CalendarView: View {
         .onChange(of: prefs.hiddenLists) { _, _ in store.reload() }
     }
 
+    private var main: some View {
+        VStack(spacing: 0) {
+            toolbar
+            if listsMode { ListsView() } else { MonthGrid(month: month, selected: $selected) }
+        }
+        .overlay(alignment: .leading) {
+            if let d = drawer {
+                DayDrawer(kind: d, day: selected) { withAnimation(.snappy) { drawer = nil } }
+                    .frame(width: 320)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+    }
+
     private var toolbar: some View {
         HStack(spacing: 8) {
             MonoIconButton(symbol: "chevron.left", help: "Previous month") { month = cal.date(byAdding: .month, value: -1, to: month)! }
@@ -415,13 +427,14 @@ struct CalendarView: View {
             Text(month.formatted(.dateTime.month(.wide).year())).font(.system(size: 15, weight: .semibold))
                 .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(-1).padding(.leading, 6)
             Spacer()
-            Picker("", selection: $listsMode) { Text("Month").tag(false); Text("Lists").tag(true) }
+            // Icons, not words: the toolbar must fit next to the day column in a default-size window.
+            Picker("View", selection: $listsMode) {
+                Image(systemName: "calendar").accessibilityLabel("Month").help("Month").tag(false)
+                Image(systemName: "list.bullet").accessibilityLabel("Lists").help("Lists").tag(true)
+            }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
-            Button("+ New") { newFocus = true }.buttonStyle(.plain)
-                .fixedSize()
-                .padding(.horizontal, 10).frame(height: 26)
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Mono.line))
-                .help("New for the selected day (N)")
+                .help(listsMode ? "Lists" : "Month")
+            MonoIconButton(symbol: "plus", help: "New for the selected day (N)") { newFocus = true }
             MonoIconButton(symbol: "gearshape", help: "Calendar settings") { showSettings.toggle() }
                 .popover(isPresented: $showSettings, arrowEdge: .bottom) { CalendarSettings().frame(width: 280).padding(14) }
         }
@@ -533,7 +546,7 @@ struct DayColumn: View {
 
     private func footButton(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).font(.system(size: 11.5)).frame(maxWidth: .infinity).padding(.vertical, 7)
+            Label(title, systemImage: symbol).font(.system(size: 11.5)).lineLimit(1).minimumScaleFactor(0.85).frame(maxWidth: .infinity).padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 8).strokeBorder(Mono.line))
                 .contentShape(Rectangle())
         }

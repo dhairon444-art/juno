@@ -34,13 +34,16 @@ struct ContentView: View {
     @EnvironmentObject var ui: UIState
     @ObservedObject private var layout = PanelLayout.shared
 
+    /// Both side columns share one width, so with both open the voice line sits in the window's middle.
+    static let sideWidth: CGFloat = 232
+
     /// The right column: on Talk when it's shown (toolbar button), and on every page while it holds the sections.
     private var rightVisible: Bool { (ui.tab == .talk && prefs.showThinking) || layout.side(of: .sections) == .right }
 
     var body: some View {
         HStack(spacing: 0) {
             // v0.9: panels on both sides; only the voice line in the middle stays put.
-            PanelColumn(side: .left).frame(width: 200)
+            PanelColumn(side: .left).frame(width: ContentView.sideWidth)
                 .overlay(alignment: .trailing) { Rectangle().fill(Mono.line).frame(width: 1) }
             Group {
                 switch ui.tab {
@@ -57,7 +60,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if rightVisible {
-                PanelColumn(side: .right).frame(width: 268)
+                PanelColumn(side: .right).frame(width: ContentView.sideWidth)
                     .overlay(alignment: .leading) { Rectangle().fill(Mono.line).frame(width: 1) }
                     .transition(.move(edge: .trailing))
             }
@@ -276,7 +279,7 @@ struct LegacyHistoryView: View {
                     SessionDetail(note: note)
                 } else {
                     ContentUnavailableView("Pick a conversation", systemImage: "text.bubble",
-                                           description: Text("Each conversation is also a note in your Obsidian vault in Obsidian."))
+                                           description: Text("Each conversation is also a note in your Obsidian vault."))
                 }
             }
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
@@ -371,7 +374,7 @@ struct SessionDetail: View {
                     }
                 }
                 if !note.persona.isEmpty {
-                    DisclosureGroup("Personality used") {
+                    DisclosureGroup("Instructions used") {
                         Text(note.persona).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                     }

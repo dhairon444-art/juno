@@ -115,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.title = "Juno"
         window.toolbarStyle = .unified
         window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none   // in light mode the rule cut through the top of the side panels
         window.contentView = NSHostingView(rootView: root)
         window.setFrameAutosaveName("JunoMain")
         if !window.setFrameUsingName("JunoMain") { window.center() }

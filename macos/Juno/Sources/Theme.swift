@@ -145,7 +145,9 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
         let amoled = UserDefaults.standard.string(forKey: "junoBackground") == "amoled"
         for w in NSApp.windows where !(w is NSPanel) {
             w.backgroundColor = amoled ? .black : .windowBackgroundColor
-            w.titlebarAppearsTransparent = amoled  // let the black window show through the toolbar
+            // Let the window show through the toolbar: always on the main window, whose side panels start under
+            // the title bar (an opaque light title bar clipped their tops); elsewhere only for AMOLED black.
+            w.titlebarAppearsTransparent = amoled || w.frameAutosaveName == "JunoMain"
         }
         if amoled && forced == nil { NSApp.appearance = NSAppearance(named: .darkAqua); return }
         switch forced ?? UserDefaults.standard.string(forKey: "junoAppearanceMode") ?? "system" {

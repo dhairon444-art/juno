@@ -143,11 +143,12 @@ struct PanelColumn: View {
                 }
                 .padding(.horizontal, 8).padding(.top, 46).padding(.bottom, 4)
             }
+            .noTopScrollEdge()
             AddPanelMenu(side: side).padding(.horizontal, 8).padding(.vertical, 8)
                 .overlay(alignment: .top) { Rectangle().fill(Mono.line).frame(height: 1) }
         }
         .frame(maxHeight: .infinity)
-        .background(Mono.surface)
+        .background(Mono.surface.ignoresSafeArea())   // up under the title bar too (light mode showed a white band)
     }
 }
 
@@ -297,9 +298,9 @@ struct PanelContent: View {
             switch id {
             case .sections: SectionsList()
             case .working:
-                if let c = model.current { WorkCardView(card: c) } else { empty("Nothing running. Ask \(AssistantName.current) to look something up or get something done.") }
+                if let c = model.current { WorkCardView(card: c) } else { empty("Nothing running.") }
             case .done:
-                if model.done.isEmpty { empty("Finished work from this session shows here.") }
+                if model.done.isEmpty { empty("Nothing finished yet.") }
                 ForEach(model.done) { WorkCardView(card: $0) }
             case .needs:
                 NeedsYouList()
@@ -468,5 +469,14 @@ struct ThinkingLog: View {
             }
         }
         .textSelection(.enabled)
+    }
+}
+
+
+extension View {
+    /// macOS 26 and later draw a scroll edge under the title bar; in light mode it showed as a rule across the
+    /// top panel of each side column. The columns have no title bar content to separate.
+    @ViewBuilder func noTopScrollEdge() -> some View {
+        if #available(macOS 26, *) { scrollEdgeEffectHidden(true, for: .top) } else { self }
     }
 }
