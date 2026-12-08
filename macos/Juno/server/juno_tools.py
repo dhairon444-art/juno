@@ -129,6 +129,10 @@ TOOLS = [
 TOOLS += [
     _fn("set_voice", "Change the voice you speak with when the owner asks ('switch to Ming male', 'use the Breeze voice', "
         "'go back to Heart'). The choice is remembered.", {"name": {"type": "string", "description": "the voice as the owner said it"}}, ["name"]),
+    _fn("set_brains", "Switch the pair of brains you run on when the owner asks ('use the Best brains', 'switch to Light', "
+        "'use the faster brains'). Presets: Best (Gemma 4 E4B + Qwen3.5 9B), Balanced (Gemma 4 E4B + Qwen3 8B), "
+        "Light (Qwen3 4B + Qwen3 8B). You restart a few seconds after this reply, so say so; remembered.",
+        {"preset": {"type": "string", "enum": ["best", "balanced", "light"]}}, ["preset"]),
     _fn("update_how_i_work", "Change how you work when the owner says so ('from now on...', 'stop doing...', 'always...'). "
         "Writes their rule in plain words to 'How Juno works'; it applies from the next conversation.",
         {"section": {"type": "string", "description": "personality, speaking, on_her_own, sources or other"},

@@ -406,7 +406,16 @@ def main() -> None:
     t0 = time.time()
     emit("PROGRESS", "0.06|Loading speech recognition|4")
     emit("STATUS", "Loading speech recognition (Parakeet)")
-    from mlx_audio.stt.utils import load as load_stt
+    from mlx_audio.stt.utils import load as _load_stt
+
+    def load_stt(repo: str):
+        """Parakeet ships in fp32; bf16 halves it (2.5 -> 1.2 GB) with the same word error rate on Juno's
+        68 voice samples (3.7% vs 4.0%, 8 Dec 2026). JUNO_STT_FP32=1 keeps fp32."""
+        m_ = _load_stt(repo)
+        if env("STT_FP32") != "1":
+            m_.set_dtype(mx.bfloat16)
+            mx.eval(m_.parameters())
+        return m_
     # Chat mode keeps RAM for a bigger brain: no speech recognition, and the voice loads only for Read aloud.
     speech = {"stt": None if args.chat else load_stt(args.stt), "id": "" if args.chat else args.stt}
     if not args.chat:
@@ -466,6 +475,12 @@ def main() -> None:
     for _ in stream_generate(lm, tokenizer, "Hello", max_tokens=2):
         pass
     emit("STATUS", f"Warm-up: language model {time.time() - tw:.1f}s")
+    # MLX keeps freed GPU buffers for reuse; uncapped, that held ~1.4 GB extra on a 24 GB Mac (v0.8).
+    # JUNO_MLX_CACHE_GB changes the cap (0 frees buffers at once).
+    try:
+        mx.set_cache_limit(int(float(env("MLX_CACHE_GB") or 0.5) * 1e9))
+    except Exception as exc:
+        emit("STATUS", f"MLX cache cap not set: {exc}")
     mx.clear_cache()
     emit("STATUS", f"Models loaded in {time.time() - t0:.0f}s")
     emit("MEMORY", f"active={mx.get_active_memory() / 1e9:.2f}GB peak={mx.get_peak_memory() / 1e9:.2f}GB")
@@ -740,14 +755,24 @@ def main() -> None:
     # One thread owns all GPU (MLX) work; VAD runs on the CPU stream next to it.
     gpu_jobs: queue.Queue = queue.Queue()
     idle_jobs: list = []   # generators stepped only while no job waits (GPU thread)
+    # The thinker leaves memory after THINKER_IDLE_S without a thinker turn and comes back for the next one
+    # (load ~3 s + its prompt cache from disk ~1 s, measured on the M4 Air). 0 keeps it loaded.
+    THINKER_IDLE_S = float(env("THINKER_IDLE_S") or 300)
+    thinker_ctl: dict = {"unloaded": False, "last": time.monotonic(), "tick": None}
 
     def gpu_worker_main():
         # MLX streams are per thread: this thread gets its own GPU stream.
         with mx.stream(mx.new_stream(mx.gpu)):
             while True:
                 try:
-                    fn = gpu_jobs.get(timeout=0.05 if idle_jobs else None)
+                    fn = gpu_jobs.get(timeout=0.05 if idle_jobs else (30 if thinker_ctl["tick"] else None))
                 except queue.Empty:
+                    if not idle_jobs:
+                        try:
+                            thinker_ctl["tick"]()   # nothing running on the GPU: maybe unload an idle thinker
+                        except Exception as exc:
+                            emit("ERROR", f"idle check failed: {exc!r}")
+                        continue
                     # Nothing waiting: one small step of background work (e.g. priming the thinker),
                     # so a turn that arrives meanwhile waits at most one step.
                     try:
@@ -984,6 +1009,42 @@ def main() -> None:
             prime_brain_later(brains["thinker"], build_messages(last_persona["text"]))
         except Exception as exc:
             emit("ERROR", f"thinker not loaded: {exc}")
+
+    def thinker_on() -> bool:
+        """A thinker is configured and usable: loaded, or unloaded while idle (it comes back when needed)."""
+        return brains["thinker"] is not None or thinker_ctl["unloaded"]
+
+    def thinker_idle_tick() -> None:
+        """GPU thread, nothing running: unload the thinker after THINKER_IDLE_S without a thinker turn."""
+        b_ = brains["thinker"]
+        if b_ is None or any(j_[0] is b_ for j_ in idle_jobs):   # still priming counts as in use
+            return
+        idle_ = time.monotonic() - thinker_ctl["last"]
+        if idle_ < THINKER_IDLE_S:
+            return
+        unload_brain(brains, "thinker")
+        thinker_ctl["unloaded"] = True
+        emit("STATUS", f"Thinker unloaded after {idle_ / 60:.0f} min without a thinker turn; it reloads for the next one")
+
+    def thinker_ready(msgs: list) -> dict | None:
+        """The thinker for this turn (GPU thread), reloading it if it was unloaded while idle. None: use the talker."""
+        thinker_ctl["last"] = time.monotonic()
+        if brains["thinker"] is None and thinker_ctl["unloaded"]:
+            t_ = time.time()
+            try:
+                b_ = load_brain(args.thinker, args.thinker_draft)
+                for _ in prime_brain_steps(b_, [dict(m_) for m_ in msgs if m_["role"] == "system"]):
+                    pass
+            except Exception as exc:
+                emit("ERROR", f"thinker reload failed, the talker answers: {exc!r}")
+                return None
+            brains["thinker"], thinker_ctl["unloaded"] = b_, False
+            emit("STATUS", f"Thinker reloaded in {time.time() - t_:.1f}s")
+        thinker_ctl["last"] = time.monotonic()
+        return brains["thinker"]
+
+    if brains["thinker"] is not None and THINKER_IDLE_S > 0:
+        thinker_ctl["tick"] = thinker_idle_tick
     vision = Vision(emit, gpu_jobs)
 
     def side_llm(msgs: list, max_tokens: int) -> str:
@@ -1807,6 +1868,8 @@ def main() -> None:
                 """Stream one assistant message; speak it sentence by sentence.
                 Returns (text, tool_calls). Text after a <tool_call> tag is not spoken."""
                 B = st.get("use")   # None: the talker; else the thinker or heavy brain for this turn
+                if B == "thinker":   # chosen by the router; loaded now if it was unloaded while idle
+                    B = st["use"] = thinker_ready(messages)
                 if B is None:
                     lm_, tok_, draft_, cache_, tool_start_ = lm, tokenizer, draft, st["cache"], TOOL_START
                     msgs_, tools_, think_ = messages, tpl_tools(), think
@@ -2175,9 +2238,9 @@ def main() -> None:
                 act_req["on"] = bool(args.tools and ACT_ASK.search(text or ""))
                 acted = confirmed_ok
                 st["use"] = None
-                if brains["thinker"] is None:
+                if not thinker_on():
                     st.pop("lens_on", None)
-                if brains["thinker"] is not None and not internal:
+                if thinker_on() and not internal:
                     who_, why_ = ("thinker", "forced") if args.route == "thinker" else ("talker", "forced") \
                         if args.route == "talker" else route_brain(text, act_req["on"])
                     lens_ = st.pop("lens_on", None)
@@ -2187,8 +2250,8 @@ def main() -> None:
                     if who_ == "talker":
                         event(t="brain", who="talker", why=why_)
                     if who_ == "thinker":
-                        st["use"] = brains["thinker"]
-                        trace("brain", f"Thinker ({model_name(brains['thinker']['id'])}): {why_}")
+                        st["use"] = "thinker"
+                        trace("brain", f"Thinker ({model_name(args.thinker)}): {why_}")
                         event(t="brain", who="thinker", why=why_)
                 ask_cloud = ""
                 if heavy_cloud is not None and not internal:
@@ -2196,7 +2259,7 @@ def main() -> None:
                     if cloud_go or (hv_ and named_):
                         st["use"] = "cloud"
                     elif local_go:
-                        st["use"] = brains["thinker"]
+                        st["use"] = "thinker" if thinker_on() else None
                     elif hv_ and not act_req["on"]:
                         ask_cloud = cloud_name
 
@@ -2235,7 +2298,7 @@ def main() -> None:
                     if cloud_answer(messages, say, send_text, speak, cancelled, persona, trace):
                         rounds = 0
                     else:
-                        st["use"] = brains["thinker"]
+                        st["use"] = "thinker" if thinker_on() else None
                 queued: list[dict] = []   # further tool calls from the same reply, run in order
                 if args.tools and (read_ := read_url_request(text)):
                     # "Read/summarise <link>": read it first instead of answering from memory.

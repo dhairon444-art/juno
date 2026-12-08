@@ -63,6 +63,7 @@ final class ToolRunner {
             case "vault_note": return try vaultNote(args)
             case "apple_note": return try await appleNote(args)
             case "set_voice": return try await setVoice(try str(args, "name"))
+            case "set_brains": return try await setBrains(try str(args, "preset"))
             case "update_how_i_work":
                 let title = HowJunoWorks.shared.apply(section: args["section"] as? String ?? "", text: try str(args, "text"),
                                                       add: (args["mode"] as? String ?? "add") != "replace")
@@ -733,6 +734,30 @@ final class ToolRunner {
         prefs.voice = id
         let n = Voices.name(id)
         return ok("Now speaking as \(n)", ["voice": id, "name": n])
+    }
+
+    /// "Use the Best brains": one of the Brain map presets, saved like a click there; the engine restarts a few
+    /// seconds later so this reply can still be spoken.
+    @MainActor private func setBrains(_ name: String) throws -> Result {
+        let key = name.lowercased()
+        guard let p = JunoModels.presets.first(where: { key.contains($0.id) || key.contains($0.name.lowercased()) }) else {
+            throw ToolError("The brain presets are Best, Balanced and Light. Which one?")
+        }
+        let missing = [p.talker, p.thinker, p.heavy].filter { !$0.isEmpty && !JunoModels.isInstalled($0) }
+        guard missing.isEmpty else {
+            throw ToolError("\(p.name) needs \(missing.compactMap { JunoModels.model($0)?.name }.joined(separator: ", ")), which isn't installed.")
+        }
+        let d = UserDefaults.standard
+        if d.string(forKey: ModelRole.talker.key) == p.talker && d.string(forKey: ModelRole.thinker.key) == p.thinker {
+            return ok("Already on \(p.name) (\(p.note)).")
+        }
+        d.set(p.talker, forKey: ModelRole.talker.key)
+        d.set(p.thinker, forKey: ModelRole.thinker.key)
+        guard let app = AppDelegate.shared else { return ok("Saved \(p.name); it applies the next time \(AssistantName.current) starts.") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            app.model.restart(voice: app.prefs.voice, persona: app.prefs.persona, brain: app.prefs.brain)
+        }
+        return ok("Switching to \(p.name) (\(p.note)). Restarting in a few seconds; back in about 20.")
     }
 
     @MainActor private func switchPersonality(_ name: String) throws -> Result {
