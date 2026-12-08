@@ -596,7 +596,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "History", action: #selector(showHistory), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Juno Settings…", action: #selector(openSettingsMenu), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit \(AssistantName.current)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        // Asks first: it sits right under Settings and was easy to hit by accident (⌘Q in the app menu stays direct).
+        menu.addItem(withTitle: "Quit \(AssistantName.current)…", action: #selector(confirmQuit), keyEquivalent: "").target = self
+    }
+
+    @objc func confirmQuit() {
+        let a = NSAlert()
+        a.messageText = "Quit \(AssistantName.current)?"
+        a.informativeText = "The notch, the hotkeys and the check-ins stop until you open \(AssistantName.current) again."
+        a.addButton(withTitle: "Quit")
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if a.runModal() == .alertFirstButtonReturn { NSApp.terminate(nil) }
     }
 
     // MARK: misc
