@@ -656,6 +656,51 @@
    "size_mb": 284,
    "accent": "American",
    "verified": false
+  },
+  {
+   "id": "ming:US_Emma",
+   "name": "Ming Emma",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "American",
+   "verified": true
+  },
+  {
+   "id": "ming:US_James",
+   "name": "Ming James",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "American",
+   "verified": true
+  },
+  {
+   "id": "ming:UK_Charlotte",
+   "name": "Ming Charlotte",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "British",
+   "verified": true
+  },
+  {
+   "id": "ming:UK_George",
+   "name": "Ming George",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "British",
+   "verified": true
+  },
+  {
+   "id": "ming:US_Stella",
+   "name": "Ming Stella",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "American",
+   "verified": true
   }
  ]
 }

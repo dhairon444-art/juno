@@ -26,7 +26,10 @@ PACKS = {
     "melo": ("mlx-community/MeloTTS-English-MLX", 44100),
     "soprano": ("mlx-community/Soprano-1.1-80M-bf16", 32000),
     "clone": ("mlx-community/MOSS-TTS-Nano-100M", 48000),
+    # Ming 3.0 TTS 0.5B (MIT), 8-bit MLX; downloaded to Juno's own model folder, rate-limited.
+    "ming": (str(Path.home() / ".cache/juno-voice-models/mlx-community/Ming-3.0-tts-0.5B-8bit"), 44100),
 }
+MING_VOICES = ("US_Emma", "US_James", "UK_Charlotte", "UK_George", "US_Stella")
 MELO_SPEAKERS = ("EN-US", "EN-BR", "EN_INDIA", "EN-AU")
 # The talk-speed setting works by changing the speaking rate where the engine supports it.
 SPEED_OK = {"melo", "mac"}
@@ -74,6 +77,8 @@ class PackVoices:
             return arg in MELO_SPEAKERS
         if p == "soprano":
             return True
+        if p == "ming":
+            return arg in MING_VOICES and Path(PACKS["ming"][0], "config.json").exists()
         if p == "mac":
             return bool(re.fullmatch(r"com\.apple\.[\w.-]{3,120}", arg)) and JUNO_SAY.exists()
         return bool(re.fullmatch(r"[\w .-]{1,40}", arg)) and arg in self.clone_names()
@@ -102,6 +107,9 @@ class PackVoices:
         mx.clear_cache()
         t = time.time()
         self.models[p] = load_model(PACKS[p][0])
+        if p == "ming":   # the first generation compiles kernels (~1 s more): do it now, not in the first reply
+            for _ in self.models[p].generate(text="Hi.", voice=voice.split(":", 1)[1], stream=True, streaming_interval=0.5):
+                pass
         self.emit("MEMORY", f"voice pack {p} loaded in {time.time() - t:.1f}s, active={mx.get_active_memory() / 1e9:.2f}GB")
 
     def unload(self) -> None:
@@ -132,6 +140,9 @@ class PackVoices:
             it = m.generate(text, voice=arg, speed=speed)
         elif p == "soprano":
             it = m.generate(text)
+        elif p == "ming":
+            # Streams half-second chunks: speech starts in about 2 s next to the talker (measured 7 Dec).
+            it = m.generate(text=text, voice=arg, stream=True, streaming_interval=0.5)
         else:
             it = m.generate(text, ref_audio=str(self.dir / f"{arg}.wav"), audio_tokenizer_source=self._moss_tokenizer())
         for r in it:
