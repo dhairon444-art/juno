@@ -33,8 +33,10 @@ struct Sidebar: View {
                        help: "Her rules and habits in plain words; change them here or by voice") { ui.tab = .how }
             SidebarRow(title: "Connections", symbol: "point.3.connected.trianglepath.dotted", selected: ui.tab == .connections,
                        help: "Calendar, Reminders, your vault, the microphone and the other things Juno uses") { ui.tab = .connections }
-            SidebarRow(title: "Settings", symbol: "gearshape", selected: false, help: "Settings (⌘,)") { AppActions.openSettings(.general) }
             Spacer()
+            RAMMeter().padding(.horizontal, 10).padding(.bottom, 6)
+            SidebarRow(title: "Settings", symbol: "gearshape", selected: false, help: "Settings (⌘,)") { AppActions.openSettings(.general) }
+                .padding(.bottom, 10)
         }
         .padding(.top, 46).padding(.horizontal, 8)
         .frame(width: 186)
@@ -268,6 +270,7 @@ struct TalkHome: View {
                     .contentTransition(.opacity)
             }
             .padding(.horizontal, 40)
+            ThinkingPop().frame(height: 26).padding(.top, 6)
             Group {
                 if let card = model.current {
                     StepLine(card: card, height: 70).padding(.horizontal, 60)
@@ -305,6 +308,63 @@ struct TalkHome: View {
     }
 }
 
+// MARK: - Thinking: a few words while Juno works; the whole trace goes to the session note
+
+struct ThinkingPop: View {
+    @EnvironmentObject var web: WebController
+    @State private var open = false
+
+    private var busy: Bool { web.live && [.thinking, .checking, .working].contains(web.state) }
+    /// This turn's trace (since what was heard), newest last.
+    private var recent: [TraceItem] {
+        guard let i = web.trace.lastIndex(where: { $0.kind == "heard" }) else { return [] }
+        return Array(web.trace[(i + 1)...]).filter { $0.kind != "sources" }
+    }
+    private func words(_ t: TraceItem) -> String {
+        let text: String
+        if t.kind == "call" {
+            text = WorkModel.label(String(t.text.split(whereSeparator: { "( :".contains($0) }).first ?? ""))
+        } else {
+            text = t.text.replacingOccurrences(of: "\n", with: " ")
+        }
+        let w = text.split(separator: " ")
+        return w.prefix(9).joined(separator: " ") + (w.count > 9 ? "…" : "")
+    }
+
+    var body: some View {
+        ZStack {
+            if busy, let last = recent.last {
+                Button { withAnimation(.snappy) { open.toggle() } } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if open {
+                            ForEach(recent.suffix(4)) { t in Text(words(t)).lineLimit(1) }
+                        } else {
+                            Text(words(last)).lineLimit(1)
+                        }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(Mono.muted)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Capsule().fill(Mono.raised).opacity(open ? 0 : 1))
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Mono.raised).opacity(open ? 1 : 0))
+                }
+                .buttonStyle(.plain)
+                .help("What \(AssistantName.current) is thinking. The full trace is saved in this conversation's note in your vault.")
+                .transition(.opacity)
+                .id(last.id)
+            }
+        }
+        .animation(.easeOut(duration: 0.4), value: busy)
+        .animation(.easeOut(duration: 0.25), value: recent.last?.id)
+        .onChange(of: busy) { _, b in if !b { open = false } }
+        .task(id: open) {   // expanded only briefly
+            guard open else { return }
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            open = false
+        }
+        .zIndex(1)
+    }
+}
+
 // MARK: - Right: working on / done / needs you
 
 struct WorkPanel: View {
@@ -317,10 +377,10 @@ struct WorkPanel: View {
         let model = WorkModel(web: web, store: store)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 2) {
-                ForEach(Array(["Working on", "Done", "Needs you"].enumerated()), id: \.offset) { i, t in
+                ForEach(Array(["Working", "Done", "Needs you", "Day"].enumerated()), id: \.offset) { i, t in
                     let n = i == 2 ? model.needs : (i == 0 ? (model.current == nil ? 0 : 1) : 0)
                     Button { tab = i } label: {
-                        Text(n > 0 ? "\(t) \(n)" : t).font(.system(size: 11.5, weight: tab == i ? .semibold : .regular))
+                        Text(n > 0 ? "\(t) \(n)" : t).font(.system(size: 11, weight: tab == i ? .semibold : .regular)).lineLimit(1)
                             .foregroundStyle(tab == i ? Mono.text : Mono.muted)
                             .frame(maxWidth: .infinity).frame(height: 24)
                             .background(RoundedRectangle(cornerRadius: 6).fill(tab == i ? Mono.sel : .clear))
@@ -338,9 +398,11 @@ struct WorkPanel: View {
                     case 1:
                         if model.done.isEmpty { empty("Finished work from this session shows here.") }
                         ForEach(model.done) { WorkCardView(card: $0) }
-                    default:
+                    case 2:
                         NeedsYouList()
                         if model.needs == 0 { empty("Nothing needs you.") }
+                    default:
+                        DaySummary()
                     }
                 }
                 .padding(.bottom, 12)
@@ -353,6 +415,59 @@ struct WorkPanel: View {
 
     private func empty(_ s: String) -> some View {
         Text(s).font(.system(size: 11.5)).foregroundStyle(Mono.muted).padding(.top, 6).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The day at a glance (the right panel's Day tab): today's progress as a thin line, then due today, open and
+/// overdue, with a quick review of the overdue ones.
+struct DaySummary: View {
+    @EnvironmentObject var ui: UIState
+    @ObservedObject private var store = AssistantStore.shared
+    @State private var review = false
+
+    var body: some View {
+        let total = store.doneToday + store.dueToday.count
+        let f = total == 0 ? 0 : CGFloat(store.doneToday) / CGFloat(total)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text(total == 0 ? "nothing due" : "\(store.doneToday) of \(total) done").font(.system(size: 10.5)).foregroundStyle(Mono.muted)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Mono.line).frame(height: 2)
+                    Capsule().fill(Mono.text).frame(width: max(f > 0 ? 4 : 0, g.size.width * f), height: 2)
+                }
+            }
+            .frame(height: 2)
+            .animation(.easeOut(duration: 0.4), value: f)
+            .help("Today's reminders: the line fills as you tick them off")
+            row("Due today", store.dueToday.count) { UserDefaults.standard.set(0, forKey: "junoDayPage"); ui.tab = .day }
+            row("Open", store.tasks.count) { UserDefaults.standard.set(2, forKey: "junoDayPage"); ui.tab = .day }
+            HStack {
+                row("Overdue", store.overdue.count) { review = true }
+                if !store.overdue.isEmpty {
+                    Button("Review") { review = true }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold))
+                        .help("Move them to today, tomorrow or next week, mark them done, or let \(AssistantName.current) help")
+                        .popover(isPresented: $review, arrowEdge: .leading) { OverdueReview { review = false } }
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Mono.line))
+    }
+
+    private func row(_ title: String, _ n: Int, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).font(.system(size: 11.5)).foregroundStyle(Mono.muted)
+                Spacer()
+                Text("\(n)").font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -610,5 +725,99 @@ struct ConnectionsView: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Mono.line))
+    }
+}
+
+// MARK: - RAM meter: a thin line filling with used memory
+
+@MainActor
+final class RAMMonitor: ObservableObject {
+    static let shared = RAMMonitor()
+    @Published private(set) var reading = MemoryReading.now()
+    @Published private(set) var pressure = false
+    private var timer: Timer?
+    private var source: DispatchSourceMemoryPressure?
+
+    private init() {
+        // host_statistics64 every 1.5 s: a few microseconds, no heavy API.
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.reading = MemoryReading.now() }
+        }
+        let src = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+        src.setEventHandler { [weak self] in
+            let e = src.data
+            Task { @MainActor in self?.pressure = e.contains(.warning) || e.contains(.critical) }
+        }
+        src.resume()
+        source = src
+    }
+
+    /// Physical footprint of a process (what Activity Monitor calls Memory), in GB.
+    static func footprint(_ pid: pid_t) -> Double {
+        var info = rusage_info_v2()
+        let r = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
+        }
+        return r == 0 ? Double(info.ri_phys_footprint) / 1e9 : 0
+    }
+}
+
+struct RAMMeter: View {
+    @ObservedObject private var ram = RAMMonitor.shared
+    @EnvironmentObject var model: ModelProcess
+    @State private var open = false
+
+    var body: some View {
+        let r = ram.reading
+        let f = min(1, r.usedGB / max(r.totalGB, 1))
+        Button { open.toggle() } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Memory").font(.system(size: 10.5, weight: ram.pressure ? .bold : .regular))
+                    Spacer()
+                    if ram.pressure { Text("running low").font(.system(size: 10, weight: .bold)) }
+                }
+                .foregroundStyle(ram.pressure ? Mono.text : Mono.muted)
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Mono.line).frame(height: ram.pressure ? 3 : 2)
+                        Capsule().fill(Mono.text.opacity(ram.pressure ? 1 : 0.75)).frame(width: g.size.width * f, height: ram.pressure ? 3 : 2)
+                    }
+                }
+                .frame(height: 3)
+                .animation(.easeOut(duration: 0.6), value: f)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(String(format: "%.1f / %.0f GB in use", r.usedGB, r.totalGB) + (ram.pressure ? ". macOS reports memory pressure: closing apps or a smaller brain helps." : ". Click for the breakdown."))
+        .accessibilityLabel(String(format: "Memory %.1f of %.0f gigabytes used", r.usedGB, r.totalGB))
+        .popover(isPresented: $open, arrowEdge: .trailing) { breakdown.padding(14).frame(width: 290) }
+    }
+
+    private var breakdown: some View {
+        let r = ram.reading
+        let engine = model.enginePID.map(RAMMonitor.footprint) ?? 0
+        let app = RAMMonitor.footprint(getpid())
+        let rest = max(0, r.usedGB - engine - app)
+        return VStack(alignment: .leading, spacing: 7) {
+            Text(String(format: "%.1f / %.0f GB in use", r.usedGB, r.totalGB)).font(.system(size: 13, weight: .semibold))
+            line("\(AssistantName.current) engine (brain and voice)", engine)
+            ForEach(model.memoryNotes.suffix(3), id: \.self) { n in
+                Text(n).font(.system(size: 10)).foregroundStyle(Mono.muted).lineLimit(2).padding(.leading, 10)
+            }
+            line("\(AssistantName.current) app", app)
+            line("Rest of the Mac", rest)
+            if r.swapGB > 0.5 { Text(String(format: "Swap in use: %.1f GB (slower)", r.swapGB)).font(.system(size: 10.5)).foregroundStyle(Mono.muted) }
+            if ram.pressure { Text("Memory pressure is high. Closing other apps or choosing a smaller brain in Settings helps.").font(.system(size: 10.5, weight: .semibold)) }
+        }
+    }
+
+    private func line(_ name: String, _ gb: Double) -> some View {
+        HStack {
+            Text(name).font(.system(size: 11.5))
+            Spacer()
+            Text(String(format: "%.1f GB", gb)).font(.system(size: 11.5).monospacedDigit())
+        }
     }
 }

@@ -1091,10 +1091,10 @@ def main() -> None:
         show = {"on": request.query.get("showThinking") == "1"}
 
         def trace(kind: str, text_: str) -> None:
-            """Activity trace for the Show thinking panel; kept in the note only when the panel is on."""
+            """Activity trace: a few words on screen while Juno works; the whole trace is kept in the session
+            note (a folded Thinking section, linked from the day's journal), not on screen."""
             event(t="trace", kind=kind, text=str(text_)[:600])
-            if show["on"]:
-                recorder.thinking.append((time.strftime("%H:%M:%S"), kind, str(text_)[:1500]))
+            recorder.thinking.append((time.strftime("%H:%M:%S"), kind, str(text_)[:1500]))
 
         def set_state(s: str) -> None:
             send(7, s.encode())
@@ -1998,7 +1998,7 @@ def main() -> None:
                 if think_buf:
                     event(t="thought", text="".join(think_buf))
                     think_text.append("".join(think_buf))
-                if think_text and show["on"]:
+                if think_text:
                     recorder.thinking.append((time.strftime("%H:%M:%S"), "reasoning", "".join(think_text).strip()[:4000]))
                 think_text.clear()
                 if env("DEBUG_GEN") == "1":

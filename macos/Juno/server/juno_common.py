@@ -272,7 +272,7 @@ class SessionRecorder:
         self.choices: list[tuple] = []   # (question, options, chosen, correct or None)
         self.watched: list[tuple] = []   # (app, window) seen by Live Screen; only these names are kept
         self.research: list[dict] = []   # research briefs (question, sources with quotes)
-        self.thinking: list[tuple] = []  # (time, kind, text), only when Show thinking is on
+        self.thinking: list[tuple] = []  # (time, kind, text): the whole thinking trace, folded in the note
         self.last_mono: dict[str, float] = {}
         self.lock = threading.Lock()
         self.finished = False

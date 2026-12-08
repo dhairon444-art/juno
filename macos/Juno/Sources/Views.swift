@@ -65,7 +65,7 @@ struct ContentView: View {
                             .help(prefs.showThinking ? "Fold away the panel on the right (⌥⌘T)" : "Show what \(AssistantName.current) is working on, has done and needs from you (⌥⌘T)")
                             .accessibilityLabel("Work panel")
                     }
-                    DayPill { UserDefaults.standard.set(0, forKey: "junoDayPage"); ui.tab = .day }
+                    // The day summary lives in the right panel's Day tab (owner, 8 Dec), not in the title bar.
                 }
             }
         }

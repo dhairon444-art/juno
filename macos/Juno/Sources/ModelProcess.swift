@@ -32,6 +32,10 @@ final class ModelProcess: ObservableObject {
     @Published private(set) var sessionsChanged = 0
 
     private var process: Process?
+    /// The engine's process, for the RAM meter's breakdown.
+    var enginePID: pid_t? { process?.isRunning == true ? process?.processIdentifier : nil }
+    /// What the engine reports loading ("Qwen3 8B (4-bit) loaded in 3.3s, active=11.91GB"), newest last.
+    @Published private(set) var memoryNotes: [String] = []
     private var stdinPipe: Pipe?
     private var lineBuffer = Data()
     private var logHandle: FileHandle?
@@ -249,6 +253,8 @@ final class ModelProcess: ObservableObject {
                 progress = Progress(fraction: frac, next: nextStops.first { $0 > frac + 0.001 } ?? 1.0,
                                     label: f[1], since: Date(), estimate: max(1, Double(f[2]) ?? 3))
             }
+        } else if line.hasPrefix("JUNO_MEMORY ") {
+            memoryNotes = Array((memoryNotes + [String(line.dropFirst("JUNO_MEMORY ".count))]).suffix(6))
         } else if line.hasPrefix("JUNO_STATUS ") {
             let s = String(line.dropFirst("JUNO_STATUS ".count))
             if case .starting = state { status = s }
