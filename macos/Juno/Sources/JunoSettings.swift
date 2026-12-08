@@ -15,23 +15,17 @@ enum Brain: String, CaseIterable, Identifiable {
     var canThink: Bool { self != .fast }
 }
 
-/// The five best Kokoro voices, by Kokoro's own quality grades (VOICES.md).
+/// Juno's voices (owner's choice, 8 Dec 2026): Breeze TTS 2 (default) and Ming 3.0. Kokoro, Qwen3-TTS, the Mac
+/// voices and the older packs are no longer offered.
 enum Voices {
     static let builtIn: [(id: String, name: String, note: String)] = [
-        ("af_heart", "Heart", "warmest, highest-rated"),
-        ("af_bella", "Bella", "bright, American"),
-        ("af_nicole", "Nicole", "soft, made for headphones"),
-        ("bf_emma", "Emma", "British"),
-        ("af_sarah", "Sarah", "clear, American"),
+        ("breeze:female", "Breeze (woman)", "warm and clear; the default"),
+        ("breeze:male", "Breeze (man)", "warm and clear"),
+        ("ming:US_Emma", "Ming Emma", "American woman"),
+        ("ming:US_James", "Ming James", "American man"),
     ]
-    /// The five built-in voices plus any added from the Marketplace's Voices section.
-    static var all: [(id: String, name: String, note: String)] {
-        builtIn + VoiceCatalog.added.compactMap { id in
-            guard !builtIn.contains(where: { $0.id == id }), let v = VoiceCatalog.voice(id) else { return nil }
-            return (v.id, v.name, v.note)
-        } + VoiceCatalog.extraVoices
-    }
-    static let defaultVoice = "af_heart"
+    static var all: [(id: String, name: String, note: String)] { builtIn }
+    static let defaultVoice = "breeze:female"
     /// Display name for a voice id, including voices from older sessions.
     static func name(_ id: String) -> String {
         if let v = all.first(where: { $0.id == id }) { return v.name }

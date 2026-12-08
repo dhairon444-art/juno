@@ -127,6 +127,8 @@ TOOLS = [
         ["format"]),
 ]
 TOOLS += [
+    _fn("set_voice", "Change the voice you speak with when the owner asks ('switch to Ming male', 'use the Breeze voice', "
+        "'go back to Heart'). The choice is remembered.", {"name": {"type": "string", "description": "the voice as the owner said it"}}, ["name"]),
     _fn("update_how_i_work", "Change how you work when the owner says so ('from now on...', 'stop doing...', 'always...'). "
         "Writes their rule in plain words to 'How Juno works'; it applies from the next conversation.",
         {"section": {"type": "string", "description": "personality, speaking, on_her_own, sources or other"},

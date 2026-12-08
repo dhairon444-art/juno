@@ -62,6 +62,7 @@ final class ToolRunner {
             case "append_to_note": return try writeNote(str(args, "title"), str(args, "content"), append: true)
             case "vault_note": return try vaultNote(args)
             case "apple_note": return try await appleNote(args)
+            case "set_voice": return try await setVoice(try str(args, "name"))
             case "update_how_i_work":
                 let title = HowJunoWorks.shared.apply(section: args["section"] as? String ?? "", text: try str(args, "text"),
                                                       add: (args["mode"] as? String ?? "add") != "replace")
@@ -717,6 +718,23 @@ final class ToolRunner {
     }
 
     /// Switch to a built-in or installed personality by (fuzzy) name, mid-conversation.
+    /// "Switch to Ming male", "the Breeze voice", "back to the default": one of Juno's four voices, remembered.
+    @MainActor private func setVoice(_ name: String) throws -> Result {
+        let t = " " + name.lowercased() + " "
+        let male = t.contains(" man ") || t.contains(" male ") || t.contains(" guy ") || t.contains(" his ") || t.contains("james")
+        let id: String
+        if t.contains("default") || t.contains("usual") { id = Voices.defaultVoice }
+        else if t.contains("ming") || t.contains("emma") || t.contains("james") { id = male ? "ming:US_James" : "ming:US_Emma" }
+        else if t.contains("breeze") || male || t.contains("woman") || t.contains("female") { id = male ? "breeze:male" : "breeze:female" }
+        else {
+            throw ToolError("I have four voices: Breeze (a woman or a man) and Ming (Emma or James). Which one?")
+        }
+        guard let prefs = AppDelegate.shared?.prefs else { throw ToolError("Voice settings aren't available right now.") }
+        prefs.voice = id
+        let n = Voices.name(id)
+        return ok("Now speaking as \(n)", ["voice": id, "name": n])
+    }
+
     @MainActor private func switchPersonality(_ name: String) throws -> Result {
         let key = name.lowercased().replacingOccurrences(of: "the ", with: "").filter { $0.isLetter }
         let market = Marketplace.shared

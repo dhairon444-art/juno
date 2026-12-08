@@ -35,145 +35,27 @@ enum VoiceCatalog {
 struct VoicesMarket: View {
     @EnvironmentObject var web: WebController
     @EnvironmentObject var prefs: Prefs
-    @State private var added = Set(VoiceCatalog.added)
-    @State private var language = "any"
-    @State private var gender = "any"
-    @State private var goodOnly = false
-    @State private var showClone = false
-
-    private var languages: [String] { Array(Set(VoiceCatalog.voices.map(\.language))).sorted() }
-    private var list: [CatalogVoice] {
-        VoiceCatalog.voices.filter { v in
-            (language == "any" || v.language == language) && (gender == "any" || v.gender == gender)
-                && (!goodOnly || ["A", "A-", "B+", "B", "B-", "C+"].contains(v.grade))
-        }
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Picker("Language", selection: $language) {
-                    Text("Any language").tag("any")
-                    ForEach(languages, id: \.self) { Text($0).tag($0) }
-                }.fixedSize()
-                Picker("Gender", selection: $gender) {
-                    Text("Any").tag("any"); Text("Female").tag("female"); Text("Male").tag("male")
-                }.pickerStyle(.segmented).fixedSize()
-                Toggle("Best quality only", isOn: $goodOnly).toggleStyle(.checkbox)
-                Spacer()
-                Text("\(list.count) voices").font(.caption).foregroundStyle(.secondary)
-            }
-            Text("Kokoro voices run on this Mac, next to \(AssistantName.current)'s brain, and the files are already installed: Add just puts a voice in the Voice picker. Grades are Kokoro's own (A is best). A voice speaks its own language; English text with a Spanish voice sounds Spanish.")
-                .font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 340), spacing: 12)], spacing: 12) {
-                ForEach(list) { v in card(v) }
-            }
-            Divider().padding(.vertical, 4)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Voice packs").font(.headline)
-                Text("Other voice engines that run on this Mac. A pack loads when you pick one of its voices (only one pack at a time).")
-                    .font(.callout).foregroundStyle(.secondary)
-                ForEach(VoiceCatalog.packs) { p in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(p.name).font(.callout.weight(.semibold))
-                            Text("\(p.engine) · \(p.accent) · \(p.size_mb) MB · \(p.licence)").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if p.verified {
-                            Button { web.preview(p.id) } label: { Image(systemName: web.previewing == p.id ? "stop.circle" : "play.circle") }
-                                .buttonStyle(.plain).disabled(!web.engineReady).help("Preview")
-                            Button(added.contains(p.id) ? "Remove" : "Add") { togglePack(p.id) }.controlSize(.small)
-                        } else {
-                            Text("Being measured on this Mac").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                MacVoicesSection()
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(AssistantName.current)'s voices run on this Mac. You can also just ask her: “switch to Ming James”.")
+                .font(.callout).foregroundStyle(.secondary)
+            ForEach(Voices.all, id: \.id) { v in
                 HStack {
-                    Text("Your voices").font(.headline)
-                    Spacer()
-                    Button { showClone = true } label: { Label("Create a voice from a clip", systemImage: "waveform.badge.plus") }
-                }
-                .padding(.top, 6)
-                if VoiceCatalog.clones.isEmpty {
-                    Text("Make a voice from 10 to 30 seconds of speech (MOSS-TTS-Nano). Only voices you have the right to use.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(VoiceCatalog.clones, id: \.self) { c in
-                    HStack {
-                        Image(systemName: "person.wave.2").foregroundStyle(.secondary)
-                        Text(c)
-                        Spacer()
-                        Button { web.preview("clone:" + c) } label: { Image(systemName: "play.circle") }.buttonStyle(.plain).help("Preview")
-                        Button(prefs.voice == "clone:" + c ? "In use" : "Use") { prefs.voice = "clone:" + c }
-                            .controlSize(.small).disabled(prefs.voice == "clone:" + c || web.live)
-                        Button { deleteClone(c) } label: { Image(systemName: "trash") }.buttonStyle(.plain).help("Delete this voice and its clip")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(v.name).font(.callout.weight(.semibold))
+                        Text(v.note).font(.caption).foregroundStyle(.secondary)
                     }
-                }
-            }
-            .sheet(isPresented: $showClone) { CloneVoiceSheet() }
-        }
-    }
-
-    private func card(_ v: CatalogVoice) -> some View {
-        let isBuiltIn = Voices.builtIn.contains { $0.id == v.id }
-        let on = isBuiltIn || added.contains(v.id)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(v.name).font(.callout.weight(.semibold))
-                if !v.grade.isEmpty { Text(v.grade).font(.caption.weight(.bold)).foregroundStyle(.secondary) }
-                Spacer()
-                Button { web.preview(v.id) } label: {
-                    Image(systemName: web.previewing == v.id ? "stop.circle" : "play.circle")
-                }
-                .buttonStyle(.plain).disabled(v.needs_pack || !web.engineReady).help("Preview")
-            }
-            HStack(spacing: 4) {
-                ForEach([v.language, v.gender.capitalized] + v.style, id: \.self) { t in
-                    Text(t).font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.secondary.opacity(0.14)))
-                }
-            }
-            HStack {
-                if v.needs_pack {
-                    Text("Needs a \(v.language) language pack (not installed)").font(.caption).foregroundStyle(.secondary)
-                } else if isBuiltIn {
-                    Text("Built in").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Button(on ? "Remove" : "Add") { toggle(v) }.controlSize(.small)
-                }
-                Spacer()
-                if on && !v.needs_pack {
+                    Spacer()
+                    Button { web.preview(v.id) } label: { Image(systemName: web.previewing == v.id ? "stop.circle" : "play.circle") }
+                        .buttonStyle(.plain).disabled(!web.engineReady).help("Preview")
                     Button(prefs.voice == v.id ? "In use" : "Use") { prefs.voice = v.id }
                         .controlSize(.small).disabled(prefs.voice == v.id || web.live)
                 }
             }
+            Text("Breeze TTS 2: research and non-commercial weights, for your personal use only. Ming 3.0 TTS: MIT licence. If Breeze can't load or memory is tight, \(AssistantName.current) speaks with Ming Emma.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.07)))
-        .opacity(v.needs_pack ? 0.55 : 1)
-    }
-
-    private func togglePack(_ id: String) {
-        if added.contains(id) { added.remove(id); if prefs.voice == id { prefs.voice = Voices.defaultVoice } } else { added.insert(id) }
-        VoiceCatalog.added = Array(added)
-    }
-
-    private func deleteClone(_ c: String) {
-        for ext in ["wav", "json"] { try? FileManager.default.removeItem(at: VoiceCatalog.cloneDir.appendingPathComponent(c + "." + ext)) }
-        if prefs.voice == "clone:" + c { prefs.voice = Voices.defaultVoice }
-        added = added   // refresh
-    }
-
-    private func toggle(_ v: CatalogVoice) {
-        if added.contains(v.id) {
-            added.remove(v.id)
-            if prefs.voice == v.id { prefs.voice = Voices.defaultVoice }
-        } else {
-            added.insert(v.id)
-        }
-        VoiceCatalog.added = Array(added)
     }
 }
 

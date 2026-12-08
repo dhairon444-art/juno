@@ -31,6 +31,24 @@ PACKS = {
 }
 MING_VOICES = ("US_Emma", "US_James", "UK_Charlotte", "UK_George", "US_Stella")
 PACKS["breeze"] = (str(Path.home() / ".cache/juno-voice-models/mlx-community/Breeze-TTS-2-mlx-4bit"), 24000)
+# The voices Juno offers (owner, 8 Dec 2026). The other packs' code stays but is not offered or loaded.
+OFFERED = {"breeze", "ming"}
+# Memory a pack needs on top of the brain (GB, measured 7-8 Dec), for the fallback to Kokoro.
+PACK_GB = {"breeze": 3.5, "ming": 2.0}
+
+
+def available_gb() -> float:
+    """Free + inactive + speculative memory from vm_stat (what can be used without swapping much)."""
+    import subprocess
+    try:
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=2).stdout
+        page = int(re.search(r"page size of (\d+)", out).group(1))
+        pages = sum(int(re.search(rf"{k}:\s+(\d+)", out).group(1)) for k in ("Pages free", "Pages inactive", "Pages speculative"))
+        return pages * page / 1e9
+    except Exception:
+        return 99.0
+
+
 # Breeze TTS 2 designs a voice from a description (research / non-commercial weights: personal use only).
 BREEZE_VOICES = {
     "female": "A warm, clear young woman speaking naturally, friendly and calm.",
@@ -76,7 +94,7 @@ class PackVoices:
 
     def valid(self, voice: str) -> bool:
         p = pack_of(voice)
-        if p is None:
+        if p not in OFFERED:   # v0.8: Breeze and Ming only (the older packs' models may be gone)
             return False
         arg = voice.split(":", 1)[1] if ":" in voice else ""
         if p == "melo":

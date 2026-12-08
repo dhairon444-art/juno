@@ -192,7 +192,8 @@ def _catalog_voices() -> set[str]:
     return set()
 
 
-ALL_VOICES = set(VOICES) | _catalog_voices()
+# v0.8: Juno speaks with Breeze TTS 2 or Ming 3.0 only (voice packs); Kokoro is no longer offered or loaded.
+ALL_VOICES: set[str] = set()
 
 
 PACKS_BOX: dict = {"packs": None}   # set in main(): voice packs (MeloTTS, Soprano, clones)
@@ -351,7 +352,7 @@ def main() -> None:
     p.add_argument("--stt", default="mlx-community/parakeet-tdt-0.6b-v2")
     p.add_argument("--chat", action="store_true", help="typed Chat mode: no speech recognition, voice only for Read aloud")
     p.add_argument("--tts", default="mlx-community/Kokoro-82M-bf16")
-    p.add_argument("--voice", default="af_heart")
+    p.add_argument("--voice", default="breeze:female")
     p.add_argument("--text-prompt", default="", help="extra role text (empty: the assistant prompt for --name)")
     p.add_argument("--max-tokens", type=int, default=450)
     p.add_argument("--think-budget", type=int, default=256, help="max reasoning tokens when Think first is on")
@@ -396,7 +397,7 @@ def main() -> None:
         return snapshot_download(repo, local_files_only=True)
 
     try:
-        for k in ("stt", "tts", "llm"):  # presence check only; loaders resolve repo ids offline
+        for k in ("stt", "llm"):  # presence check only; loaders resolve repo ids offline (no Kokoro any more)
             cached(getattr(args, k))
     except Exception as exc:
         emit("ERROR", f"Juno's models are missing from the local cache: {exc}")
@@ -416,11 +417,7 @@ def main() -> None:
         emit("STATUS", "Speech detector: " + ("Silero VAD (CPU)" if use_silero(str(_vad_model)) else "built-in (numpy)"))
     emit("PROGRESS", "0.14|Loading the voice|2")
     from mlx_audio.tts.utils import load_model as load_tts
-    if args.chat:
-        tts = None
-    else:
-        emit("STATUS", "Loading voice (Kokoro)")
-        tts = load_tts(args.tts)
+    tts = None   # Kokoro is not loaded any more: the chosen Breeze or Ming voice loads after the brain (prime)
     emit("PROGRESS", f"0.20|Loading the language model|{8 if 'Instruct-2507' in args.llm else 14}")
     emit("STATUS", f"Loading language model ({args.llm.split('/')[-1]})")
     from mlx_lm import load as load_lm, stream_generate
@@ -495,15 +492,36 @@ def main() -> None:
     from day import Day, feeling as feeling_in
     day_box = Day(support_dir, vault, ASSISTANT_NAME["v"])
     # Speech speed (0.5-2x), set by voice ("speak faster", "speed 1.5"); remembered between launches.
-    from voice_packs import PackVoices, pack_of
+    from voice_packs import PACK_GB, PackVoices, available_gb, pack_of
+    FALLBACK_VOICE = "ming:US_Emma"   # when Breeze can't load or memory is tight (owner, 8 Dec)
     packs = PackVoices(_support_dir(), emit)
     PACKS_BOX["packs"] = packs
+    if not args.chat and pack_of(args.voice):
+        # The voice loads with the brain at startup (no Kokoro any more), so the first reply doesn't wait for it.
+        emit("STATUS", f"Loading voice ({args.voice})")
+        try:
+            packs.ensure(args.voice if packs.valid(args.voice) else "breeze:female")
+        except Exception as exc:
+            emit("ERROR", f"voice {args.voice} didn't load ({exc}); trying Ming Emma")
+            try:
+                packs.ensure("ming:US_Emma")
+            except Exception as exc2:
+                emit("ERROR", f"Ming Emma didn't load either: {exc2}")
 
     def tts_pcm(text_: str, v_: str, speed_: float = 1.0):
-        """Float32 audio at 24 kHz for one sentence, from Kokoro or a voice pack (GPU thread)."""
+        """Float32 audio at 24 kHz for one sentence from the voice pack (GPU thread). Breeze failing mid-reply falls
+        back to Ming Emma for that sentence, so Juno doesn't go silent."""
         if pack_of(v_):
-            yield from packs.generate(v_, text_, speed_)
-            return
+            try:
+                yield from packs.generate(v_, text_, speed_)
+                return
+            except Exception as exc:
+                if v_ == FALLBACK_VOICE:
+                    emit("ERROR", f"voice {v_} failed ({exc}); this sentence as captions only")
+                    return
+                emit("ERROR", f"voice pack {v_} failed ({exc}); this sentence in {FALLBACK_VOICE}")
+                yield from tts_pcm(text_, FALLBACK_VOICE, speed_)
+                return
         for r_ in ensure_tts().generate(text_, voice=v_, lang_code=v_[0], speed=speed_):
             yield np.array(r_.audio).reshape(-1)
 
@@ -1274,6 +1292,13 @@ def main() -> None:
                                           "is on screen, answer it now from on_screen_now."
                                           + (f" If '{st['watch_for']}' is not visible yet, you'll be told when it seems true."
                                              if st["watch_for"] else ""))
+            elif name == "set_voice":
+                # "Switch to Ming male": the app finds the voice and remembers it; it speaks from the next sentence.
+                result = call_app_tool(name, clean, timeout=10)
+                if result.get("ok") and result.get("voice"):
+                    got = use_voice(result["voice"])   # tool calls already run on the GPU thread
+                    if got != result["voice"]:
+                        result = {"ok": False, "error": f"{result.get('name', 'That voice')} couldn't load right now, so I'm using Ming Emma."}
             elif name == "switch_personality":
                 result = call_app_tool(name, clean, timeout=10)
                 if result.get("ok") and result.get("persona"):
@@ -1580,7 +1605,7 @@ def main() -> None:
                     send(2, (chunk + " ").encode())
                     spoken.append(chunk)
                     return not cancelled()
-                v_ = FRENCH_VOICE if lang["code"] == "fr" and is_french(chunk) else voice
+                v_ = voice
                 for pcm in paced(tts_pcm(chunk, v_, speed_box["v"]), chunk):
                     if st.get("mute_voice"):
                         break  # muted mid-sentence: stop the audio, keep the caption
@@ -2424,12 +2449,36 @@ def main() -> None:
 
         lang = {"code": persona_language(persona)}
 
+        def use_voice(v_: str) -> str:
+            """Load a voice pack if needed; Ming Emma instead when it can't load or memory is tight. Returns the
+            voice actually in use (and tells the app when it fell back)."""
+            nonlocal voice
+            p_ = pack_of(v_)
+            reason = ""
+            if p_ and p_ not in packs.models:
+                need = PACK_GB.get(p_, 1.0)
+                free = available_gb()
+                if need and free < need + 1.0:
+                    reason = f"only {free:.1f} GB free"
+                else:
+                    try:
+                        packs.ensure(v_)     # load the chosen voice pack before the first reply
+                    except Exception as exc:
+                        reason = f"it didn't load ({str(exc)[:80]})"
+            if reason and v_ != FALLBACK_VOICE:
+                emit("ERROR", f"voice {v_}: {reason}; using {FALLBACK_VOICE}")
+                event(t="voice_fallback", voice=v_, reason=reason)
+                v_ = FALLBACK_VOICE
+                try:
+                    packs.ensure(v_)
+                except Exception as exc:
+                    emit("ERROR", f"fallback voice {v_} didn't load either: {exc}")
+            voice = v_
+            return v_
+
         def prime_session():
             if pack_of(voice):
-                try:
-                    packs.ensure(voice)     # load the chosen voice pack before the first reply
-                except Exception as exc:
-                    emit("ERROR", f"voice pack {voice}: {exc}")
+                use_voice(voice)
             if lang["code"] != "en":
                 use_stt(MULTILINGUAL_STT)
             prime(messages)
