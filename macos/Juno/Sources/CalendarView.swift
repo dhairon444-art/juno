@@ -79,7 +79,9 @@ final class CalendarStore: ObservableObject {
     private var generation = 0
 
     /// Screenshots and UI checks (-JunoDemo): sample items, no EventKit access and no permission dialogs.
-    private var demo: Bool { UserDefaults.standard.string(forKey: "JunoDemo") != nil }
+    private var demo: Bool {
+        UserDefaults.standard.string(forKey: "JunoDemo") != nil && !UserDefaults.standard.bool(forKey: "JunoCalendarSyncTest")
+    }
 
     func start() {
         guard observer == nil, !demo else { return }
