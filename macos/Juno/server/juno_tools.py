@@ -395,6 +395,22 @@ SOURCE_NUDGE = ("(System note for the assistant, not from the user: you cited a 
                 "claiming any source, search or reading.)")
 
 
+# "I can't access the internet / real-time information / browse the web": wrong while the Mac is online, since
+# Juno has web_search. Caught once per turn and answered with NET_NUDGE.
+NET_DENIAL = re.compile(
+    r"\b(i\s*(can't|cannot|can not|am not able to|'m not able to|am unable to|'m unable to|don't have)\s+"
+    r"(\w+\s+){0,3}?(access|browse|search|reach|look up|check)\b[^.?!]{0,40}\b(internet|web|online|live|real[- ]time|current|news|up[- ]to[- ]date)"
+    r"|no (live |real[- ]time )?(internet|web) access|(don't|do not) have (live |real[- ]time )?(internet|web) access"
+    r"|i\s*(don't|do not) have (access to )?(live|real[- ]time|current|up[- ]to[- ]date) (information|data|news|internet|results))", re.I)
+NET_NUDGE = ("(System note for the assistant, not from the user: you said you can't reach the internet, but the Mac is "
+             "online and you have web_search. Call web_search now for what the user asked. If a search fails, say "
+             "the search was slow or failed and offer to try again; never say you have no internet access.)")
+
+
+def net_denial(text: str) -> bool:
+    return bool(NET_DENIAL.search(text or ""))
+
+
 def refusal_phrase(text: str) -> str | None:
     """The refusal or identity-slip phrase in a reply, for the log (to tell capability gaps from
     model safety refusals)."""

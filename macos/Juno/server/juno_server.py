@@ -61,7 +61,7 @@ CAPTURE = re.compile(r"\b(remind me|reminder|to-?do|need to|have to|got to|gotta
 NOT_FILING = re.compile(r"^\W*(please |juno,? |can you |could you )*(open|close|quit|launch|search|look up|google|play|pause|"
                         r"skip|mute|unmute|switch|watch|email|message|text|send|run|read|summari[sz]e|show|stop|"
                         r"speak|talk|new topic|start over)\b", re.I)
-from juno_tools import (parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
+from juno_tools import (net_denial, NET_NUDGE, parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
                         describe, parse_tool_calls, announces_action, claims_action, NUDGE, HONEST,
                         looks_like_tool_text,
                         ACTION_TOOLS)
@@ -2138,6 +2138,7 @@ def main() -> None:
                 nudged = False
                 src_nudged = False
                 plan_nudged = False
+                net_nudged = False
                 act_req["on"] = bool(args.tools and ACT_ASK.search(text or ""))
                 acted = confirmed_ok
                 st["use"] = None
@@ -2248,6 +2249,13 @@ def main() -> None:
                             emit("TOOLCALL", f"nudge: {'stated private data' if private else 'cited a source'} without a tool: {reply_text[:120]!r}")
                             messages.append({"role": "assistant", "content": reply_text})
                             messages.append({"role": "user", "content": PRIVATE_NUDGE if private else SOURCE_NUDGE})
+                            continue
+                        # "I can't access the internet" while online and before any search: search instead.
+                        if args.tools and net.online and not net_nudged and not used_tool and net_denial(reply_text):
+                            net_nudged = True
+                            emit("TOOLCALL", f"nudge: said there is no internet while online: {reply_text[:120]!r}")
+                            messages.append({"role": "assistant", "content": reply_text})
+                            messages.append({"role": "user", "content": NET_NUDGE})
                             continue
                         # A clear action request answered with a plan, or with a short line and no tool
                         # ("Pause the music."), gets one nudge to act; questions and refusals don't.
