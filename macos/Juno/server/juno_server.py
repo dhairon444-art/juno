@@ -657,15 +657,18 @@ def main() -> None:
             n += 1
         return n
 
-    def pc_load(sys_tokens: list, have: int, box: dict | None = None, key: str = "") -> bool:
+    def pc_load(sys_tokens: list, have: int, box: dict | None = None, key: str = "", whole: bool = False) -> bool:
         """Swap in the best saved cache if it shares more of the prompt than what's in memory.
-        box/key: another brain's cache (the thinker), else the talker's."""
+        box/key: another brain's cache (the thinker), else the talker's. whole: only a file whose tokens are
+        all a prefix of this prompt (a cache that can't be trimmed back, e.g. Qwen3.5, is useless otherwise)."""
         box, key = (box if box is not None else shared), (key or pc_key)
         try:
             best, best_n = None, have
-            for side in sorted(pc_dir.glob(f"{key}-*.json"), key=lambda p_: p_.stat().st_mtime, reverse=True)[:6]:
+            for side in sorted(pc_dir.glob(f"{key}-*.json"), key=lambda p_: p_.stat().st_mtime, reverse=True)[:8]:
                 toks = json.loads(side.read_text())["tokens"]
                 n = _common(toks, sys_tokens)
+                if whole and n < len(toks):
+                    continue
                 if n > best_n + 256:
                     best, best_n = (side, toks), n
             if best is None:
@@ -739,7 +742,7 @@ def main() -> None:
         rate = 250.0
     msgs0 = build_messages(last_persona["text"])
     n_tok = len(tokenizer.apply_chat_template(msgs0, tools=tpl_tools(), tokenize=True))
-    emit("PROGRESS", f"0.50|Preparing your personality and memory|{n_tok / max(rate, 1):.0f}")
+    emit("PROGRESS", f"0.50|Preparing memory|{n_tok / max(rate, 1):.0f}")
     prime(msgs0, disk=True)
     dt_prime = time.time() - t_prime
     try:
@@ -910,14 +913,23 @@ def main() -> None:
             split_ = max(0, _common(pre_, sys_tokens) - 4)
         key_ = "think-" + re.sub(r"[^A-Za-z0-9]+", "_", b["id"].split("/")[-1])
         b["sys_tokens"], b["split"] = sys_tokens, split_   # where a turn snapshots the system part (see generate)
+        from mlx_lm.models.cache import can_trim_prompt_cache
+        trimmable = can_trim_prompt_cache(b["cache"])
+        # A cache that can't be trimmed also keeps a checkpoint (in memory and on disk) where the parts that
+        # change start - the date, then the memory's recent conversations - so a new day, a finished session
+        # or a reload after the idle unload processes only that tail (~1.5k tokens) instead of all ~8k.
+        stable_ = 0
+        if not trimmable:
+            vars_ = [i_ for i_ in (content_.find("\n\nToday is "), content_.find("Memory from earlier conversations")) if i_ > 0]
+            if vars_:
+                pre_ = system_tokens(b["tok"], [{"role": "system", "content": content_[:min(vars_)]}], bt)
+                stable_ = max(0, _common(pre_, sys_tokens) - 4)
         common = _common(b["tokens"], sys_tokens)
-        if common < len(sys_tokens) - 256 and pc_load(sys_tokens, common, box=b, key=key_):
+        if common < len(sys_tokens) - 256 and pc_load(sys_tokens, common, box=b, key=key_, whole=not trimmable):
             b["snaps"] = []
             common = _common(b["tokens"], sys_tokens)
         common = brain_reset_to(b, common)
         todo_ = len(sys_tokens) - common
-        from mlx_lm.models.cache import can_trim_prompt_cache
-        trimmable = can_trim_prompt_cache(b["cache"])
         while True:
             common = _common(b["tokens"], sys_tokens)
             if common >= len(sys_tokens):
@@ -925,15 +937,18 @@ def main() -> None:
             if len(b["tokens"]) > common:      # a thinker turn ran meanwhile with another prompt
                 common = brain_reset_to(b, common)
             end_ = min(len(sys_tokens), common + chunk)
-            if common < split_ < end_:
-                end_ = split_
+            for cut_at in (split_, stable_):
+                if common < cut_at < end_:
+                    end_ = cut_at
             for _ in stream_generate(b["lm"], b["tok"], sys_tokens[common:end_], max_tokens=1, draft_model=b["draft"],
                                      prompt_cache=b["cache"]):
                 pass
             b["tokens"] = sys_tokens[:end_]
-            if not trimmable and end_ in (split_, len(sys_tokens)):
+            if not trimmable and end_ in (split_, stable_, len(sys_tokens)):
                 snaps_ = [x_ for x_ in b.get("snaps", []) if b["tokens"][:len(x_[0])] == x_[0] and len(x_[0]) < end_]
                 b["snaps"] = (snaps_ + [(list(b["tokens"]), cache_snapshot(b["cache"]))])[-2:]
+                if end_ == stable_ and stable_ > 512:
+                    pc_save(box=b, key=key_, model=b["id"])   # skipped when this checkpoint is already on disk
             yield
         if not trimmable and b["tokens"] == sys_tokens and not any(x_[0] == sys_tokens for x_ in b.get("snaps", [])):
             b["snaps"] = (b.get("snaps", []) + [(list(b["tokens"]), cache_snapshot(b["cache"]))])[-2:]

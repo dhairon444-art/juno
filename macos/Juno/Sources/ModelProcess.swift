@@ -141,7 +141,7 @@ final class ModelProcess: ObservableObject {
         let stages: [(Double, Double, String, Double)] = [
             (0.0, 0.02, "Starting the engine", 0.6), (0.6, 0.06, "Loading speech recognition", 0.9),
             (1.5, 0.14, "Loading the voice", 0.6), (2.1, 0.20, "Loading the language model", 2.4),
-            (4.5, 0.40, "Warming up", 1.0), (5.5, 0.50, "Preparing your personality and memory", 3.2),
+            (4.5, 0.40, "Warming up", 1.0), (5.5, 0.50, "Preparing memory", 3.2),
             (8.7, 1.00, "Ready", 0.1)]
         let stops: [Double] = [0.02, 0.06, 0.14, 0.20, 0.40, 0.50, 1.0]
         for (at, frac, label, est) in stages {
