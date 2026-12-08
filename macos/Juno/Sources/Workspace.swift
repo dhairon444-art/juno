@@ -310,59 +310,54 @@ struct TalkHome: View {
     }
 }
 
-// MARK: - Thinking: a few words while Juno works; the whole trace goes to the session note
+// MARK: - Thinking: one heading at a time while Juno works; the whole trace is one click away and in the note
 
+/// v0.10 (owner, 9 Dec 2026): no dots and no step limit. One short heading for what Juno is doing now ("Reading your
+/// calendar", "Searching the web: Power BI jobs", "Comparing 4 sources"), from the engine's route and tool calls; each
+/// fades out as the next fades in, and the last one stays until something new happens. Click it for this turn's
+/// full trace (route included); everything is also saved in the session note.
 struct ThinkingPop: View {
     @EnvironmentObject var web: WebController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var open = false
 
     private var busy: Bool { web.live && [.thinking, .checking, .working].contains(web.state) }
-    /// This turn's trace (since what was heard), newest last.
+    /// This turn's trace (since what was heard), oldest first.
     private var recent: [TraceItem] {
         guard let i = web.trace.lastIndex(where: { $0.kind == "heard" }) else { return [] }
-        return Array(web.trace[(i + 1)...]).filter { $0.kind != "sources" }
-    }
-    private func words(_ t: TraceItem) -> String {
-        let text: String
-        if t.kind == "call" {
-            text = WorkModel.label(String(t.text.split(whereSeparator: { "( :".contains($0) }).first ?? ""))
-        } else {
-            text = t.text.replacingOccurrences(of: "\n", with: " ")
-        }
-        let w = text.split(separator: " ")
-        return w.prefix(9).joined(separator: " ") + (w.count > 9 ? "…" : "")
+        return Array(web.trace[(i + 1)...])
     }
 
     var body: some View {
         ZStack {
-            if busy, let last = recent.last {
-                Button { withAnimation(.snappy) { open.toggle() } } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        if open {
-                            ForEach(recent.suffix(4)) { t in Text(words(t)).lineLimit(1) }
-                        } else {
-                            Text(words(last)).lineLimit(1)
-                        }
-                    }
-                    .font(.system(size: 11)).foregroundStyle(Mono.muted)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Capsule().fill(Mono.raised).opacity(open ? 0 : 1))
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Mono.raised).opacity(open ? 1 : 0))
+            if busy, let h = web.heading {
+                Button { open.toggle() } label: {
+                    Text(h)
+                        .font(.system(size: 12)).foregroundStyle(Mono.muted)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: 420)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("What \(AssistantName.current) is thinking. The full trace is saved in this conversation's note in your vault.")
+                .id(h)   // a new heading is a new view: the old one fades out as this one fades in
                 .transition(.opacity)
-                .id(last.id)
+                .help("What \(AssistantName.current) is doing. Click for every step; the full trace is saved in this conversation's note.")
+                .accessibilityLabel("\(AssistantName.current) is \(h.prefix(1).lowercased() + h.dropFirst())")
             }
         }
-        .animation(.easeOut(duration: 0.4), value: busy)
-        .animation(.easeOut(duration: 0.25), value: recent.last?.id)
-        .onChange(of: busy) { _, b in if !b { open = false } }
-        .task(id: open) {   // expanded only briefly
-            guard open else { return }
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
-            open = false
+        // On the container, so a new heading doesn't close an open pop-up.
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(recent) { TraceRow(item: $0) }
+                }
+                .padding(12)
+            }
+            .frame(width: 360).frame(maxHeight: 420)
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: web.heading)
+        .animation(.easeOut(duration: 0.3), value: busy)
+        .onChange(of: busy) { _, b in if !b { open = false } }
         .zIndex(1)
     }
 }

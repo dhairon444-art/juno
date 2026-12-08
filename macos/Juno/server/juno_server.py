@@ -61,6 +61,8 @@ CAPTURE = re.compile(r"\b(remind me|reminder|to-?do|need to|have to|got to|gotta
 NOT_FILING = re.compile(r"^\W*(please |juno,? |can you |could you )*(open|close|quit|launch|search|look up|google|play|pause|"
                         r"skip|mute|unmute|switch|watch|email|message|text|send|run|read|summari[sz]e|show|stop|"
                         r"speak|talk|new topic|start over)\b", re.I)
+from orchestrator import (classify as orch_classify, TalkerClassifier, override_only, heading_for_call, heading_for_result,
+                          thought_headings)
 from juno_tools import (net_denial, NET_NUDGE, parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
                         describe, parse_tool_calls, announces_action, claims_action, NUDGE, HONEST,
                         looks_like_tool_text,
@@ -973,7 +975,8 @@ def main() -> None:
     def prime_brain_later(b: dict, msgs: list) -> None:
         """Queue a background prime of this brain (the latest one replaces any not yet finished)."""
         idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] is not b]
-        idle_jobs.append((b, prime_brain_steps(b, [dict(m_) for m_ in msgs if m_["role"] == "system"])))
+        # 96-token steps: a talker turn that arrives meanwhile waits at most ~0.4 s for the step to end.
+        idle_jobs.append((b, prime_brain_steps(b, [dict(m_) for m_ in msgs if m_["role"] == "system"], chunk=96)))
         gpu_jobs.put(lambda: None)   # wake the GPU thread if it's waiting with nothing queued
 
     brains: dict = {"thinker": None, "heavy": None}
@@ -1032,12 +1035,18 @@ def main() -> None:
         emit("CLOUD", note_)
         trace("cloud", note_)
         return True
-    if args.thinker:
+    if args.thinker and env("THINKER_EAGER") == "1":
         try:
             brains["thinker"] = load_brain(args.thinker, args.thinker_draft)
             prime_brain_later(brains["thinker"], build_messages(last_persona["text"]))
         except Exception as exc:
             emit("ERROR", f"thinker not loaded: {exc}")
+    elif args.thinker:
+        # v0.10: the thinker is not loaded at startup. It loads for the first turn the orchestrator sends it
+        # (~4.5 s plus its prompt cache from disk) and leaves again after THINKER_IDLE_S; simple turns never
+        # load it, wake it or share the GPU with its priming.
+        thinker_ctl["unloaded"] = True
+        emit("STATUS", f"Thinker {model_name(args.thinker)}: loads for the first turn that needs it")
 
     def thinker_on() -> bool:
         """A thinker is configured and usable: loaded, or unloaded while idle (it comes back when needed)."""
@@ -1073,7 +1082,7 @@ def main() -> None:
         thinker_ctl["last"] = time.monotonic()
         return brains["thinker"]
 
-    if brains["thinker"] is not None and THINKER_IDLE_S > 0:
+    if args.thinker and THINKER_IDLE_S > 0:
         thinker_ctl["tick"] = thinker_idle_tick
     vision = Vision(emit, gpu_jobs)
 
@@ -1082,6 +1091,10 @@ def main() -> None:
         chat = tokenizer.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False, enable_thinking=False)
         return "".join(r.text for r in stream_generate(lm, tokenizer, chat, max_tokens=max_tokens,
                                                        sampler=make_sampler(temp=0.3)))
+
+    # v0.10 orchestrator: unclear requests get one forward pass of the talker (cached prefix, ~20-40 new tokens).
+    from mlx_lm.models.cache import can_trim_prompt_cache as _can_trim
+    talker_judge = TalkerClassifier(lm, tokenizer, make_prompt_cache, trim_prompt_cache, _can_trim)
 
     async def handle_chat(request: web.Request):
         ws = web.WebSocketResponse(max_msg_size=0)
@@ -1203,6 +1216,15 @@ def main() -> None:
             note (a folded Thinking section, linked from the day's journal), not on screen."""
             event(t="trace", kind=kind, text=str(text_)[:600])
             recorder.thinking.append((time.strftime("%H:%M:%S"), kind, str(text_)[:1500]))
+
+        def heading(text_: str) -> None:
+            """v0.10: the one short line under the voice line saying what Juno is doing now ("Reading your
+            calendar"). Built from the route, the tool calls and the thinker's own section headers, never
+            from an extra model call; a new line replaces the last (the app cross-fades them)."""
+            text_ = str(text_ or "").strip()
+            if text_ and text_ != st.get("heading"):
+                st["heading"] = text_
+                event(t="heading", text=text_)
 
         def set_state(s: str) -> None:
             send(7, s.encode())
@@ -1331,6 +1353,7 @@ def main() -> None:
             set_state("checking" if name in ("web_search", "research", "read_page", "extract_page", "web_search_and_open",
                                              "get_video_transcript", "transcribe_video_audio") else "working")
             event(t="tool", phase="start", name=name)
+            heading(heading_for_call(name, clean))
             if name in VISION_TOOLS:
                 result = look(name, clean)
             elif name in WEB_TOOLS:
@@ -1347,6 +1370,13 @@ def main() -> None:
                         def progress(step: str, text_: str) -> None:
                             event(t="research", step=step, text=text_)
                             trace("research", text_)
+                            if step != "done":   # "Searching: a; b" -> "Searching the web: a"; "Reading 4 pages: ..." -> "Reading 4 pages"
+                                h_ = str(text_)
+                                if step == "search":
+                                    h_ = "Searching the web: " + h_.split(":", 1)[-1].split(";")[0].strip()[:34]
+                                elif ":" in h_:
+                                    h_ = h_.split(":", 1)[0]
+                                heading(h_)
 
                         deep = str(clean.get("deep", "")).lower() in ("true", "1", "yes")
                         result = Researcher(web, side_llm, progress,
@@ -1423,6 +1453,8 @@ def main() -> None:
                 event(t="sources", items=[{"title": s_["title"], "url": s_["url"]} for s_ in web.last_sources[:6]])
             if name == "save_as" and result.get("ok") and result.get("path"):
                 event(t="file", path=result["path"])
+            if (h_ := heading_for_result(name, result)):
+                heading(h_)
             set_state("thinking")
             return result
 
@@ -1910,13 +1942,18 @@ def main() -> None:
                 Returns (text, tool_calls). Text after a <tool_call> tag is not spoken."""
                 B = st.get("use")   # None: the talker; else the thinker or heavy brain for this turn
                 if B == "thinker":   # chosen by the router; loaded now if it was unloaded while idle
+                    if brains["thinker"] is None:
+                        heading("Waking the thinker")
                     # Only the name stays in st: a session holding the brain itself would keep it in memory.
                     B = thinker_ready(messages)
                     if B is None:
                         st["use"] = None
                 if B is None:
                     lm_, tok_, draft_, cache_, tool_start_ = lm, tokenizer, draft, st["cache"], TOOL_START
-                    msgs_, tools_, think_ = messages, tpl_tools(), think
+                    # v0.10: a turn routed to the talker answers straight away (no reasoning first); Think first
+                    # still applies to the talker when no thinker is set.
+                    quick_ = bool(st.get("route") and st["route"]["route"] == "talker" and thinker_on())
+                    msgs_, tools_, think_ = messages, tpl_tools(), think and not quick_
                 else:
                     lm_, tok_, draft_, cache_, tool_start_ = B["lm"], B["tok"], B["draft"], B["cache"], B["tool_start"]
                     (msgs_, tools_), think_ = brain_messages(B, messages), st.get("think_req", False) and B["can_think"]
@@ -1974,6 +2011,10 @@ def main() -> None:
                 tts_before = perf["tts_s"]
                 segments = [feed]
                 think_tokens = 0
+                # A quick turn that starts reasoning anyway (Gemma can) is cut short: ~2 s, not ~10 s.
+                budget_ = args.think_budget if (B is not None or think_) else 48
+                think_line = [""]
+                drafting = [False]
                 think_buf: list[str] = []
                 think_flush = [time.monotonic()]
                 while segments:
@@ -1993,7 +2034,7 @@ def main() -> None:
                         piece = resp.text
                         if in_think and not any(c in piece for c in THINK_CLOSE):
                             think_tokens += 1
-                            if think_tokens >= args.think_budget:
+                            if think_tokens >= budget_:
                                 # Thinking budget used up: close the reasoning and make it answer.
                                 close = ("\n\nThat's enough thinking; answer now.\n"
                                          + ("<channel|>" if "<|channel>" in full else "</think>\n\n"))
@@ -2017,6 +2058,11 @@ def main() -> None:
                             for o_ in THINK_OPEN:
                                 thought = thought.replace(o_, "")
                             think_buf.append(thought)
+                            think_line[0] += thought
+                            while "\n" in think_line[0]:
+                                line_, think_line[0] = think_line[0].split("\n", 1)
+                                for h_ in thought_headings(line_):
+                                    heading(h_)
                             if closer or time.monotonic() - think_flush[0] > 0.15:
                                 event(t="thought", text="".join(think_buf))
                                 think_text.append("".join(think_buf))
@@ -2028,6 +2074,9 @@ def main() -> None:
                             else:
                                 continue
                         buf += piece
+                        if not drafting[0] and piece.strip() and (B is not None or "tool_end" in marks) and tool_start_ not in buf + piece:
+                            drafting[0] = True
+                            heading("Drafting the reply")
                         if tool_start_ in buf:
                             buf, _ = buf.split(tool_start_, 1)
                             in_tool = True
@@ -2213,6 +2262,12 @@ def main() -> None:
                                   "in your own words. Don't search, look anything up or give facts.)")
                 if not internal and assistant_turn(text):
                     return
+                # v0.10: "think harder" on its own re-asks the last question, this time with the thinker.
+                if not internal and override_only(text) and st.get("last_q"):
+                    trace("route", f"Thinking harder about: {st['last_q'][:120]}")
+                    text = f"Think it through carefully and answer my last question again: {st['last_q']}"
+                elif not internal and not text.startswith("("):
+                    st["last_q"] = text
                 asked = st.pop("pending_choice", None)
                 if asked is not None:
                     opts = asked["options"]
@@ -2283,21 +2338,32 @@ def main() -> None:
                 act_req["on"] = bool(args.tools and ACT_ASK.search(text or ""))
                 acted = confirmed_ok
                 st["use"] = None
+                st["route"] = None
+                st["heading"] = None
                 if not thinker_on():
                     st.pop("lens_on", None)
-                if thinker_on() and not internal:
-                    who_, why_ = ("thinker", "forced") if args.route == "thinker" else ("talker", "forced") \
-                        if args.route == "talker" else route_brain(text, act_req["on"])
+                if not internal:
+                    # v0.10 orchestrator: classify first (rules, then one talker pass when unclear), then route.
+                    # Simple facts, chit-chat, quick actions, Reminders and Calendar: the talker alone; the
+                    # thinker is not loaded or woken. Reasoning, research, planning, long writing: the thinker.
+                    if args.route in ("talker", "thinker"):
+                        route_ = {"route": args.route, "kind": "setting", "why": "forced in Settings", "by": "setting", "ms": 0.0, "p": None}
+                    else:
+                        route_ = orch_classify(text, act_req["on"], talker_judge if thinker_on() else None)
                     lens_ = st.pop("lens_on", None)
-                    if lens_ and who_ == "talker" and not act_req["on"] and args.route == "auto":
-                        who_, why_ = "thinker", f"the {lens_} lens"
-                    emit("ROUTE", f"{who_} ({why_}): {text[:100]!r}")
-                    if who_ == "talker":
-                        event(t="brain", who="talker", why=why_)
+                    if lens_ and route_["route"] == "talker" and not act_req["on"] and args.route == "auto":
+                        route_.update(route="thinker", why=f"the {lens_} lens")
+                    who_ = route_["route"] if thinker_on() else "talker"
+                    why_ = route_["why"] if thinker_on() else route_["why"] + " (no thinker set)"
+                    st["route"] = dict(route_, route=who_)
+                    emit("ROUTE", f"{who_} kind={route_['kind']} by={route_['by']} ms={route_['ms']:.0f}"
+                                  f"{' p_think=%.2f' % route_['p'] if route_['p'] is not None else ''} ({why_}): {text[:100]!r}")
+                    trace("route", f"{'Thinker' if who_ == 'thinker' else 'Talker'}: {route_['kind']}, {why_} "
+                                   f"({route_['ms']:.0f} ms{', by the talker' if route_['by'] == 'talker' else ''})")
+                    event(t="brain", who=who_, why=why_, kind=route_["kind"], ms=route_["ms"])
                     if who_ == "thinker":
                         st["use"] = "thinker"
-                        trace("brain", f"Thinker ({model_name(args.thinker)}): {why_}")
-                        event(t="brain", who="thinker", why=why_)
+                        heading("Thinking it through")
                 ask_cloud = ""
                 if heavy_cloud is not None and not internal:
                     hv_, named_ = wants_heavy(text) if not (cloud_go or local_go) else (False, False)
@@ -2530,7 +2596,9 @@ def main() -> None:
                                     f"{' interrupted' if interrupted else ''}")
                     # v0.9.2: one line per turn with each stage of the voice path (tools/voice_pipeline_test.py
                     # measures the same things offline).
-                    emit("TIMING", f"stt={stt_ms / 1000:.2f}s talker_first_token="
+                    r_ = st.get("route") or {}
+                    emit("TIMING", f"route={r_.get('route', 'talker')}/{r_.get('kind', '-')} route_ms={r_.get('ms', 0):.0f} "
+                                   f"first_audio_after_speech={lat:.2f}s stt={stt_ms / 1000:.2f}s talker_first_token="
                                    f"{marks['tok1'] - t_llm if 'tok1' in marks else -1:.2f}s first_clause="
                                    f"{marks.get('chunk1', first_audio) - t_llm:.2f}s tts_first_audio="
                                    f"{perf['tts_first'] if perf['tts_first'] is not None else -1:.2f}s "

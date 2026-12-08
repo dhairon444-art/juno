@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juno Talk Options</title>
+<style>
+:root{
+  --bg:#0A0A0A; --surface:#121212; --raised:#1A1A1A; --line:#262626; --text:#EDEDED;
+  --muted:#8A8A8A; --faint:#5A5A5A; --sel:#232323; --hover:#1C1C1C;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#FAFAFA; --surface:#FFFFFF; --raised:#F2F2F2; --line:#E4E4E4; --text:#111111;
+    --muted:#6B6B6B; --faint:#A3A3A3; --sel:#E9E9E9; --hover:#EFEFEF;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#FAFAFA; --surface:#FFFFFF; --raised:#F2F2F2; --line:#E4E4E4; --text:#111111;
+  --muted:#6B6B6B; --faint:#A3A3A3; --sel:#E9E9E9; --hover:#EFEFEF;
+}
+:root[data-theme="dark"]{
+  --bg:#0A0A0A; --surface:#121212; --raised:#1A1A1A; --line:#262626; --text:#EDEDED;
+  --muted:#8A8A8A; --faint:#5A5A5A; --sel:#232323; --hover:#1C1C1C;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased;padding:24px 16px 48px}
+main{max-width:1120px;margin:0 auto}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:15px;margin:34px 0 4px}
+p.lead{color:var(--muted);margin:0 0 8px;max-width:760px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);border-radius:7px;padding:4px 10px;font-size:11.5px;color:var(--muted);background:none;cursor:pointer;font:inherit}
+.chip:hover{color:var(--text);background:var(--hover)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px;margin-top:12px}
+.opt{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface);min-width:0}
+.opt h3{font-size:13px;margin:0 0 2px}
+.opt .why{color:var(--muted);font-size:12px;margin:0 0 10px;min-height:34px}
+.tag{font-size:10.5px;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--muted);margin-left:6px;font-weight:500}
+
+/* the Talk column (middle only; side panels unchanged) */
+.talk{height:330px;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column;position:relative}
+.talk .sp{flex:1}
+.topic{text-align:center;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 24px}
+.sub{text-align:center;font-size:10px;color:var(--muted)}
+.mark{display:flex;justify-content:center;margin-bottom:6px}
+.mark svg{width:18px;height:18px}
+.vl{height:70px;display:flex;align-items:center;justify-content:center;position:relative}
+.vl svg.wave{width:70%;height:46px;overflow:visible}
+.vl svg.wave path{fill:none;stroke:var(--text);stroke-width:1.6;stroke-linecap:round}
+.cap{text-align:center;font-size:11px;color:var(--muted);padding:0 30px;margin-top:2px}
+.icons{display:flex;justify-content:center;gap:6px}
+.ib{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:var(--muted);border:1px solid transparent}
+.ib:hover{background:var(--hover);color:var(--text)}
+.ib.on{color:var(--text);border-color:var(--line)}
+.ib svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.bar{border-top:1px solid var(--line);background:var(--surface);padding:8px 10px;display:flex;gap:6px;align-items:center}
+.field{flex:1;height:26px;border-radius:13px;background:var(--raised);border:1px solid var(--line);font-size:11px;color:var(--faint);display:flex;align-items:center;padding:0 10px}
+.flank{display:flex;align-items:center;justify-content:center;gap:4px}
+.flank .vl{flex:1;max-width:72%}
+.flank .vl svg.wave{width:100%}
+.flank .icons{flex-direction:column;gap:4px}
+.head{height:18px;position:relative;margin-top:2px}
+.head span{position:absolute;left:0;right:0;text-align:center;font-size:11px;color:var(--muted);opacity:0;transition:opacity .45s ease}
+.head span.show{opacity:1}
+.note{font-size:11px;color:var(--muted);margin-top:8px}
+.note b{color:var(--text);font-weight:600}
+
+/* reset icon choices */
+.icons-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.pick{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface);display:flex;gap:10px;align-items:center}
+.pick .ib{width:32px;height:32px;color:var(--text);border-color:var(--line)}
+.pick .ib svg{width:16px;height:16px}
+.pick div{font-size:11.5px;color:var(--muted)}
+.pick div b{display:block;color:var(--text);font-size:12px}
+
+/* logo marks */
+.marks{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.mk{border:1px solid var(--line);border-radius:10px;padding:14px 12px;background:var(--surface);text-align:center}
+.mk svg{width:34px;height:34px}
+.mk div{font-size:11.5px;color:var(--muted);margin-top:6px}
+.mk div b{display:block;color:var(--text);font-size:12px}
+
+/* big thinking demo */
+.demo{border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:26px 16px 18px;margin-top:12px}
+.demo .vl{height:80px}
+.demo .vl svg.wave{width:min(520px,80%)}
+.demo .head{height:20px}
+.demo .head span{font-size:12.5px}
+.steps{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:16px}
+.steps span{font-size:10.5px;border:1px solid var(--line);border-radius:5px;padding:1px 7px;color:var(--faint)}
+.steps span.now{color:var(--text);border-color:var(--muted)}
+table{border-collapse:collapse;width:100%;margin-top:12px;font-size:12px}
+th,td{border-bottom:1px solid var(--line);text-align:left;padding:6px 8px;vertical-align:top}
+th{color:var(--muted);font-weight:500}
+td code{font-size:11px;color:var(--muted)}
+@media (prefers-reduced-motion: reduce){ .head span{transition:none} }
+</style>
+</head>
+<body>
+<main>
+<div class="top">
+  <div>
+    <h1>Juno v0.10: Talk screen options</h1>
+    <p class="lead">Item 31. Pick one layout (A, B or C), one reset icon (1, 2 or 3) and, if you want a mark, one logo (i, ii or iii). The side panels don't change; only the middle column is shown. Each layout plays the new thinking headings under the voice line.</p>
+  </div>
+  <button class="chip" id="theme">Light / dark</button>
+</div>
+
+<h2>Layouts</h2>
+<div class="opts">
+  <section class="opt">
+    <h3>A. Icons right under the line <span class="tag">recommended</span></h3>
+    <p class="why">The icon row moves up from the bottom bar to sit just under the voice line, centred. The bottom keeps only the type box.</p>
+    <div class="talk">
+      <div class="sp"></div>
+      <div class="topic">What's on my calendar tomorrow?</div>
+      <div class="sub">Juno · thinking</div>
+      <div class="vl"><svg class="wave" viewBox="0 0 300 46" preserveAspectRatio="none"><path class="wp" d=""/></svg></div>
+      <div class="head" data-heads></div>
+      <div class="icons" style="margin-top:6px" data-row="reset"></div>
+      <div class="sp"></div>
+      <div class="bar"><div class="field">Type to Juno…</div></div>
+    </div>
+    <p class="note">Gap line to icons: <b>~28 pt</b> (was ~150 pt). Order: mic, voice, reset, attach, pause.</p>
+  </section>
+
+  <section class="opt">
+    <h3>B. Icons either side of the line</h3>
+    <p class="why">Icons sit level with the line, two on each side. Closest to the line; the line gets a little shorter.</p>
+    <div class="talk">
+      <div class="sp"></div>
+      <div class="topic">What's on my calendar tomorrow?</div>
+      <div class="sub">Juno · thinking</div>
+      <div class="flank">
+        <div class="icons" data-row="left"></div>
+        <div class="vl"><svg class="wave" viewBox="0 0 300 46" preserveAspectRatio="none"><path class="wp" d=""/></svg></div>
+        <div class="icons" data-row="right"></div>
+      </div>
+      <div class="head" data-heads></div>
+      <div class="sp"></div>
+      <div class="bar"><div class="field">Type to Juno…</div><div class="ib" data-i="clip"></div></div>
+    </div>
+    <p class="note">Left: mic, reset. Right: voice, pause. Attach stays in the type box.</p>
+  </section>
+
+  <section class="opt">
+    <h3>C. A, with a small logo mark</h3>
+    <p class="why">Same as A, plus a small Juno mark above the topic. The mark is monochrome and takes about 18 pt.</p>
+    <div class="talk">
+      <div class="sp"></div>
+      <div class="mark" data-mark="2"></div>
+      <div class="topic">What's on my calendar tomorrow?</div>
+      <div class="sub">Juno · thinking</div>
+      <div class="vl"><svg class="wave" viewBox="0 0 300 46" preserveAspectRatio="none"><path class="wp" d=""/></svg></div>
+      <div class="head" data-heads></div>
+      <div class="icons" style="margin-top:6px" data-row="reset"></div>
+      <div class="sp"></div>
+      <div class="bar"><div class="field">Type to Juno…</div></div>
+    </div>
+    <p class="note">Mark shown: ii (the line through a ring). Swap for i or iii below.</p>
+  </section>
+</div>
+
+<h2>Reset icon</h2>
+<p class="lead">Clears the running talk: Juno forgets the context and the screen clears. The talk is still saved to History and the vault. No label; the tooltip says "Start fresh (⌘K). This talk stays in History."</p>
+<div class="icons-pick">
+  <div class="pick"><span class="ib" data-i="reset"></span><div><b>1. Counter-clockwise arrow</b>Reads as "start over" <span class="tag">recommended</span></div></div>
+  <div class="pick"><span class="ib" data-i="erase"></span><div><b>2. Eraser</b>Reads as "clear"</div></div>
+  <div class="pick"><span class="ib" data-i="new"></span><div><b>3. Square with pencil</b>Reads as "new", like Mail and Notes</div></div>
+</div>
+
+<h2>Logo mark (only for C)</h2>
+<div class="marks">
+  <div class="mk"><span data-mark="1"></span><div><b>i. Dot on the line</b>The resting voice line with one dot</div></div>
+  <div class="mk"><span data-mark="2"></span><div><b>ii. Line through a ring</b>A small waveform crossing a circle</div></div>
+  <div class="mk"><span data-mark="3"></span><div><b>iii. J on the line</b>A thin J resting on the line</div></div>
+</div>
+
+<h2>Thinking headings</h2>
+<p class="lead">No dots and no step limit. One short line at a time under the voice line; each fades out as the next fades in. Headings come from the real route and tool calls (and the thinker's own section headers), with no extra model call. If nothing new arrives, the last heading stays.</p>
+<div class="demo">
+  <div class="vl"><svg class="wave" viewBox="0 0 300 46" preserveAspectRatio="none"><path class="wp" d=""/></svg></div>
+  <div class="head" data-heads></div>
+  <div class="steps" id="steps"></div>
+</div>
+<table>
+  <tr><th>Heading</th><th>Comes from</th></tr>
+  <tr><td>Answering quickly / Thinking it through</td><td>The route picked for the turn (talker or thinker)</td></tr>
+  <tr><td>Reading your calendar</td><td><code>calendar_events</code> tool call</td></tr>
+  <tr><td>Searching the web: Power BI jobs</td><td><code>web_search</code> call, with its query</td></tr>
+  <tr><td>Comparing 4 sources</td><td>The number of results the search returned</td></tr>
+  <tr><td>Reading seek.com.au</td><td><code>read_page</code> call, with the site</td></tr>
+  <tr><td>Weighing the options</td><td>A section header in the thinker's own reasoning</td></tr>
+  <tr><td>Drafting the reply</td><td>The first token of the spoken answer</td></tr>
+</table>
+</main>
+
+<script>
+const ICONS = {
+  mic: '<rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2"/>',
+  voice: '<path d="M2 6h2.5L8 3v10L4.5 10H2z"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6 6 0 0 1 0 9"/>',
+  reset: '<path d="M3 3v3.5h3.5"/><path d="M3.4 6.5A5.2 5.2 0 1 1 3 9"/>',
+  erase: '<path d="M6 13.5h7.5M2.6 9.4l6-6.2a1.4 1.4 0 0 1 2 0l2.2 2.2a1.4 1.4 0 0 1 0 2L7.4 13H5.2L2.6 10.4a.7.7 0 0 1 0-1z"/><path d="M6 6l4 4"/>',
+  new: '<path d="M7.5 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-4"/><path d="M11.8 1.8l2.4 2.4L8 10.4H5.6V8z"/>',
+  clip: '<path d="M10.5 4.5l-4.6 4.6a1.5 1.5 0 0 0 2.1 2.1l5-5a3 3 0 0 0-4.2-4.2l-5 5a4.5 4.5 0 0 0 6.4 6.4l4.3-4.3"/>',
+  pause: '<path d="M5.5 3v10M10.5 3v10"/>'
+};
+const icon = (k, on) => `<span class="ib${on ? ' on' : ''}" title="${k}"><svg viewBox="0 0 16 16">${ICONS[k]}</svg></span>`;
+document.querySelectorAll('[data-i]').forEach(e => e.innerHTML = `<svg viewBox="0 0 16 16">${ICONS[e.dataset.i]}</svg>`);
+const rows = {reset: ['mic', 'voice', 'reset', 'clip', 'pause'], left: ['mic', 'reset'], right: ['voice', 'pause']};
+document.querySelectorAll('[data-row]').forEach(e => e.innerHTML = rows[e.dataset.row].map(k => icon(k, k === 'reset')).join(''));
+
+const MARKS = {
+  1: '<svg viewBox="0 0 34 34"><path d="M3 17h28" stroke="var(--text)" stroke-width="1.8" stroke-linecap="round"/><circle cx="21" cy="17" r="3.2" fill="var(--text)"/></svg>',
+  2: '<svg viewBox="0 0 34 34" fill="none" stroke="var(--text)" stroke-width="1.6" stroke-linecap="round"><circle cx="17" cy="17" r="11"/><path d="M2 17h7l2.5-5 3 10 3-14 3 12 2.5-3H32"/></svg>',
+  3: '<svg viewBox="0 0 34 34" fill="none" stroke="var(--text)" stroke-width="1.8" stroke-linecap="round"><path d="M3 26h28"/><path d="M20 6v13a5 5 0 0 1-10 0"/></svg>'
+};
+document.querySelectorAll('[data-mark]').forEach(e => e.innerHTML = MARKS[e.dataset.mark]);
+
+// The voice line: a tapered waveform while Juno works.
+const paths = [...document.querySelectorAll('.wp')];
+function wave(t) {
+  let d = '';
+  for (let i = 0; i <= 120; i++) {
+    const x = i / 120, taper = Math.sin(Math.PI * x) ** 1.6;
+    const y = 23 + taper * (7 * Math.sin(x * 22 + t * 3.1) + 4 * Math.sin(x * 51 - t * 4.3)) * (0.55 + 0.45 * Math.sin(t * 1.3));
+    d += (i ? 'L' : 'M') + (x * 300).toFixed(1) + ' ' + y.toFixed(1);
+  }
+  return d;
+}
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function frame(ts) { const d = wave(ts / 1000); paths.forEach(p => p.setAttribute('d', d)); if (!still) requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+
+// Thinking headings: one line at a time, cross-fading, no dots.
+const HEADS = ['Thinking it through', 'Reading your calendar', 'Searching the web: Power BI jobs', 'Comparing 4 sources',
+               'Reading seek.com.au', 'Weighing the options', 'Drafting the reply'];
+const boxes = [...document.querySelectorAll('[data-heads]')];
+boxes.forEach(b => b.innerHTML = '<span></span><span></span>');
+const steps = document.getElementById('steps');
+steps.innerHTML = HEADS.map(h => `<span>${h}</span>`).join('');
+let k = 0, slot = 0;
+function next() {
+  boxes.forEach(b => {
+    const s = b.children;
+    s[slot].classList.remove('show');
+    s[1 - slot].textContent = HEADS[k];
+    s[1 - slot].classList.add('show');
+  });
+  [...steps.children].forEach((e, i) => e.classList.toggle('now', i === k));
+  slot = 1 - slot; k = (k + 1) % HEADS.length;
+}
+next(); setInterval(next, 1700);
+
+document.getElementById('theme').onclick = () => {
+  const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  r.dataset.theme = dark ? 'light' : 'dark';
+};
+</script>
+</body>
+</html>

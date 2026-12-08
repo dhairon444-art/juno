@@ -106,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         prefs.onUIPrefsChanged = { [weak self] in self?.applyQuickAccess() }
 
-        let root = ContentView()
+        let root = ZoomRoot { ContentView() }   // v0.10: ⌘+ / ⌘- / ⌘0 scale the whole window
             .junoThemed()
             .environmentObject(model).environmentObject(web).environmentObject(prefs).environmentObject(ui)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 720),
@@ -429,6 +429,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ScreenWatch.shared.watching { _ = ScreenWatch.shared.stop() } else { _ = ScreenWatch.shared.start() }
     }
     @objc func toggleVoiceMute() { web.toggleVoiceMute() }
+    @objc func zoomIn() { UIZoom.shared.zoomIn() }
+    @objc func zoomOut() { UIZoom.shared.zoomOut() }
+    @objc func zoomReset() { UIZoom.shared.reset() }
+    /// v0.10: one action clears the running talk and starts fresh; the talk stays in History and the vault.
+    @objc func startFresh() { ui.tab = .talk; showMain(); web.newConversation() }
     @objc func toggleThinking() { ui.tab = .talk; showMain(); prefs.showThinking.toggle() }
     @objc func pickVoice(_ sender: NSMenuItem) { if let id = sender.representedObject as? String { prefs.voice = id } }
 
@@ -692,6 +697,7 @@ struct JunoMain {
         talk.addItem(item("Start or End Conversation", #selector(AppDelegate.toggleTalking), "t", target: d))
         talk.addItem(item("Pause or Resume", #selector(AppDelegate.togglePause), "p", target: d))
         talk.addItem(item("Done Talking", #selector(AppDelegate.doneTalking), "d", target: d))
+        talk.addItem(item("Start Fresh", #selector(AppDelegate.startFresh), "k", target: d))
         talk.addItem(item("Interrupt \(AssistantName.current)", #selector(AppDelegate.interruptJuno), ".", target: d))
         talk.addItem(.separator())
         talk.addItem(item("Mute Microphone", #selector(AppDelegate.toggleMicMute), "m", [.command, .shift], target: d))
@@ -711,6 +717,15 @@ struct JunoMain {
         view.addItem(item("Day and Habits", #selector(AppDelegate.showDay), "a", [.command, .shift], target: d))
         view.addItem(.separator())
         view.addItem(item("Show Thinking", #selector(AppDelegate.toggleThinking), "t", [.command, .option], target: d))
+        view.addItem(.separator())
+        view.addItem(item("Actual Size", #selector(AppDelegate.zoomReset), "0", target: d))
+        view.addItem(item("Zoom In", #selector(AppDelegate.zoomIn), "+", target: d))
+        // ⌘= (no Shift) zooms in too, as in browsers; hidden, it still answers its key.
+        let zoomInAlt = item("Zoom In", #selector(AppDelegate.zoomIn), "=", target: d)
+        zoomInAlt.isHidden = true
+        zoomInAlt.allowsKeyEquivalentWhenHidden = true
+        view.addItem(zoomInAlt)
+        view.addItem(item("Zoom Out", #selector(AppDelegate.zoomOut), "-", target: d))
         viewItem.submenu = view
 
         let winItem = NSMenuItem(); main.addItem(winItem)
@@ -730,6 +745,10 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(toggleMicMute): item.state = web.micMuted ? .on : .off
         case #selector(toggleVoiceMute): item.state = web.voiceMuted ? .on : .off
         case #selector(toggleThinking): item.state = prefs.showThinking ? .on : .off
+        case #selector(zoomIn): return UIZoom.shared.canZoomIn
+        case #selector(zoomOut): return UIZoom.shared.canZoomOut
+        case #selector(zoomReset): return UIZoom.shared.scale != 1
+        case #selector(startFresh): return web.engineReady
         default: break
         }
         return true

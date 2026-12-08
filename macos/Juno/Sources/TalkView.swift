@@ -586,6 +586,7 @@ struct TraceRow: View {
         case "research": return ("magnifyingglass", "Research", .teal)
         case "sources": return ("link", "Sources", .teal)
         case "memory": return ("books.vertical", "Memory", .pink)
+        case "route": return ("arrow.triangle.branch", "Route", .secondary)
         default: return ("circle", item.kind.capitalized, .secondary)
         }
     }

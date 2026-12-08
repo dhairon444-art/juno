@@ -143,6 +143,9 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
     /// Show thinking: this turn's reasoning text and the session's activity trace.
     @Published private(set) var trace: [TraceItem] = []
     @Published private(set) var research: ResearchProgress?
+    /// v0.10: what Juno is doing right now, as one short line under the voice line ("Reading your calendar").
+    /// From the engine's route and tool calls; it stays until the next one (no dots) and clears with the turn.
+    @Published private(set) var heading: String?
     /// Mute: the mic (nothing captured or transcribed; the session stays open) and Juno's voice
     /// (captions only). Not remembered across launches: Juno always starts unmuted.
     @Published private(set) var micMuted = false
@@ -337,6 +340,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
     /// "New conversation": end this one and start a fresh note.
     func newConversation() {
         currentNote = nil
+        trace = []; heading = nil   // the screen clears too; the talk itself is saved in History and the vault
         if live {
             stop()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.start(fresh: true) }
@@ -510,7 +514,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             if let t = TalkState(rawValue: s) {
                 if paused { stateBeforePause = t; return }   // shown again on resume
                 state = t
-                if t == .listening || t == .hearing { junoOpen = false }
+                if t == .listening || t == .hearing { junoOpen = false; heading = nil }
             }
         }
     }
@@ -648,6 +652,8 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             else if !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { appendTrace("reasoning", t) }
         case "trace":
             appendTrace(e["kind"] as? String ?? "", e["text"] as? String ?? "")
+        case "heading":
+            if let t = e["text"] as? String, !t.isEmpty { heading = t }
         case "sources":
             let items = (e["items"] as? [[String: Any]] ?? []).compactMap { d -> Source? in
                 guard let u = URL(string: d["url"] as? String ?? ""), u.scheme?.hasPrefix("http") == true else { return nil }
@@ -707,7 +713,12 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         switch name {
         case "listening": state = .listening; turns = [you1, aria1]; micLevel = 0.05
         case "hearing": state = .hearing; turns = [you1, aria1, Turn(speaker: .you, text: "Okay, and what about the pyramids")]; micLevel = 0.18
-        case "thinking": state = .thinking; turns = [you1]
+        case "thinking":
+            state = .thinking; turns = [you1]
+            heading = UserDefaults.standard.string(forKey: "JunoDemoHeading") ?? "Searching the web: Great Wall from orbit"
+            trace = [TraceItem(kind: "heard", text: you1.text),
+                     TraceItem(kind: "route", text: "Thinker: reasoning, the talker judged it needs reasoning (61 ms, by the talker)"),
+                     TraceItem(kind: "call", text: "web_search({\"query\": \"Great Wall visible from orbit\"})")]
         case "day":
             state = .listening
             habits = [HabitInfo(["id": "run", "name": "Run", "per_week": 3, "today": true, "streak": 2, "week": [true, false, true, false, false, false, false]]),
