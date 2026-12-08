@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juno Audit Options</title>
+<style>
+:root{
+  --bg:#0A0A0A; --surface:#121212; --raised:#1A1A1A; --line:#262626; --text:#EDEDED;
+  --muted:#8A8A8A; --faint:#5A5A5A; --sel:#232323; --hover:#1C1C1C; --blue:#0A84FF; --green:#30D158; --orange:#FF9F0A;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#FAFAFA; --surface:#FFFFFF; --raised:#F2F2F2; --line:#E4E4E4; --text:#111111;
+    --muted:#6B6B6B; --faint:#A3A3A3; --sel:#E9E9E9; --hover:#EFEFEF; --blue:#007AFF; --green:#28A745; --orange:#C76B00;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#FAFAFA; --surface:#FFFFFF; --raised:#F2F2F2; --line:#E4E4E4; --text:#111111;
+  --muted:#6B6B6B; --faint:#A3A3A3; --sel:#E9E9E9; --hover:#EFEFEF; --blue:#007AFF; --green:#28A745; --orange:#C76B00;
+}
+:root[data-theme="dark"]{
+  --bg:#0A0A0A; --surface:#121212; --raised:#1A1A1A; --line:#262626; --text:#EDEDED;
+  --muted:#8A8A8A; --faint:#5A5A5A; --sel:#232323; --hover:#1C1C1C; --blue:#0A84FF; --green:#30D158; --orange:#FF9F0A;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased;padding:24px 16px 48px}
+main{max-width:1100px;margin:0 auto}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:15px;margin:36px 0 4px}
+p.lead{color:var(--muted);margin:0 0 8px;max-width:720px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);border-radius:7px;padding:4px 10px;font-size:11.5px;color:var(--muted);background:none;cursor:pointer;font:inherit}
+.chip:hover{color:var(--text);background:var(--hover)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:12px}
+.opt{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface)}
+.opt h3{font-size:13px;margin:0 0 2px}
+.opt .why{color:var(--muted);font-size:12px;margin:0 0 10px;min-height:34px}
+.tag{font-size:10.5px;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--muted);margin-left:6px;font-weight:500}
+/* mini window */
+.win{height:190px;border:1px solid var(--line);border-radius:9px;overflow:hidden;display:flex;background:var(--bg);position:relative}
+.side{background:var(--surface);padding:22px 6px 6px;display:flex;flex-direction:column;gap:5px;flex:none}
+.side.l{border-right:1px solid var(--line)}
+.side.r{border-left:1px solid var(--line)}
+.card{border:1px solid var(--line);border-radius:6px;height:26px;background:var(--surface)}
+.card.s{height:16px}
+.mid{flex:1;position:relative;display:flex;align-items:center;justify-content:center}
+.line{width:62%;height:28px}
+.line path{fill:none;stroke:var(--text);stroke-width:2}
+.axis{position:absolute;top:0;bottom:0;left:50%;border-left:1px dashed var(--faint);opacity:.6}
+.waxis{position:absolute;top:0;bottom:0;left:50%;border-left:1px dashed var(--orange);opacity:.8}
+.gutter{background:repeating-linear-gradient(45deg,transparent 0 5px,var(--hover) 5px 10px);border-left:1px solid var(--line);flex:none}
+.rail{width:30px;background:var(--surface);border-left:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:24px;flex:none}
+.rail i{width:12px;height:12px;border-radius:3px;border:1.5px solid var(--muted);display:block}
+.over{position:absolute;top:0;right:0;bottom:0;width:120px;background:var(--surface);border-left:1px solid var(--line);padding:22px 6px 6px;display:flex;flex-direction:column;gap:5px;box-shadow:-8px 0 18px rgba(0,0,0,.25)}
+.legend{font-size:11px;color:var(--muted);margin-top:8px;display:flex;gap:12px;flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:14px;border-top:1px dashed var(--faint);vertical-align:middle;margin-right:5px}
+.legend span.w::before{border-color:var(--orange)}
+/* brain map mini */
+.bm{border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--bg)}
+.presets{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.pre{border:1px solid var(--line);border-radius:7px;padding:5px 7px;font-size:11px;font-weight:600}
+.pre small{display:block;font-weight:400;color:var(--muted);font-size:9.5px}
+.roles{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.role{border:1px dashed var(--line);border-radius:8px;padding:6px 8px;font-size:11px;font-weight:600}
+.role small{display:block;font-weight:400;color:var(--muted);font-size:9.5px}
+.bar{height:8px;border-radius:5px;background:var(--raised);margin-top:10px;position:relative;overflow:hidden}
+.bar b{position:absolute;left:0;top:0;bottom:0;width:55%;border-radius:5px}
+.bml{display:flex;justify-content:space-between;font-size:11px;margin-top:10px;font-weight:600}
+/* A: system colours */
+.A .pre.on{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 18%,transparent)}
+.A .role.lit{border:1.5px solid var(--green);background:color-mix(in srgb,var(--green) 10%,transparent)}
+.A .bar b{background:var(--green)} .A .bml em{color:var(--green);font-style:normal}
+/* B: monochrome */
+.B .pre.on{border-color:var(--text);background:var(--sel)}
+.B .role.lit{border:1.5px solid var(--text);background:var(--sel)}
+.B .bar b{background:var(--text)} .B .bml em{font-style:normal}
+/* C: monochrome + one warning colour */
+.C .pre.on{border-color:var(--text);background:var(--sel)}
+.C .role.lit{border:1.5px solid var(--text);background:var(--sel)}
+.C .bar b{background:var(--text)} .C .bar.warn b{background:var(--orange);width:92%} .C .bml em{font-style:normal}
+.C .bml.warn em{color:var(--orange)}
+/* AMOLED surfaces */
+.amo{height:150px;border-radius:9px;overflow:hidden;display:flex;border:1px solid #262626;background:#000}
+.amo .side{background:#121212;border-color:#262626}
+.amo .card{border-color:#262626;background:#121212}
+.amo.black .side{background:#000}
+.amo.black .card{background:#000;border-color:#2A2A2A}
+.amo.mixed .side{background:#000}
+.amo.mixed .card{background:#0E0E0E;border-color:#222}
+.amo .mid .line path{stroke:#EDEDED}
+.pick{margin-top:10px;font-size:11.5px;color:var(--muted)}
+footer{margin-top:40px;color:var(--muted);font-size:11.5px}
+</style>
+</head>
+<body>
+<main>
+<div class="top">
+  <div>
+    <h1>Juno v0.9.1: three choices for the morning</h1>
+    <p class="lead">Found during the overnight audit. The small fixes are already in v0.9.1; these change the look more, so they wait for you. Reply with a letter per question (for example "1B, 2C, 3A").</p>
+  </div>
+  <button class="chip" id="theme">Light / dark</button>
+</div>
+
+<h2>1. The voice line when the right panels are folded</h2>
+<p class="lead">v0.9.1 gives both side columns the same width, so with both open the line sits in the window's middle. Folding the right column (⌥⌘T) still moves it.</p>
+<div class="opts">
+  <div class="opt">
+    <h3>A. As now <span class="tag">v0.9.1</span></h3>
+    <p class="why">The line centres in the space that's left; it moves about 116 pt when the right column folds.</p>
+    <div class="win"><div class="side l" style="width:72px"><div class="card"></div><div class="card s"></div></div>
+      <div class="mid"><div class="axis"></div><svg class="line" viewBox="0 0 200 28"><path d="M0 14 C30 14 40 4 60 14 S100 24 120 14 160 8 200 14"/></svg></div></div>
+    <div class="legend"><span>window middle</span></div>
+  </div>
+  <div class="opt">
+    <h3>B. Keep the space</h3>
+    <p class="why">The folded column leaves an empty gutter of the same width. The line never moves; the gutter is wasted space.</p>
+    <div class="win"><div class="side l" style="width:72px"><div class="card"></div><div class="card s"></div></div>
+      <div class="mid"><svg class="line" viewBox="0 0 200 28"><path d="M0 14 C30 14 40 4 60 14 S100 24 120 14 160 8 200 14"/></svg></div>
+      <div class="gutter" style="width:72px"></div><div class="axis"></div></div>
+    <div class="legend"><span>window middle</span></div>
+  </div>
+  <div class="opt">
+    <h3>C. Icon rail</h3>
+    <p class="why">Folded, the right column becomes a thin rail of panel icons, and the left one shrinks to match. The line stays in the middle; a click on an icon opens that panel.</p>
+    <div class="win"><div class="rail" style="border-left:0;border-right:1px solid var(--line)"><i></i><i></i><i></i></div>
+      <div class="mid"><svg class="line" viewBox="0 0 200 28"><path d="M0 14 C30 14 40 4 60 14 S100 24 120 14 160 8 200 14"/></svg></div>
+      <div class="rail"><i></i><i></i><i></i><i></i></div><div class="axis"></div></div>
+    <div class="legend"><span>window middle</span></div>
+  </div>
+</div>
+
+<h2>2. Colour in Settings › Brain map</h2>
+<p class="lead">The rest of Juno is monochrome, but the Brain map still uses the system blue for the chosen preset and green for the lit path and the memory bar.</p>
+<div class="opts">
+  <div class="opt A">
+    <h3>A. As now <span class="tag">v0.9.1</span></h3>
+    <p class="why">Blue for the chosen preset, green for the lit path and the memory bar.</p>
+    <div class="bm"><div class="presets"><div class="pre">Light<small>Qwen3 4B</small></div><div class="pre">Balanced<small>Gemma 4</small></div><div class="pre on">Best<small>Gemma 4 + Qwen3.5</small></div><div class="pre">Custom<small>Your map</small></div></div>
+      <div class="roles"><div class="role lit">Talker<small>Gemma 4 E4B</small></div><div class="role">Thinker<small>Qwen3.5 9B</small></div></div>
+      <div class="bml"><span>Memory with this map</span><em>13.1 of 24 GB</em></div><div class="bar"><b></b></div></div>
+  </div>
+  <div class="opt B">
+    <h3>B. Monochrome</h3>
+    <p class="why">Chosen and lit use the text colour with a filled background, like the sections list. Over budget shows only in words.</p>
+    <div class="bm"><div class="presets"><div class="pre">Light<small>Qwen3 4B</small></div><div class="pre">Balanced<small>Gemma 4</small></div><div class="pre on">Best<small>Gemma 4 + Qwen3.5</small></div><div class="pre">Custom<small>Your map</small></div></div>
+      <div class="roles"><div class="role lit">Talker<small>Gemma 4 E4B</small></div><div class="role">Thinker<small>Qwen3.5 9B</small></div></div>
+      <div class="bml"><span>Memory with this map</span><em>13.1 of 24 GB</em></div><div class="bar"><b></b></div></div>
+  </div>
+  <div class="opt C">
+    <h3>C. Monochrome, one warning colour</h3>
+    <p class="why">As B, but orange appears only when a map would go over the memory budget (shown here over budget).</p>
+    <div class="bm"><div class="presets"><div class="pre">Light<small>Qwen3 4B</small></div><div class="pre">Balanced<small>Gemma 4</small></div><div class="pre on">Best<small>Gemma 4 + Qwen3.5</small></div><div class="pre">Custom<small>Your map</small></div></div>
+      <div class="roles"><div class="role lit">Talker<small>Gemma 4 E4B</small></div><div class="role">Thinker<small>Qwen3 14B</small></div></div>
+      <div class="bml warn"><span>Memory with this map</span><em>22.1 of 24 GB</em></div><div class="bar warn"><b></b></div></div>
+  </div>
+</div>
+
+<h2>3. Pure black (AMOLED): the side columns</h2>
+<p class="lead">With "Pure black when dark" on, the window is black but the side columns and their panels stay dark grey.</p>
+<div class="opts">
+  <div class="opt">
+    <h3>A. As now <span class="tag">v0.9.1</span></h3>
+    <p class="why">Grey columns (#121212) beside the black middle. Clear structure, less "pure black".</p>
+    <div class="amo"><div class="side l" style="width:80px"><div class="card"></div><div class="card"></div></div><div class="mid"><svg class="line" viewBox="0 0 200 28"><path d="M0 14 C30 14 40 4 60 14 S100 24 120 14 160 8 200 14"/></svg></div><div class="side r" style="width:80px"><div class="card"></div><div class="card s"></div></div></div>
+  </div>
+  <div class="opt">
+    <h3>B. All black</h3>
+    <p class="why">Columns and panels black; only hairline borders separate them. Most battery-friendly, flattest look.</p>
+    <div class="amo black"><div class="side l" style="width:80px"><div class="card"></div><div class="card"></div></div><div class="mid"><svg class="line" viewBox="0 0 200 28"><path d="M0 14 C30 14 40 4 60 14 S100 24 120 14 160 8 200 14"/></svg></div><div class="side r" style="width:80px"><div class="card"></div><div class="card s"></div></div></div>
+  </div>
+  <div class="opt">
+    <h3>C. Black columns, faint panels</h3>
+    <p class="why">Columns black, panels a near-black #0E0E0E with borders, so the cards still read as cards.</p>
+    <div class="amo mixed"><div class="side l" style="width:80px"><div class="card"></div><div class="card"></div></div><div class="mid"><svg class="line" viewBox="0 0 200 28"><path d="M0 14 C30 14 40 4 60 14 S100 24 120 14 160 8 200 14"/></svg></div><div class="side r" style="width:80px"><div class="card"></div><div class="card s"></div></div></div>
+  </div>
+</div>
+<footer>Overnight audit, 8 to 9 December 2026. Sketches only: sizes and colours follow Juno's Mono palette.</footer>
+</main>
+<script>
+(function(){
+  var r=document.documentElement, b=document.getElementById('theme');
+  try{var t=localStorage.getItem('juno-opts-theme'); if(t) r.setAttribute('data-theme',t);}catch(e){}
+  b.addEventListener('click',function(){
+    var dark = r.getAttribute('data-theme') ? r.getAttribute('data-theme')==='dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    var t = dark ? 'light' : 'dark'; r.setAttribute('data-theme',t);
+    try{localStorage.setItem('juno-opts-theme',t);}catch(e){}
+  });
+})();
+</script>
+</body>
+</html>
