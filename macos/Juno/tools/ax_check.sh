@@ -40,7 +40,7 @@ else
   sed -i '' 's#mic = await navigator.mediaDevices.getUserMedia([^;]*;#mic = ctx.createMediaStreamDestination().stream;#' "$APP/Contents/Resources/ui/index.html"
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1
   : > "$WORK/home/Library/Logs/Juno/server.log" 2>/dev/null
-  launch -JunoAutoSay "Count from one to three."
+  launch -JunoNoPrompts YES -JunoAutoSay "Count from one to three."
   # Wait for the first reply to be fully spoken before typing the second turn.
   for _ in {1..120}; do grep -q "JUNO_LATENCY" "$WORK/home/Library/Logs/Juno/server.log" 2>/dev/null && break; sleep 2; done
   sleep 12

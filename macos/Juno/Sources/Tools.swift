@@ -336,8 +336,8 @@ final class ToolRunner {
         if status == .denied || status == .restricted || status == .writeOnly {
             throw ToolError("Juno doesn't have access to your \(type == .event ? "calendar" : "reminders"). Allow it in System Settings, Privacy & Security, \(type == .event ? "Calendars" : "Reminders").")
         }
-        // Screenshots and UI checks (-JunoDemo) never ask: a test build is a new app to macOS each time.
-        if UserDefaults.standard.string(forKey: "JunoDemo") != nil {
+        // Screenshots and UI checks (-JunoDemo, -JunoNoPrompts) never ask: a test build is a new app to macOS each time.
+        if UserDefaults.standard.string(forKey: "JunoDemo") != nil || UserDefaults.standard.bool(forKey: "JunoNoPrompts") {
             throw ToolError("Demo mode: no \(type == .event ? "calendar" : "reminders") access.")
         }
         // First use: show the macOS dialog without blocking the conversation.
