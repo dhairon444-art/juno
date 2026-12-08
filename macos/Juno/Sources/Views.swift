@@ -55,10 +55,10 @@ struct ContentView: View {
                     if ui.tab == .talk {
                         Toggle(isOn: $prefs.showThinking) { Image(systemName: "sidebar.right") }
                             .toggleStyle(.button)
-                            .help(prefs.showThinking ? "Hide thinking (⌥⌘T)" : "Show thinking: reasoning and activity (⌥⌘T)")
+                            .help(prefs.showThinking ? "Hide the thinking panel on the right (⌥⌘T)" : "Show the thinking panel on the right: what Juno heard, tools, searches and sources (⌥⌘T)")
                             .accessibilityLabel("Show thinking")
                     }
-                    DayPill { ui.tab = .day }
+                    DayPill { UserDefaults.standard.set(0, forKey: "junoDayPage"); ui.tab = .day }
                 }
             }
         }

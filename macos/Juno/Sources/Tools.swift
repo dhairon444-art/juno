@@ -438,7 +438,13 @@ final class ToolRunner {
             if let due = r.dueDateComponents?.date { d["due"] = iso.string(from: due) }
             return d
         }
-        return ok("\(items.count) open reminders", ["reminders": out])
+        // Completed since midnight: the day pill's progress ring ("2 of 5 done").
+        let today = Calendar.current.startOfDay(for: Date())
+        let donePred = store.predicateForCompletedReminders(withCompletionDateStarting: today, ending: Date(), calendars: nil)
+        let done: [EKReminder] = await withCheckedContinuation { cont in
+            store.fetchReminders(matching: donePred) { cont.resume(returning: $0 ?? []) }
+        }
+        return ok("\(items.count) open reminders", ["reminders": out, "done_today": done.count])
     }
 
     /// Test hook (-JunoCleanupTest): delete reminders, events and Notes notes titled "JUNO TEST..." only.

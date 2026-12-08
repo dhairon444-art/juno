@@ -52,6 +52,8 @@ enum LifeArea: String, CaseIterable, Identifiable {
 final class AssistantStore: ObservableObject {
     static let shared = AssistantStore()
     @Published private(set) var tasks: [OpenTask] = []
+    /// Reminders completed today (any list), for the day pill's progress ring.
+    @Published private(set) var doneToday = 0
     @Published private(set) var loading = false
     @Published var lastError: String?
     @Published var briefShown: String?        // "brief" or "wrapup" when a check-in card is up
@@ -88,7 +90,7 @@ final class AssistantStore: ObservableObject {
     }
 
     func complete(_ id: String, done: Bool = true) async {
-        if done, let i = tasks.firstIndex(where: { $0.id == id }) { tasks.remove(at: i) }   // instant feedback
+        if done, let i = tasks.firstIndex(where: { $0.id == id }) { tasks.remove(at: i); doneToday += 1 }   // instant feedback
         let r = await ToolRunner.shared.run(name: "assistant_set_done", args: ["reminder_id": id, "done": done])
         if (r["ok"] as? Bool) != true { lastError = r["error"] as? String; await reload() }
     }
@@ -117,6 +119,7 @@ final class AssistantStore: ObservableObject {
         let r = await ToolRunner.shared.run(name: "assistant_open", args: [:])
         guard (r["ok"] as? Bool) == true else { lastError = r["error"] as? String; return }
         lastError = nil
+        doneToday = (r["done_today"] as? Int) ?? 0
         let map = areas
         let ev = await ToolRunner.shared.run(name: "assistant_week_events", args: [:])
         events = ((ev["events"] as? [[String: Any]]) ?? []).compactMap { d in
@@ -153,6 +156,8 @@ final class AssistantStore: ObservableObject {
     // Counts for the summary pill.
     var overdue: [OpenTask] { tasks.filter { ($0.due ?? .distantFuture) < Calendar.current.startOfDay(for: Date()) }
         .sorted { ($0.due ?? .distantPast) < ($1.due ?? .distantPast) } }
+    /// Open reminders due today (not the overdue ones).
+    var dueToday: [OpenTask] { tasks.filter { $0.due.map { Calendar.current.isDateInToday($0) } ?? false } }
     var pending: [OpenTask] { tasks.filter { !overdue.contains($0) } }
     var next: [OpenTask] { tasks.filter { $0.due != nil }.sorted { $0.due! < $1.due! }.filter { !overdue.contains($0) }.prefix(3).map { $0 } }
 
