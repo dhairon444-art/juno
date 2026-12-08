@@ -146,14 +146,19 @@ func walkAll(_ label: String) {
     }
 }
 
-/// Sidebar buttons: AXButton or AXRadioButton with an SF Symbol identifier, found in any window.
+let sectionNames = ["Talk", "Day", "Calendar", "Tasks", "Journal", "History", "How Juno works", "Connections"]
+
+/// Sidebar buttons: AXButton or AXRadioButton with an SF Symbol identifier or a section name, found in any window.
 func areaButtons() -> [(String, AXUIElement)] {
     var out: [(String, AXUIElement)] = []
     var visited = Set<AXUIElement>()
     func find(_ e: AXUIElement, _ depth: Int) {
         guard depth < 6, visited.insert(e).inserted else { return }
         let role = attribute(e, "AXRole") as? String ?? ""
-        let id = attribute(e, "AXIdentifier") as? String ?? ""
+        var id = attribute(e, "AXIdentifier") as? String ?? ""
+        // The labelled sidebar (v0.8): match its rows by name.
+        let label = (attribute(e, "AXDescription") as? String ?? "") + (attribute(e, "AXTitle") as? String ?? "")
+        if let name = sectionNames.first(where: { label.hasPrefix($0) }) { id = name }
         if role == "AXButton", !id.isEmpty, !out.contains(where: { $0.0 == id }) { out.append((id, e)) }
         for c in (attribute(e, "AXChildren") as? [AXUIElement]) ?? [] { find(c, depth + 1) }
     }
@@ -163,7 +168,7 @@ func areaButtons() -> [(String, AXUIElement)] {
 
 walkAll("start")
 if pressAreas {
-    let sidebar = Set(["waveform", "checklist", "calendar", "book.closed", "clock.arrow.circlepath", "gearshape",
+    let sidebar = Set(sectionNames + ["waveform", "checklist", "calendar", "book.closed", "clock.arrow.circlepath", "gearshape",
                        "brain", "sparkles", "person.crop.circle", "square.grid.2x2"])
     for (id, _) in areaButtons() where sidebar.contains(id) && !skip.contains(id) {
         // Find it again: earlier presses rebuild the view tree.

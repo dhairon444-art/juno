@@ -127,6 +127,13 @@ TOOLS = [
         ["format"]),
 ]
 TOOLS += [
+    _fn("update_how_i_work", "Change how you work when the owner says so ('from now on...', 'stop doing...', 'always...'). "
+        "Writes their rule in plain words to 'How Juno works'; it applies from the next conversation.",
+        {"section": {"type": "string", "description": "personality, speaking, on_her_own, sources or other"},
+         "text": {"type": "string", "description": "the rule in plain words, third person ('Never reads out links.')"},
+         "mode": {"type": "string", "description": "add (default) or replace"}}, ["section", "text"]),
+]
+TOOLS += [
     _fn("look_at_screen", "Look at the user's screen (or just the front window) and answer a question about it. "
         "Only when the user asks you to look.",
         {"question": S, "scope": {"type": "string", "enum": ["screen", "window"]},

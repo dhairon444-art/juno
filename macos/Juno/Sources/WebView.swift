@@ -763,6 +763,19 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
                      TraceItem(kind: "result", text: "web_search: 6 sources in 820 ms"),
                      TraceItem(kind: "sources", text: "britannica.com, nasa.gov, en.wikipedia.org, scientificamerican.com"),
                      TraceItem(kind: "memory", text: "Recalled: 2026-11-20: talked about space photography and the ISS")]
+        case "working":
+            // The workspace mid-task: one finished turn on the Done tab, and the current one on the line.
+            state = .working
+            turns = [you1, aria1, Turn(speaker: .you, text: "Find Power BI analyst jobs in Sydney."),
+                     Turn(speaker: .juno, text: "On it. I'll search the job sites and compare what fits you.")]
+            trace = [TraceItem(kind: "heard", text: "Is the Great Wall of China visible from space?"),
+                     TraceItem(kind: "call", text: "web_search({\"query\": \"Great Wall of China visible from space\"})"),
+                     TraceItem(kind: "result", text: "web_search: 6 sources in 820 ms"),
+                     TraceItem(kind: "heard", text: "Find Power BI analyst jobs in Sydney"),
+                     TraceItem(kind: "call", text: "web_search({\"query\": \"Power BI analyst jobs Sydney\"})"),
+                     TraceItem(kind: "result", text: "web_search: 12 results in 1.1 s"),
+                     TraceItem(kind: "call", text: "read_page({\"url\": \"https://www.seek.com.au\"})"),
+                     TraceItem(kind: "call", text: "save_as({\"format\": \"xlsx\"})")]
         case "checking": state = .checking; turns = [you1, Turn(speaker: .juno, text: "Let me check that.")]; activeTool = "web_search"
         case "speaking": state = .speaking; turns = [you1, aria1, you2, aria2]; outLevel = 0.16
         case "confirm":

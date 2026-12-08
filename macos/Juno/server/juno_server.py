@@ -1020,6 +1020,15 @@ def main() -> None:
         allowed = [x for x in (request.query.get("specialists") or "").split(",") if x in specialists]
         if allowed and orch_mode != "off" and set(allowed) != set(router.ids):
             router.set_specialists([specialists[x] for x in allowed])
+        if not assistant_mode:
+            # The owner's own rules (How Juno works: edited on screen or with update_how_i_work), every session.
+            try:
+                how = json.loads((support_dir / "how-juno-works.json").read_text())
+                rules = "\n".join(f"- {h['title']}: {h['text']}" for h in how if str(h.get("text", "")).strip())
+                if rules:
+                    persona += "\n\nHOW YOU WORK (the owner's own rules; follow them):\n" + rules
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         memory.reload()  # pick up edits the owner made to Profile.md in Obsidian
         last_persona["text"] = persona
         recorder = SessionRecorder(vault, voice, persona, mode="Assistant" if assistant_mode else ("Chat" if args.chat else "Juno"),

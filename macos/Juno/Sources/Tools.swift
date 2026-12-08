@@ -62,6 +62,10 @@ final class ToolRunner {
             case "append_to_note": return try writeNote(str(args, "title"), str(args, "content"), append: true)
             case "vault_note": return try vaultNote(args)
             case "apple_note": return try await appleNote(args)
+            case "update_how_i_work":
+                let title = HowJunoWorks.shared.apply(section: args["section"] as? String ?? "", text: try str(args, "text"),
+                                                      add: (args["mode"] as? String ?? "add") != "replace")
+                return ok("Updated \(title) in How \(AssistantName.current) works; it applies from the next conversation.")
             case "assistant_open": return try await openReminders()
             case "assistant_cleanup_test": return try await cleanupTest()
             case "assistant_reschedule": return try await reschedule(str(args, "reminder_id"), args["due"] as? String)

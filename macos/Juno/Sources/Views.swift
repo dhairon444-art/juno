@@ -3,6 +3,7 @@ import SwiftUI
 
 enum Tab: String, CaseIterable, Identifiable {
     case talk = "Talk", day = "Day", calendar = "Calendar", chat = "Chat", history = "History", journal = "Journal"
+    case tasks = "Tasks", how = "How Juno works", connections = "Connections"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -12,6 +13,9 @@ enum Tab: String, CaseIterable, Identifiable {
         case .chat: return "text.bubble"
         case .history: return "clock.arrow.circlepath"
         case .journal: return "book.closed"
+        case .tasks: return "list.bullet"
+        case .how: return "slider.horizontal.3"
+        case .connections: return "point.3.connected.trianglepath.dotted"
         }
     }
 }
@@ -31,10 +35,13 @@ struct ContentView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            IconRail()
+            Sidebar()
             Group {
                 switch ui.tab {
                 case .talk: talkView
+                case .tasks: TasksView()
+                case .how: HowJunoWorksView()
+                case .connections: ConnectionsView()
                 case .day: DayView()
                 case .calendar: CalendarView()
                 case .chat: chatView
@@ -55,8 +62,8 @@ struct ContentView: View {
                     if ui.tab == .talk {
                         Toggle(isOn: $prefs.showThinking) { Image(systemName: "sidebar.right") }
                             .toggleStyle(.button)
-                            .help(prefs.showThinking ? "Hide the thinking panel on the right (⌥⌘T)" : "Show the thinking panel on the right: what Juno heard, tools, searches and sources (⌥⌘T)")
-                            .accessibilityLabel("Show thinking")
+                            .help(prefs.showThinking ? "Fold away the panel on the right (⌥⌘T)" : "Show what \(AssistantName.current) is working on, has done and needs from you (⌥⌘T)")
+                            .accessibilityLabel("Work panel")
                     }
                     DayPill { UserDefaults.standard.set(0, forKey: "junoDayPage"); ui.tab = .day }
                 }
@@ -94,7 +101,16 @@ struct ContentView: View {
     @ViewBuilder var talkView: some View {
         switch model.state {
         case .ready:
-            TalkView()
+            // Talk in the middle, the work on the right (folds away with the toolbar button).
+            HStack(spacing: 0) {
+                TalkHome()
+                if prefs.showThinking {
+                    WorkPanel().frame(width: 268)
+                        .overlay(alignment: .leading) { Rectangle().fill(Mono.line).frame(width: 1) }
+                        .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(.snappy(duration: 0.25), value: prefs.showThinking)
         case .failed(let msg):
             FailedView(message: msg) { model.restart(voice: prefs.voice, persona: prefs.persona, brain: prefs.brain) }
         default:
