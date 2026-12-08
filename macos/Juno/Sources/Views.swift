@@ -32,10 +32,16 @@ struct ContentView: View {
     @EnvironmentObject var web: WebController
     @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var ui: UIState
+    @ObservedObject private var layout = PanelLayout.shared
+
+    /// The right column: on Talk when it's shown (toolbar button), and on every page while it holds the sections.
+    private var rightVisible: Bool { (ui.tab == .talk && prefs.showThinking) || layout.side(of: .sections) == .right }
 
     var body: some View {
         HStack(spacing: 0) {
-            Sidebar()
+            // v0.9: panels on both sides; only the voice line in the middle stays put.
+            PanelColumn(side: .left).frame(width: 200)
+                .overlay(alignment: .trailing) { Rectangle().fill(Mono.line).frame(width: 1) }
             Group {
                 switch ui.tab {
                 case .talk: talkView
@@ -50,7 +56,13 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if rightVisible {
+                PanelColumn(side: .right).frame(width: 268)
+                    .overlay(alignment: .leading) { Rectangle().fill(Mono.line).frame(width: 1) }
+                    .transition(.move(edge: .trailing))
+            }
         }
+        .animation(.snappy(duration: 0.25), value: rightVisible)
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 640, minHeight: 560)
         .background(Mono.bg)
@@ -62,7 +74,7 @@ struct ContentView: View {
                     if ui.tab == .talk {
                         Toggle(isOn: $prefs.showThinking) { Image(systemName: "sidebar.right") }
                             .toggleStyle(.button)
-                            .help(prefs.showThinking ? "Fold away the panel on the right (⌥⌘T)" : "Show what \(AssistantName.current) is working on, has done and needs from you (⌥⌘T)")
+                            .help(prefs.showThinking ? "Fold away the panels on the right (⌥⌘T)" : "Show the panels on the right (⌥⌘T)")
                             .accessibilityLabel("Work panel")
                     }
                     // The day summary lives in the right panel's Day tab (owner, 8 Dec), not in the title bar.
@@ -101,16 +113,8 @@ struct ContentView: View {
     @ViewBuilder var talkView: some View {
         switch model.state {
         case .ready:
-            // Talk in the middle, the work on the right (folds away with the toolbar button).
-            HStack(spacing: 0) {
-                TalkHome()
-                if prefs.showThinking {
-                    WorkPanel().frame(width: 268)
-                        .overlay(alignment: .leading) { Rectangle().fill(Mono.line).frame(width: 1) }
-                        .transition(.move(edge: .trailing))
-                }
-            }
-            .animation(.snappy(duration: 0.25), value: prefs.showThinking)
+            // Talk in the middle with the voice line; the panels are in the side columns (ContentView).
+            TalkHome(needsShown: layout.showing(.needs, rightVisible: rightVisible))
         case .failed(let msg):
             FailedView(message: msg) { model.restart(voice: prefs.voice, persona: prefs.persona, brain: prefs.brain) }
         default:

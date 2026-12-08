@@ -240,6 +240,8 @@ struct TalkHome: View {
     @EnvironmentObject var prefs: Prefs
     @ObservedObject private var store = AssistantStore.shared
     @AppStorage("junoPresence") private var presence = PresenceForm.line.rawValue
+    /// The "Needs you" panel is on screen and open; otherwise its cards show here under the line.
+    var needsShown = false
 
     private var topic: String {
         if let t = web.trace.last(where: { $0.kind == "heard" })?.text, !t.isEmpty { return t }
@@ -296,7 +298,7 @@ struct TalkHome: View {
             StatusExtras().padding(.top, 8)
             Spacer(minLength: 24)
             // With the right panel folded, what needs an answer still shows here.
-            if !prefs.showThinking {
+            if !needsShown {
                 if let ch = web.choice { ChoiceCardView(choice: ch).padding(.horizontal, 20).padding(.bottom, 8) }
                 if let card = web.confirm { ConfirmCardView(card: card).padding(.horizontal, 20).padding(.bottom, 8) }
             }
@@ -766,6 +768,8 @@ struct RAMMeter: View {
     @ObservedObject private var ram = RAMMonitor.shared
     @EnvironmentObject var model: ModelProcess
     @State private var open = false
+    /// The panel already says "Memory" in its title.
+    var label = true
 
     var body: some View {
         let r = ram.reading
@@ -773,7 +777,8 @@ struct RAMMeter: View {
         Button { open.toggle() } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("Memory").font(.system(size: 10.5, weight: ram.pressure ? .bold : .regular))
+                    Text(label ? "Memory" : String(format: "%.1f / %.0f GB", r.usedGB, r.totalGB))
+                        .font(.system(size: 10.5, weight: ram.pressure ? .bold : .regular).monospacedDigit())
                     Spacer()
                     if ram.pressure { Text("running low").font(.system(size: 10, weight: .bold)) }
                 }
