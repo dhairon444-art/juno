@@ -51,7 +51,7 @@ from web_tools import Connectivity, WebSession
 from vision import Vision
 from research import Researcher, search as web_search_backend
 from vad import FRAME, TurnDetector, use_silero
-from speech_text import pause_after, silence, speakable, trim_silence
+from speech_text import Pacer, gate, paced as _paced, speakable
 import assistant as asst
 # Things worth capturing (only then the extraction step runs; plain chat costs nothing extra).
 CAPTURE = re.compile(r"\b(remind me|reminder|to-?do|need to|have to|got to|gotta|must|don't forget|dont forget|buy|pick up|"
@@ -300,18 +300,8 @@ def clean_for_speech(s: str) -> str:
 
 
 def paced(segments, chunk: str, rate: int = TTS_RATE):
-    """One chunk's audio with the engine's padding cut and a pause that follows its punctuation, so
-    clauses run on and sentences breathe instead of a fixed ~0.75 s gap at every chunk."""
-    import numpy as np
-    prev = None
-    for pcm in segments:
-        if prev is not None:
-            yield np.concatenate([prev, silence(pause_after("."), rate)])
-            prev = trim_silence(pcm, rate, lead=True, tail=True)
-        else:
-            prev = trim_silence(pcm, rate, lead=True, tail=True)
-    if prev is not None:
-        yield np.concatenate([prev, silence(pause_after(chunk), rate)])
+    """One chunk's audio streamed seamlessly, padding cut at the ends, a pause after (speech_text.paced)."""
+    return _paced(segments, chunk, rate)
 
 
 _SENT_END = re.compile(r"([.!?]+[\"')\]]?)(\s+|$)")
@@ -504,9 +494,10 @@ def main() -> None:
     from day import Day, feeling as feeling_in
     day_box = Day(support_dir, vault, ASSISTANT_NAME["v"])
     # Speech speed (0.5-2x), set by voice ("speak faster", "speed 1.5"); remembered between launches.
-    from voice_packs import PACK_GB, PackVoices, available_gb, pack_of
+    from voice_packs import PACK_GB, PackVoices, available_gb, pack_of, swap_used_gb
     FALLBACK_VOICE = "ming:US_Emma"   # when Breeze can't load or memory is tight (owner, 8 Dec)
     packs = PackVoices(_support_dir(), emit)
+    pacer = Pacer()   # learns each voice's speed; a slow voice waits between sentences, not inside them
     PACKS_BOX["packs"] = packs
     if not args.chat and pack_of(args.voice):
         # The voice loads with the brain at startup (no Kokoro any more), so the first reply doesn't wait for it.
@@ -519,6 +510,28 @@ def main() -> None:
                 packs.ensure("ming:US_Emma")
             except Exception as exc2:
                 emit("ERROR", f"Ming Emma didn't load either: {exc2}")
+
+    # v0.9.2: keep the talker, speech recognition and the voice resident. mlx_lm wires memory only while
+    # it generates, so between turns macOS could compress or swap the weights out; on 8 Dec 2026 (22 of
+    # 23.5 GB swap in use) the first reply after a quiet spell ran at 1.4 tokens/s with 4.6 s of speech
+    # recognition. The limit covers what is loaded now (not the thinker, which comes and goes) and is
+    # capped at 45% of the Mac's memory. JUNO_WIRED_GB sets it; 0 turns it off.
+    wired_box = {"gb": 0.0}
+
+    def keep_resident() -> None:
+        try:
+            want = env("WIRED_GB")
+            gb = float(want) if want not in (None, "") else mx.get_active_memory() / 1e9 + 0.5
+            info = mx.device_info()
+            gb = max(0.0, min(gb, 0.45 * info["memory_size"] / 1e9, info["max_recommended_working_set_size"] / 1e9))
+            mx.set_wired_limit(int(gb * 1e9))
+            wired_box["gb"] = gb
+            emit("MEMORY", f"kept resident: {gb:.1f} GB (talker, speech recognition, voice)" if gb else "memory wiring off")
+        except Exception as exc:
+            emit("STATUS", f"memory wiring not set: {exc}")
+
+    if not args.chat:
+        keep_resident()
 
     def tts_pcm(text_: str, v_: str, speed_: float = 1.0):
         """Float32 audio at 24 kHz for one sentence from the voice pack (GPU thread). Breeze failing mid-reply falls
@@ -534,6 +547,7 @@ def main() -> None:
                     emit("ERROR", f"voice {v_} failed ({exc}); this sentence as captions only")
                     return
                 emit("ERROR", f"voice pack {v_} failed ({exc}); this sentence in {FALLBACK_VOICE}")
+                packs.fallbacks += 1
                 yield from tts_pcm(text_, FALLBACK_VOICE, speed_)
                 return
         for r_ in ensure_tts().generate(text_, voice=v_, lang_code=v_[0], speed=speed_):
@@ -1649,7 +1663,8 @@ def main() -> None:
             spoken: list[str] = []
             first_audio = None
             marks: dict = {}
-            perf = {"tts_s": 0.0, "audio_s": 0.0, "tokens": 0, "llm_s": 0.0, "new_tokens": 0}
+            perf = {"tts_s": 0.0, "audio_s": 0.0, "tokens": 0, "llm_s": 0.0, "new_tokens": 0,
+                    "speech_s": 0.0, "gap_s": 0.0, "gaps": 0, "tts_first": None}
 
             def send_text(seg: str) -> None:
                 """Chat: raw Markdown to the screen (no speech clean-up)."""
@@ -1682,7 +1697,9 @@ def main() -> None:
                     spoken.append(chunk)
                     return not cancelled()
                 v_ = voice
-                for pcm in paced(tts_pcm(chunk, v_, speed_box["v"]), chunk):
+                ahead = max(0.0, st["play_until"] - time.monotonic()) if first_audio is not None else 0.0
+                said_s = 0.0
+                for pcm in gate(paced(tts_pcm(chunk, v_, speed_box["v"]), chunk), pacer.need_s(v_, chunk, ahead), TTS_RATE):
                     if st.get("mute_voice"):
                         break  # muted mid-sentence: stop the audio, keep the caption
                     if cancelled():
@@ -1691,7 +1708,14 @@ def main() -> None:
                     now = time.monotonic()
                     if first_audio is None:
                         first_audio = now
+                        perf["tts_first"] = now - t_tts
                         set_state("speaking")
+                    elif not st.get("paused_at") and now > st["play_until"]:
+                        # The speaker ran dry before this audio arrived: a gap the listener hears.
+                        perf["gap_s"] += now - st["play_until"]
+                        perf["gaps"] += now - st["play_until"] > 0.15
+                    said_s += np.count_nonzero(pcm) / TTS_RATE   # Juno's own pauses are exact zeros
+                    perf["speech_s"] += np.count_nonzero(pcm) / TTS_RATE
                     # Paused: the page holds the audio, so the playback clock is frozen at the pause.
                     clock = st["paused_at"] if st.get("paused_at") else now
                     st["play_until"] = max(st["play_until"], clock) + pcm.shape[0] / TTS_RATE
@@ -1700,6 +1724,7 @@ def main() -> None:
                 send(2, (chunk + " ").encode())
                 spoken.append(chunk)
                 perf["tts_s"] += time.monotonic() - t_tts
+                pacer.observe(v_, time.monotonic() - t_tts, said_s, len(chunk))
                 return True
 
             guard = {"hit": False}
@@ -1956,6 +1981,7 @@ def main() -> None:
                     for resp in stream_generate(lm_, tok_, seg, max_tokens=args.max_tokens, draft_model=draft_,
                                                 sampler=sampler, prompt_cache=cache_):
                         perf["tokens"] += 1
+                        marks.setdefault("tok1", time.monotonic())
                         if "tool_end" in marks and "r2_tok1" not in marks:
                             marks["r2_tok1"] = time.monotonic()
                             marks["r2_prompt"] = len(seg)
@@ -2502,6 +2528,16 @@ def main() -> None:
                                     f"{' [tool call decided %.2fs, tool done %.2fs, first answer token %.2fs after %d new prompt tokens]' % (marks['r1_end'] - t_end, marks['tool_end'] - t_end, marks['r2_tok1'] - t_end, marks['r2_prompt']) if 'r2_tok1' in marks else ''}"
                                     f", net={'online' if net.online else 'offline'})"
                                     f"{' interrupted' if interrupted else ''}")
+                    # v0.9.2: one line per turn with each stage of the voice path (tools/voice_pipeline_test.py
+                    # measures the same things offline).
+                    emit("TIMING", f"stt={stt_ms / 1000:.2f}s talker_first_token="
+                                   f"{marks['tok1'] - t_llm if 'tok1' in marks else -1:.2f}s first_clause="
+                                   f"{marks.get('chunk1', first_audio) - t_llm:.2f}s tts_first_audio="
+                                   f"{perf['tts_first'] if perf['tts_first'] is not None else -1:.2f}s "
+                                   f"first_audio_after_talker_start={first_audio - t_llm:.2f}s speech_rtf="
+                                   f"{perf['tts_s'] / max(perf['speech_s'], 1e-6):.2f} speech={perf['speech_s']:.1f}s "
+                                   f"gaps={perf['gap_s']:.2f}s/{perf['gaps']} voice={voice}{packs.fallback_note()} "
+                                   f"wired={wired_box['gb']:.1f}GB swap_used={swap_used_gb():.1f}GB")
             finally:
                 if gen_id == st["gen"]:
                     st["busy"] = False
@@ -2544,6 +2580,7 @@ def main() -> None:
                 else:
                     try:
                         packs.ensure(v_)     # load the chosen voice pack before the first reply
+                        keep_resident()
                     except Exception as exc:
                         reason = f"it didn't load ({str(exc)[:80]})"
             if reason and v_ != FALLBACK_VOICE:

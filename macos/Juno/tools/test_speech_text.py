@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
-from speech_text import pause_after, speakable, trim_silence  # noqa: E402
+from speech_text import Pacer, gate, paced, pause_after, speakable, trim_silence  # noqa: E402
 
 TODAY = dt.date(2026, 12, 7)
 CASES = [
@@ -52,5 +52,29 @@ assert pause_after("Hi,") < pause_after("Done.") < pause_after("Really?")
 pcm = np.concatenate([np.zeros(7200), np.ones(2400) * 0.5, np.zeros(12000)]).astype(np.float32)
 t = trim_silence(pcm, 24000, lead=True, tail=True)
 assert 2400 <= t.size <= 2400 + int(0.09 * 24000), t.size
-print(f"{len(CASES) - fails}/{len(CASES)} speakable cases pass; pauses and trimming pass" if not fails else f"{fails} FAILED")
+# v0.9.2: a sentence streamed in 0.5 s pieces plays seamlessly: no silence or trimming between pieces,
+# the start and end padding cut once, and one pause after the whole chunk.
+R = 24000
+tone = (0.3 * np.sin(np.arange(R * 2) * 2 * np.pi * 220 / R)).astype(np.float32)
+quiet = np.zeros(int(0.1 * R), np.float32)   # a stop consonant inside a word: must be kept
+speech = np.concatenate([np.zeros(int(0.3 * R), np.float32), tone[:R], quiet, tone[:R], np.zeros(int(0.4 * R), np.float32)])
+pieces = [speech[i:i + R // 2] for i in range(0, speech.size, R // 2)]
+out = list(paced(iter(pieces), "Done.", R))
+joined = np.concatenate(out)
+body = 2 * R + quiet.size
+assert body <= joined.size <= body + int((0.03 + 0.05 + pause_after("Done.")) * R) + 1, joined.size
+t0 = int(np.flatnonzero(np.abs(joined) > 0.008)[0]) - 1   # the tone's first sample (sin 0 = 0)
+assert np.array_equal(joined[t0:t0 + body], speech[int(0.3 * R):int(0.3 * R) + body]), "pieces must join without gaps"
+assert len(out) >= 4, "audio must stream, not wait for the whole sentence"
+assert list(paced(iter([np.zeros(R, np.float32)]), "Hi.", R)) == []
+# A slow voice waits at the start of a sentence (not inside it); a fast one never waits.
+pc = Pacer()
+assert pc.need_s("ming:US_Emma", "x" * 140, 0.0) == 0.0
+pc.observe("breeze:female", 13.0, 10.0)
+need = pc.need_s("breeze:female", "x" * 140, 0.0)
+assert 2.0 < need < 3.5, need              # 10 s sentence at 1.25x: ~2 s ready first
+assert pc.need_s("breeze:female", "x" * 140, 5.0) < need   # audio still playing covers part of it
+g = list(gate(iter([np.ones(R // 2, np.float32)] * 6), 1.2, R))
+assert [x.size for x in g] == [3 * R // 2, R // 2, R // 2, R // 2], [x.size for x in g]
+print(f"{len(CASES) - fails}/{len(CASES)} speakable cases pass; pauses, trimming, seamless streaming and pacing pass" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

@@ -173,3 +173,93 @@ def trim_silence(pcm: np.ndarray, rate: int, lead: bool, tail: bool,
 
 def silence(seconds: float, rate: int) -> np.ndarray:
     return np.zeros(int(seconds * rate), np.float32)
+
+
+def paced(segments, chunk: str, rate: int, threshold: float = 0.008, keep_tail: float = 0.05):
+    """One chunk's audio, streamed as the engine makes it, with the engine's silent padding cut at the
+    two ends and one pause after it that follows the chunk's punctuation.
+
+    Breeze, Ming and the Mac voices stream a sentence in ~0.5 s pieces. Before v0.9.2 every piece was
+    trimmed on its own and followed by a full-stop pause (0.32 s), so a sentence played as half-second
+    bursts with gaps. Now the pieces join seamlessly: only the very start is trimmed, and a quiet run at
+    the end of what has arrived is held back until more sound follows it (then it is a pause inside the
+    sentence and is played as is) or the engine finishes (then it is padding and is cut)."""
+    started = False
+    held = np.zeros(0, np.float32)
+    for pcm in segments:
+        pcm = np.asarray(pcm, np.float32).reshape(-1)
+        if not started:
+            pcm = trim_silence(pcm, rate, lead=True, tail=False)
+            if pcm.size == 0 or np.abs(pcm).max() <= threshold:
+                continue   # all silence so far: keep looking for the first sound
+            started = True
+        buf = np.concatenate([held, pcm])
+        loud = np.flatnonzero(np.abs(buf) > threshold)
+        if loud.size == 0:
+            held = buf
+            continue
+        cut = min(buf.size, loud[-1] + 1 + int(keep_tail * rate))
+        if cut:
+            yield buf[:cut]
+        held = buf[cut:]
+    if started:
+        yield silence(pause_after(chunk), rate)
+
+
+class Pacer:
+    """Where to wait when the voice is slower than real time (v0.9.2).
+
+    Breeze makes speech at 0.85-1.6x real time on a 24 GB M4 Air (slower next to the talker and once the
+    fanless Mac is warm). Streaming such a voice straight out stutters mid-sentence. The pacer holds back
+    the start of each sentence until enough of it exists that, at the speed measured on the last
+    sentences, the rest arrives before the speaker runs dry. Any wait falls between sentences, where a
+    pause sounds natural, instead of inside words. A voice faster than real time is never held.
+    It errs long: a slightly later sentence start is better than a break inside a word."""
+
+    PRIOR_RTF = {"breeze": 1.3, "ming": 0.6, "mac": 0.05}
+    PRIOR_CPS = 13.0   # characters a second of speech (Breeze and Ming, 8-9 Dec 2026)
+
+    def __init__(self):
+        self.rtf: dict[str, float] = {}
+        self.last: dict[str, float] = {}
+        self.cps: dict[str, float] = {}
+
+    def need_s(self, voice: str, text: str, buffered_s: float) -> float:
+        """Seconds of this sentence to have ready before it starts playing (0 = play at once)."""
+        p = voice.split(":", 1)[0]
+        r = max(self.rtf.get(p, self.PRIOR_RTF.get(p, 1.0)), self.last.get(p, 0.0))
+        if r <= 0.95:
+            return 0.0
+        r = max(r, 1.0) * 1.1   # speed varies within a sentence
+        est = len(text) / self.cps.get(p, self.PRIOR_CPS)
+        # Produced P seconds before playing, the rest needs (est - P) * r seconds and plays in est - P + buffered:
+        # P >= est * (1 - 1/r) - buffered / r keeps it ahead; +0.25 s for the timing noise.
+        return max(0.0, est * (1 - 1 / r) - buffered_s / r + 0.25)
+
+    def observe(self, voice: str, tts_s: float, speech_s: float, chars: int = 0) -> None:
+        if speech_s < 0.8:
+            return   # too short to say anything about speed
+        p = voice.split(":", 1)[0]
+        r = tts_s / speech_s
+        self.last[p] = r
+        self.rtf[p] = r if p not in self.rtf else 0.6 * self.rtf[p] + 0.4 * r
+        if chars:
+            c = chars / speech_s
+            self.cps[p] = c if p not in self.cps else 0.7 * self.cps[p] + 0.3 * c
+
+
+def gate(pieces, need_s: float, rate: int):
+    """Hold the first `need_s` seconds of a stream back, then release them at once and pass the rest on."""
+    pending: list[np.ndarray] = []
+    got = 0.0
+    for p in pieces:
+        if got >= need_s and not pending:
+            yield p
+            continue
+        pending.append(p)
+        got += p.size / rate
+        if got >= need_s:
+            yield np.concatenate(pending)
+            pending = []
+    if pending:
+        yield np.concatenate(pending)

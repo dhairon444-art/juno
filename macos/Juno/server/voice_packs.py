@@ -37,6 +37,23 @@ OFFERED = {"breeze", "ming"}
 PACK_GB = {"breeze": 3.5, "ming": 2.0}
 
 
+def _reseed() -> None:
+    import os
+    import mlx.core as mx
+    mx.random.seed(int.from_bytes(os.urandom(4), "little"))
+
+
+def swap_used_gb() -> float:
+    """Swap in use (sysctl vm.swapusage), for the per-turn timing line: a full swap is why a first reply
+    after idle can crawl (1.4 tokens/s and 4.6 s of speech recognition on 8 Dec 2026)."""
+    import subprocess
+    try:
+        out = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=2).stdout
+        return float(re.search(r"used = ([\d.]+)M", out).group(1)) / 1024
+    except Exception:
+        return -1.0
+
+
 def available_gb() -> float:
     """Free + inactive + speculative memory from vm_stat (what can be used without swapping much)."""
     import subprocess
@@ -54,6 +71,18 @@ BREEZE_VOICES = {
     "female": "A warm, clear young woman speaking naturally, friendly and calm.",
     "male": "A warm, clear man in his thirties speaking naturally, friendly and calm.",
 }
+# v0.9.2: one fixed voice per Breeze speaker. Designing the voice from the description on every sentence
+# gave a different woman each time (median pitch moved 8.8 semitones between sentences, 8 Dec 2026).
+# Now a reference clip, designed once (description above, cfg 4, seed below) and shipped in
+# Resources/voices, is cloned for every sentence with a fixed seed, and its prompt prefix is
+# computed once and reused.
+BREEZE_REF_TEXT = ("Hi, I'm Juno. I keep track of your day, your notes and your reminders, "
+                   "and I'm happy to help with whatever comes next.")
+BREEZE_REF_SEED = {"female": 11, "male": 23}
+BREEZE_SEED = 7            # every sentence samples from the same seed
+BREEZE_TEMP = 0.7          # 0.9 (the default) sometimes ran on past the text (a 60 s "sentence" in testing)
+_HERE = Path(__file__).resolve().parent.parent
+VOICE_DIRS = (_HERE / "voices", _HERE / "Resources" / "voices")   # app bundle, then the repo
 MELO_SPEAKERS = ("EN-US", "EN-BR", "EN_INDIA", "EN-AU")
 # The talk-speed setting works by changing the speaking rate where the engine supports it.
 SPEED_OK = {"melo", "mac"}
@@ -79,6 +108,11 @@ class PackVoices:
         self.dir = support_dir / "voices"
         self.emit = emit
         self.models: dict[str, object] = {}
+        self.fallbacks = 0   # sentences spoken in the fallback voice since the last turn's timing line
+
+    def fallback_note(self) -> str:
+        n, self.fallbacks = self.fallbacks, 0
+        return f" fallback_sentences={n}" if n else ""
 
     # ---- which voices exist ----
     def clone_names(self) -> list[str]:
@@ -133,6 +167,8 @@ class PackVoices:
         mx.clear_cache()
         t = time.time()
         self.models[p] = load_model(PACKS[p][0])
+        if p == "breeze":
+            self._breeze_prefix = {}
         if p in ("ming", "breeze"):   # the first generation compiles kernels (~1 s more): do it now, not in the first reply
             for _ in self.generate(voice, "Hi."):
                 pass
@@ -167,7 +203,8 @@ class PackVoices:
         elif p == "soprano":
             it = m.generate(text)
         elif p == "breeze":
-            it = m.generate(text=text, voice="S0", instruct=BREEZE_VOICES[arg], stream=True, streaming_interval=0.5)
+            yield from self._breeze(m, arg, text)
+            return
         elif p == "ming":
             # Streams half-second chunks: speech starts in about 2 s next to the talker (measured 7 Dec).
             it = m.generate(text=text, voice=arg, stream=True, streaming_interval=0.5)
@@ -176,6 +213,80 @@ class PackVoices:
         for r in it:
             sr = int(getattr(r, "sample_rate", 0) or PACKS[p][1])
             yield _resample(np.array(r.audio, dtype=np.float32).reshape(-1), sr)
+
+    # ---- Breeze with one fixed voice ----
+    def breeze_ref(self, arg: str) -> Path:
+        """The reference clip for a Breeze voice: shipped with the app, or designed once and saved here."""
+        name = f"breeze-{arg}.wav"
+        for d in VOICE_DIRS:
+            if (d / name).exists():
+                return d / name
+        out = self.dir / name
+        if not out.exists():
+            import mlx.core as mx
+            m = self.models["breeze"]
+            parts = [np.array(r.audio, dtype=np.float32).reshape(-1) for r in m.generate(
+                text=BREEZE_REF_TEXT, voice="S0", instruct=BREEZE_VOICES[arg], cfg_scale=4.0,
+                seed=BREEZE_REF_SEED.get(arg, 11), temperature=BREEZE_TEMP)]
+            _reseed()
+            import wave
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(out), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(OUT_RATE)
+                w.writeframes((np.clip(np.concatenate(parts), -1, 1) * 32767).astype("<i2").tobytes())
+            self.emit("STATUS", f"Breeze {arg} voice designed once and saved ({out.name})")
+        return out
+
+    def _breeze_cache(self, m, arg: str):
+        """Backbone state after [reference text, reference audio]: the same for every sentence."""
+        import mlx.core as mx
+        if arg not in self._breeze_prefix:
+            ref = self.breeze_ref(arg)
+            spk = m._speaker("S0")
+            ref_text = m.text_encoder_proj(m.text_encoder(m._text_ids(f"{spk}{BREEZE_REF_TEXT}")[None, :]))
+            codes = m._encode_reference(str(ref))
+            eos = mx.full((1, 1, m.num_codebooks), m.config.codebook_eos_token_id)
+            emb = mx.concatenate([ref_text, m.backbone_model.embed_tokens(codes), m.backbone_model.embed_tokens(eos)], axis=1)
+            cache = m.backbone_model.make_cache()
+            m.backbone_model(input_embeddings=emb, cache=cache)
+            mx.eval([c.keys for c in cache] + [c.values for c in cache])
+            self._breeze_prefix[arg] = cache
+        return self._breeze_prefix[arg]
+
+    def _breeze(self, m, arg: str, text: str) -> Iterator[np.ndarray]:
+        """One sentence in the fixed voice: Breeze's own generate loop, with its prompt reduced to the new
+        text and its cache starting from the reference prefix. The seed is fixed for the sentence; after it
+        the generator is reseeded from the OS, so the talker's sampling stays random."""
+        import mlx.core as mx
+        from mlx_lm.models.cache import KVCache
+        prefix = self._breeze_cache(m, arg)
+        bb = m.backbone_model
+
+        def make_cache():
+            out = []
+            for c in prefix:
+                k = KVCache()
+                k.keys, k.values, k.offset = c.keys[..., :c.offset, :], c.values[..., :c.offset, :], c.offset
+                out.append(k)
+            return out
+
+        def target_only(text_, *, voice, instruct, ref_audio, ref_text):
+            ids = m._text_ids(f"{m._speaker(voice)}{text_}")
+            return m.text_encoder_proj(m.text_encoder(ids[None, :]))
+
+        mx.random.seed(BREEZE_SEED)
+        # ~13 frames a second of speech and ~15 characters a second: allow 2.5x the expected length.
+        cap = int(40 + 2.2 * len(text))
+        bb.make_cache, m._prompt_embeddings = make_cache, target_only
+        try:
+            for r in m.generate(text=text, voice="S0", temperature=BREEZE_TEMP, max_tokens=cap,
+                                stream=True, streaming_interval=0.5):
+                yield np.array(r.audio, dtype=np.float32).reshape(-1)
+        finally:
+            del bb.make_cache, m._prompt_embeddings   # back to the class methods
+            _reseed()
 
     def _drop(self, name: str) -> None:
         m = self.models.pop(name, None)
