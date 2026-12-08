@@ -532,10 +532,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let p = NSPopover()
         p.behavior = .transient
         p.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // The panel is drawn for the black notch (light ink, no background of its own): keep it dark and
+        // opaque here too, or it shows as unreadable white-on-translucent over whatever is behind it.
+        p.appearance = NSAppearance(named: .darkAqua)
         let root = JunoCompactPanel(openJuno: { [weak self] in self?.statusPopover.performClose(nil); self?.showTalk() })
             .environmentObject(web).environmentObject(prefs)
+            .environment(\.colorScheme, .dark)
+            .padding(.top, 10)
             .frame(width: 420)
-            .background(Mono.bg)
+            .background(Color.black)
         p.contentViewController = NSHostingController(rootView: root)
         return p
     }()
@@ -547,6 +552,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem?.menu = nil
         } else if statusPopover.isShown {
             statusPopover.performClose(nil)
+        } else if IslandController.enabled && IslandController.notched, let island {
+            // A notched Mac: the panel belongs at the notch. (The menu bar icon may also sit in the overflow
+            // behind the notch, where a popover attached to it lands in the middle of a window.)
+            wakeEngine()
+            island.toggleOpen()
         } else {
             wakeEngine()
             statusPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
