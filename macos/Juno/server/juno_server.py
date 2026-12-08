@@ -1092,9 +1092,17 @@ def main() -> None:
         return "".join(r.text for r in stream_generate(lm, tokenizer, chat, max_tokens=max_tokens,
                                                        sampler=make_sampler(temp=0.3)))
 
+    def _safe_warm(j_) -> None:
+        try:
+            j_.warm()
+        except Exception as e_:
+            emit("STATUS", f"Route classifier warm-up failed: {e_}")
+
     # v0.10 orchestrator: unclear requests get one forward pass of the talker (cached prefix, ~20-40 new tokens).
     from mlx_lm.models.cache import can_trim_prompt_cache as _can_trim
     talker_judge = TalkerClassifier(lm, tokenizer, make_prompt_cache, trim_prompt_cache, _can_trim)
+    if args.thinker:
+        gpu_jobs.put(lambda: _safe_warm(talker_judge))
 
     async def handle_chat(request: web.Request):
         ws = web.WebSocketResponse(max_msg_size=0)

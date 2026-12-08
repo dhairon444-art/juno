@@ -58,7 +58,7 @@ def main() -> None:
            "--ui-dir", str(Path(a.resources) / "ui"), "--parent-pid", str(os.getpid()),
            "--llm", "mlx-community/gemma-4-e4b-it-4bit", "--voice", "breeze:female", "--text-prompt", "",
            "--name", "Juno", "--thinker", "mlx-community/Qwen3.5-9B-4bit"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=a.server)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=a.server)
     lines: list[tuple[float, str]] = []
     t_start = time.monotonic()
 

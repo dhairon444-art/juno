@@ -1,0 +1,96 @@
+{
+ "label": "before",
+ "ready_s": 16.9,
+ "turns": [
+  {
+   "prompt": "What's the capital of Peru?",
+   "route": "talker (conversation): \"What's the capital of Peru?\"",
+   "first_audio_s": 1.83,
+   "done_s": 3.0,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=0.51s first_clause=0.80s tts_first_audio=1.03s first_audio_after_talker_start=1.83s speech_rtf=0.95 speech=2.2s gaps=0.00s/0 voice=breeze:female wired=9.1GB swap_used=25.4GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 1.83s = wait for pause 0.00 + stt 0.00 + llm to first clause 0.80 + tts 1.03 (prompt 64 new tokens, 8 tokens, llm 10.4 tok/s, tts 2.0s for 2.5s audio, total 2.8s, net=online)"
+  },
+  {
+   "prompt": "Hi Juno, how's your day going?",
+   "route": "talker (conversation): \"Hi Juno, how's your day going?\"",
+   "first_audio_s": 1.39,
+   "done_s": 4.6,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=0.76s first_clause=0.98s tts_first_audio=0.40s first_audio_after_talker_start=1.38s speech_rtf=0.79 speech=4.2s gaps=0.38s/1 voice=breeze:female wired=9.1GB swap_used=25.4GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 1.39s = wait for pause 0.00 + stt 0.00 + llm to first clause 0.99 + tts 0.40 (prompt 68 new tokens, 16 tokens, llm 12.5 tok/s, tts 3.3s for 4.7s audio, total 4.6s, net=online)"
+  },
+  {
+   "prompt": "How tall is Mount Everest?",
+   "route": "talker (conversation): 'How tall is Mount Everest?'",
+   "first_audio_s": 1.33,
+   "done_s": 4.4,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=0.38s first_clause=0.89s tts_first_audio=0.43s first_audio_after_talker_start=1.33s speech_rtf=0.80 speech=4.3s gaps=0.00s/0 voice=breeze:female wired=9.1GB swap_used=25.3GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 1.33s = wait for pause 0.00 + stt 0.00 + llm to first clause 0.89 + tts 0.43 (prompt 64 new tokens, 14 tokens, llm 16.2 tok/s, tts 3.5s for 4.6s audio, total 4.4s, net=online)"
+  },
+  {
+   "prompt": "Why is the sky blue?",
+   "route": "thinker (needs reasoning): 'Why is the sky blue?'",
+   "first_audio_s": 0.47,
+   "done_s": 40.4,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=4.07s first_clause=0.00s tts_first_audio=0.47s first_audio_after_talker_start=0.47s speech_rtf=0.80 speech=38.9s gaps=4.73s/1 voice=breeze:female wired=9.1GB swap_used=26.2GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 0.47s = wait for pause 0.00 + stt 0.00 + llm to first clause 0.00 + tts 0.47 (prompt 1 new tokens, 116 tokens, llm 17.1 tok/s, tts 31.3s for 40.9s audio, total 40.4s, answer after tools at 4.81s, net=online)"
+  },
+  {
+   "prompt": "What does LLM stand for?",
+   "route": "talker (conversation): 'What does LLM stand for?'",
+   "first_audio_s": 2.27,
+   "done_s": 4.0,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=1.51s first_clause=1.85s tts_first_audio=0.42s first_audio_after_talker_start=2.27s speech_rtf=0.79 speech=2.6s gaps=0.00s/0 voice=breeze:female wired=9.1GB swap_used=26.2GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 2.27s = wait for pause 0.00 + stt 0.00 + llm to first clause 1.85 + tts 0.42 (prompt 241 new tokens, 9 tokens, llm 5.0 tok/s, tts 2.1s for 3.0s audio, total 3.9s, net=online)"
+  },
+  {
+   "prompt": "Tell me a fun fact about octopuses.",
+   "route": "talker (conversation): 'Tell me a fun fact about octopuses.'",
+   "first_audio_s": 1.3,
+   "done_s": 9.0,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=0.63s first_clause=0.89s tts_first_audio=0.41s first_audio_after_talker_start=1.30s speech_rtf=0.78 speech=9.2s gaps=0.25s/1 voice=breeze:female wired=9.1GB swap_used=26.1GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 1.30s = wait for pause 0.00 + stt 0.00 + llm to first clause 0.89 + tts 0.41 (prompt 68 new tokens, 30 tokens, llm 17.9 tok/s, tts 7.2s for 9.7s audio, total 8.9s, net=online)"
+  },
+  {
+   "prompt": "What's 15 percent of 240?",
+   "route": "talker (conversation): \"What's 15 percent of 240?\"",
+   "first_audio_s": 1.56,
+   "done_s": 3.8,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=0.64s first_clause=1.13s tts_first_audio=0.43s first_audio_after_talker_start=1.56s speech_rtf=0.77 speech=3.4s gaps=0.00s/0 voice=breeze:female wired=9.1GB swap_used=26.1GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 1.56s = wait for pause 0.00 + stt 0.00 + llm to first clause 1.13 + tts 0.43 (prompt 71 new tokens, 14 tokens, llm 12.7 tok/s, tts 2.7s for 3.8s audio, total 3.8s, net=online)"
+  },
+  {
+   "prompt": "Compare Notion and Obsidian for a student.",
+   "route": "thinker (needs reasoning): 'Compare Notion and Obsidian for a student.'",
+   "first_audio_s": 0.47,
+   "done_s": 38.2,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=5.38s first_clause=0.00s tts_first_audio=0.47s first_audio_after_talker_start=0.47s speech_rtf=0.81 speech=20.9s gaps=18.69s/3 voice=breeze:female wired=9.1GB swap_used=26.6GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 0.47s = wait for pause 0.00 + stt 0.00 + llm to first clause 0.00 + tts 0.47 (prompt 1 new tokens, 289 tokens, llm 17.2 tok/s, tts 16.9s for 22.2s audio, total 38.1s, answer after tools at 6.48s, net=online)"
+  },
+  {
+   "prompt": "Help me plan a 3-day trip to Tokyo on a budget.",
+   "route": "thinker (needs reasoning): 'Help me plan a 3-day trip to Tokyo on a budget.'",
+   "first_audio_s": 0.56,
+   "done_s": 110.4,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=8.24s first_clause=0.00s tts_first_audio=0.55s first_audio_after_talker_start=0.55s speech_rtf=0.79 speech=103.7s gaps=8.86s/3 voice=breeze:female wired=9.1GB swap_used=25.8GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 0.56s = wait for pause 0.00 + stt 0.00 + llm to first clause 0.00 + tts 0.55 (prompt 1 new tokens, 370 tokens, llm 17.1 tok/s, tts 81.6s for 107.7s audio, total 110.2s, answer after tools at 9.07s, net=online)"
+  },
+  {
+   "prompt": "Should I quit my job to freelance full time?",
+   "route": "thinker (needs reasoning): 'Should I quit my job to freelance full time?'",
+   "first_audio_s": 0.5,
+   "done_s": 42.0,
+   "timing": "JUNO_TIMING stt=0.00s talker_first_token=12.57s first_clause=0.00s tts_first_audio=0.49s first_audio_after_talker_start=0.50s speech_rtf=0.86 speech=29.9s gaps=13.86s/2 voice=breeze:female wired=9.1GB swap_used=25.8GB",
+   "latency": "JUNO_LATENCY end-of-speech to first audio 0.50s = wait for pause 0.00 + stt 0.00 + llm to first clause 0.00 + tts 0.49 (prompt 1 new tokens, 94 tokens, llm 16.9 tok/s, tts 25.8s for 31.0s audio, total 42.0s, answer after tools at 12.93s, net=online)"
+  }
+ ],
+ "startup": [
+  "JUNO_MEMORY active=5.48GB peak=5.56GB",
+  "JUNO_MEMORY voice pack breeze loaded in 3.6s, active=8.56GB",
+  "JUNO_MEMORY kept resident: 9.1 GB (talker, speech recognition, voice)",
+  "JUNO_STATUS System prompt primed (5686 tokens) in 0.4s",
+  "JUNO_MEMORY Qwen3.5 9B (4-bit) loaded in 3.8s, active=13.83GB",
+  "JUNO_STATUS Qwen3.5 9B (4-bit) primed (7104 tokens, 345 new) in 2.3s"
+ ],
+ "median_first_audio_s": 1.33,
+ "median_quick_first_audio_s": 1.56
+}

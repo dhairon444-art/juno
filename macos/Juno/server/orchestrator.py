@@ -139,6 +139,11 @@ class TalkerClassifier:
         enc = lambda s: self.tok.encode(s, add_special_tokens=False)
         self.ids = (enc("Q")[0], enc("T")[0])
 
+    def warm(self) -> None:
+        """Build the cached prefix ahead of the first unclear turn (the first call otherwise pays ~0.3 s)."""
+        if self.cache is None:
+            self._setup()
+
     def __call__(self, text: str) -> tuple[str, float, float]:
         """(route, P(thinker), ms)."""
         import mlx.core as mx
