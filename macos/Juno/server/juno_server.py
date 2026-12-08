@@ -1022,6 +1022,7 @@ def main() -> None:
         idle_ = time.monotonic() - thinker_ctl["last"]
         if idle_ < THINKER_IDLE_S:
             return
+        b_ = None   # drop this reference too, or the memory is only freed after the check returns
         unload_brain(brains, "thinker")
         thinker_ctl["unloaded"] = True
         emit("STATUS", f"Thinker unloaded after {idle_ / 60:.0f} min without a thinker turn; it reloads for the next one")
@@ -1869,7 +1870,10 @@ def main() -> None:
                 Returns (text, tool_calls). Text after a <tool_call> tag is not spoken."""
                 B = st.get("use")   # None: the talker; else the thinker or heavy brain for this turn
                 if B == "thinker":   # chosen by the router; loaded now if it was unloaded while idle
-                    B = st["use"] = thinker_ready(messages)
+                    # Only the name stays in st: a session holding the brain itself would keep it in memory.
+                    B = thinker_ready(messages)
+                    if B is None:
+                        st["use"] = None
                 if B is None:
                     lm_, tok_, draft_, cache_, tool_start_ = lm, tokenizer, draft, st["cache"], TOOL_START
                     msgs_, tools_, think_ = messages, tpl_tools(), think
