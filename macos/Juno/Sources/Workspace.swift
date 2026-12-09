@@ -313,7 +313,7 @@ struct TalkHome: View {
         .animation(.easeInOut(duration: 0.2), value: web.state)
     }
 
-    @AppStorage("junoMark") private var markStyle = 2
+    @AppStorage("junoMark") private var markStyle = 1
     private var showMark: Bool { markStyle > 0 }
 }
 
@@ -356,7 +356,7 @@ struct TalkIconRow: View {
 /// A small monochrome Juno mark above the topic (v0.10 layout C). 1: a dot on the line, 2: the line through a ring,
 /// 3: a J on the line; 0 hides it.
 struct JunoMark: View {
-    @AppStorage("junoMark") private var style = 2
+    @AppStorage("junoMark") private var style = 1
     var size: CGFloat = 18
 
     var body: some View {
