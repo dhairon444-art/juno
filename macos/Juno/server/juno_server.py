@@ -179,8 +179,8 @@ ANSWER_FIRST = (
     "it'. Never lecture, moralise or refuse to engage with an ordinary adult topic. Correcting a false "
     "factual claim still comes first when the user states one as fact."
 )
-# The five best Kokoro voices by Kokoro's own quality grades (VOICES.md): A, A-, B-, B-, C+.
-VOICES = ["af_heart", "af_bella", "af_nicole", "bf_emma", "af_sarah"]
+# Juno's four voices (v0.10.1; Kokoro is gone): Breeze TTS 2 woman (default) and man, Ming Emma and James.
+VOICES = ["breeze:female", "breeze:male", "ming:US_Emma", "ming:US_James"]
 
 
 def _catalog_voices() -> set[str]:
@@ -203,7 +203,7 @@ PACKS_BOX: dict = {"packs": None}   # set in main(): voice packs (MeloTTS, Sopra
 
 def voice_ok(v: str) -> bool:
     return v in ALL_VOICES or bool(PACKS_BOX["packs"] and PACKS_BOX["packs"].valid(v))
-PREVIEW_TEXT = "Hi, I'm Juno. This is how I sound when we talk. Ask me anything, and I'll tell you straight."
+PREVIEW_TEXT = "Hi, I'm Juno. This is how I sound."   # v0.10.1: a short sample
 
 MIC_RATE = 24000
 STT_RATE = 16000
@@ -1736,6 +1736,11 @@ def main() -> None:
                     send(2, (chunk + " ").encode())
                     spoken.append(chunk)
                     return not cancelled()
+                if st.get("want_voice"):
+                    # v0.10.1: a voice picked mid-conversation applies from the next sentence.
+                    w_ = st.pop("want_voice", None)
+                    if w_:
+                        use_voice(w_)
                 v_ = voice
                 ahead = max(0.0, st["play_until"] - time.monotonic()) if first_audio is not None else 0.0
                 said_s = 0.0
@@ -1763,6 +1768,10 @@ def main() -> None:
                     send(1, pcm16)
                 send(2, (chunk + " ").encode())
                 spoken.append(chunk)
+                if packs.last:
+                    # Which engine and speaker really made this sentence (tools/voice_switch_test.py checks it).
+                    event(t="spoke", **packs.last)
+                    perf["spoke"] = f"{packs.last['voice']}/{packs.last['engine']}"
                 perf["tts_s"] += time.monotonic() - t_tts
                 pacer.observe(v_, time.monotonic() - t_tts, said_s, len(chunk))
                 return True
@@ -2612,7 +2621,7 @@ def main() -> None:
                                    f"{perf['tts_first'] if perf['tts_first'] is not None else -1:.2f}s "
                                    f"first_audio_after_talker_start={first_audio - t_llm:.2f}s speech_rtf="
                                    f"{perf['tts_s'] / max(perf['speech_s'], 1e-6):.2f} speech={perf['speech_s']:.1f}s "
-                                   f"gaps={perf['gap_s']:.2f}s/{perf['gaps']} voice={voice}{packs.fallback_note()} "
+                                   f"gaps={perf['gap_s']:.2f}s/{perf['gaps']} voice={voice} spoke={perf.get('spoke', '-')}{packs.fallback_note()} "
                                    f"wired={wired_box['gb']:.1f}GB swap_used={swap_used_gb():.1f}GB")
             finally:
                 if gen_id == st["gen"]:
@@ -2650,7 +2659,8 @@ def main() -> None:
             reason = ""
             if p_ and p_ not in packs.models:
                 need = PACK_GB.get(p_, 1.0)
-                free = available_gb()
+                # One voice pack at a time: the one loaded now is dropped first, so its memory counts as free.
+                free = available_gb() + sum(PACK_GB.get(o_, 0.0) for o_ in packs.models if o_ != p_)
                 if need and free < need + 1.0:
                     reason = f"only {free:.1f} GB free"
                 else:
@@ -2704,6 +2714,26 @@ def main() -> None:
                         mic_q.put("END")
                     elif data.get("type") == "stop_speaking":
                         barge_in()
+                    elif data.get("type") == "voice":
+                        # v0.10.1: Settings > Voice (or the menu bar) picked a voice mid-conversation. It applies
+                        # from the next sentence; when Juno is quiet, it loads now so the next reply doesn't wait.
+                        v_new = str(data.get("voice") or "")
+                        if not voice_ok(v_new):
+                            emit("ERROR", f"unknown voice {v_new!r}; staying with {voice}")
+                            event(t="voice", voice=voice, ok=False, requested=v_new)
+                        elif v_new != voice or st.get("want_voice"):
+                            st["want_voice"] = v_new
+
+                            def switch_voice(v_new=v_new):
+                                w_ = st.pop("want_voice", None)
+                                got = use_voice(w_) if w_ else voice
+                                emit("STATUS", f"voice now {got}")
+                                event(t="voice", voice=got, ok=got == v_new, requested=v_new)
+
+                            gpu_jobs.put(switch_voice)
+                            trace("voice", f"Voice: {v_new}")
+                        else:
+                            event(t="voice", voice=voice, ok=True, requested=v_new)
                     elif data.get("type") == "noise":
                         # Settings > Voice: background noise handling and interrupt sensitivity, live.
                         try:
@@ -2937,6 +2967,18 @@ def main() -> None:
         v = request.query.get("voice", "")
         if not voice_ok(v):
             return web.Response(status=404)
+        if v not in previews:
+            # v0.10.1: a short sample made by the same engine and speaker, shipped with the app, so a preview
+            # never swaps voice models (one at a time) and works mid-conversation.
+            from voice_packs import VOICE_DIRS
+            for d_ in VOICE_DIRS:
+                f_ = d_ / f"preview-{v.replace(':', '-')}.wav"
+                if f_.exists():
+                    previews[v] = f_.read_bytes()
+                    break
+        if v not in previews and pack_of(v) not in packs.models and lock.locked():
+            # Making it live would unload the conversation's voice for a few seconds: not mid-conversation.
+            return web.Response(status=409, text="Preview this voice when the conversation is over.")
         if v not in previews:
             loop = asyncio.get_running_loop()
             fut = loop.create_future()

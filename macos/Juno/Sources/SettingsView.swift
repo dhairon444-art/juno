@@ -186,6 +186,13 @@ struct ShortcutRow: View {
 
 struct VoiceSettings: View {
     @EnvironmentObject var prefs: Prefs
+    @EnvironmentObject var web: WebController
+    /// v0.10.1: a change applies within a few seconds, mid-conversation too; say what the engine is using.
+    private var voiceStatus: String {
+        guard web.live else { return "Applies at once: the next thing \(AssistantName.current) says uses the new voice." }
+        guard let v = web.engineVoice else { return "Applies from the next sentence." }
+        return v == prefs.voice ? "Speaking now as \(Voices.name(v))." : "Switching to \(Voices.name(prefs.voice)) from the next sentence…"
+    }
     private var noiseNote: String {
         switch prefs.noiseMode {
         case "standard": return "Any sound loud enough counts as you talking. Fine in a quiet room."
@@ -208,11 +215,11 @@ struct VoiceSettings: View {
                     }
                 }
             } footer: {
-                Text("Your voices: the built-in ones plus any you add below. Previews need the engine running. Changes apply to the next conversation.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(voiceStatus)
+                    Text("Breeze TTS 2: research and non-commercial weights, for your personal use only. Ming 3.0 TTS: MIT licence. If Breeze can't load or memory is tight, \(AssistantName.current) speaks with Ming Emma. You can also ask: “switch to Ming James”.")
+                }
             }
-            Section {
-                VoicesMarket()
-            } header: { Text("More voices") }
             Section {
                 Picker("Background noise handling", selection: $prefs.noiseMode) {
                     Text("Standard").tag("standard")

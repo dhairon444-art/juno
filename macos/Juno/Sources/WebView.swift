@@ -124,6 +124,8 @@ struct ConfirmCard: Equatable {
 final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     let webView: WKWebView
     @Published private(set) var live = false
+    /// The voice the engine last spoke with or switched to in this conversation (nil until it says).
+    @Published private(set) var engineVoice: String?
     @Published private(set) var state: TalkState = .idle
     @Published private(set) var turns: [Turn] = []
     @Published private(set) var confirm: ConfirmCard?
@@ -551,6 +553,9 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
 
     private func handleEvent(_ e: [String: Any]) {
         switch e["t"] as? String {
+        case "spoke", "voice":
+            // v0.10.1: the voice the engine really spoke with (or switched to), for Settings > Voice.
+            if let v = e["voice"] as? String, !v.isEmpty { engineVoice = v }
         case "panel":
             if panelDone { panel = []; panelDone = false }
             panel.append(PanelTake(id: (e["id"] as? String) ?? UUID().uuidString, name: (e["name"] as? String) ?? "",

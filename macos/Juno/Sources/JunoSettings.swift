@@ -148,7 +148,9 @@ final class Prefs: ObservableObject {
     @Published private var edited: [String: String] { didSet { d.set(edited, forKey: "junoPersonalityTexts") } }
 
     init() {
-        voice = Voices.valid(d.string(forKey: "junoVoice"))
+        let savedVoice = Voices.valid(UserDefaults.standard.string(forKey: "junoVoice"))
+        Self.migrateVoice(UserDefaults.standard, to: savedVoice)
+        voice = savedVoice
         brain = Brain(rawValue: d.string(forKey: "junoBrain") ?? "") ?? .fast
         var e = d.dictionary(forKey: "junoPersonalityTexts") as? [String: String] ?? [:]
         // Migrate the single persona text from the previous version into "Custom" if the owner wrote one.
@@ -165,6 +167,16 @@ final class Prefs: ObservableObject {
         // Leftovers from the earlier two-mode app (old mode, voice and persona keys).
         for old in ["junoPersona", "persona", "voice", "mode"] { d.removeObject(forKey: old) }
         AssistantName.current = assistantName
+    }
+
+    /// v0.10.1: an old saved voice (a Kokoro id such as af_heart, a Mac or pack voice) becomes Breeze (woman).
+    /// The cleaned-up id is written first; only then are the old voice keys removed.
+    static func migrateVoice(_ d: UserDefaults, to voice: String) {
+        if d.string(forKey: "junoVoice") != voice {
+            d.set(voice, forKey: "junoVoice")
+        }
+        guard d.string(forKey: "junoVoice") == voice else { return }
+        for old in ["ariaVoice", "junoVoices.added"] where d.object(forKey: old) != nil { d.removeObject(forKey: old) }
     }
 
     func text(for id: String) -> String {

@@ -109,6 +109,7 @@ class PackVoices:
         self.emit = emit
         self.models: dict[str, object] = {}
         self.fallbacks = 0   # sentences spoken in the fallback voice since the last turn's timing line
+        self.last: dict = {}   # the engine and speaker that made the last sentence (v0.10.1)
 
     def fallback_note(self) -> str:
         n, self.fallbacks = self.fallbacks, 0
@@ -195,6 +196,9 @@ class PackVoices:
         p = pack_of(voice)
         m = self.models[p]
         arg = voice.split(":", 1)[1] if ":" in voice else ""
+        mod = type(m).__module__.split(".")   # mlx_audio.tts.models.<family>...: the model that really ran
+        self.last = {"voice": voice, "pack": p, "speaker": arg,
+                     "engine": mod[mod.index("models") + 1] if "models" in mod[:-1] else type(m).__name__}
         if p == "mac":
             yield from self._mac(m, arg, text, speed)
             return

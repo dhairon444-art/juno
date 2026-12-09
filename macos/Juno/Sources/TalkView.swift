@@ -285,7 +285,7 @@ struct PreviewButton: View {
                 .foregroundStyle(theme.accent)
         }
         .buttonStyle(.plain)
-        .disabled(!web.engineReady || web.live)
+        .disabled(!web.engineReady)
         .help(web.previewing == voice ? "Stop preview" : "Hear this voice")
         .accessibilityLabel(web.previewing == voice ? "Stop preview" : "Play a sample of \(Voices.name(voice))")
     }

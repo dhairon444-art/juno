@@ -50,7 +50,7 @@ struct VoicesMarket: View {
                     Button { web.preview(v.id) } label: { Image(systemName: web.previewing == v.id ? "stop.circle" : "play.circle") }
                         .buttonStyle(.plain).disabled(!web.engineReady).help("Preview")
                     Button(prefs.voice == v.id ? "In use" : "Use") { prefs.voice = v.id }
-                        .controlSize(.small).disabled(prefs.voice == v.id || web.live)
+                        .controlSize(.small).disabled(prefs.voice == v.id)
                 }
             }
             Text("Breeze TTS 2: research and non-commercial weights, for your personal use only. Ming 3.0 TTS: MIT licence. If Breeze can't load or memory is tight, \(AssistantName.current) speaks with Ming Emma.")
@@ -258,7 +258,7 @@ struct MacVoicesSection: View {
                     Button { web.preview(v.id) } label: { Image(systemName: web.previewing == v.id ? "stop.circle" : "play.circle") }
                         .buttonStyle(.plain).disabled(!web.engineReady).help("Preview")
                     Button(prefs.voice == v.id ? "In use" : "Use") { prefs.voice = v.id }
-                        .controlSize(.small).disabled(prefs.voice == v.id || web.live)
+                        .controlSize(.small).disabled(prefs.voice == v.id)
                 }
             }
             HStack(alignment: .firstTextBaseline) {
