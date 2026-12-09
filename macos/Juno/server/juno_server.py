@@ -62,7 +62,7 @@ NOT_FILING = re.compile(r"^\W*(please |juno,? |can you |could you )*(open|close|
                         r"skip|mute|unmute|switch|watch|email|message|text|send|run|read|summari[sz]e|show|stop|"
                         r"speak|talk|new topic|start over)\b", re.I)
 from orchestrator import (classify as orch_classify, TalkerClassifier, override_only, heading_for_call, heading_for_result,
-                          thought_headings)
+                          thought_headings, web_ack, web_query, wants_comparison)
 from juno_tools import (net_denial, NET_NUDGE, parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
                         describe, parse_tool_calls, announces_action, claims_action, NUDGE, HONEST,
                         looks_like_tool_text,
@@ -223,6 +223,9 @@ c'est cest bonjour merci oui non très tres au aux sur dans mais mon ma mes ton 
 êtes sont ai as avons avez ont voudrais veux peux s'il plaît plait comment allez bien très aussi où quand pourquoi""".split())
 _EN = set("""the a an and or of to is are was you i we they it this that with for in on not do does what how
 repeat after me say try again good great now let's lets means word""".split())
+
+
+WEB_SEARCHY = {"web_search", "research", "web_search_and_open", "read_page"}
 
 
 def is_french(text: str) -> bool:
@@ -777,6 +780,11 @@ def main() -> None:
     # The thinker leaves memory after THINKER_IDLE_S without a thinker turn and comes back for the next one
     # (load ~3 s + its prompt cache from disk ~1 s, measured on the M4 Air). 0 keeps it loaded.
     THINKER_IDLE_S = float(env("THINKER_IDLE_S") or 300)
+    # v0.10.2: a thinker turn must start answering within THINKER_FIRST_S of starting its prompt, or the talker
+    # answers instead (the part already read stays in the thinker's cache and the rest is read in the background).
+    # Its view of the conversation is capped at THINKER_HISTORY_CHARS (older turns become a one-line summary).
+    THINKER_FIRST_S = float(env("THINKER_FIRST_S") or 8)
+    THINKER_HISTORY_CHARS = int(env("THINKER_HISTORY_CHARS") or 6000)
     thinker_ctl: dict = {"unloaded": False, "last": time.monotonic(), "tick": None}
 
     def gpu_worker_main():
@@ -894,7 +902,7 @@ def main() -> None:
             sys_ = sys_[len(inline_tools):].lstrip("\n")
         if b["inline"]:
             sys_ = b["inline"] + "\n\n" + sys_
-        return [{"role": "system", "content": sys_}] + msgs[n_sys:], tools_
+        return [{"role": "system", "content": sys_}] + compact_history(b, msgs[n_sys:]), tools_
 
     def system_tokens(tok_, bm: list, tools_) -> list:
         """Tokens of the system part alone. Templates that refuse a system-only conversation get a
@@ -1084,6 +1092,146 @@ def main() -> None:
 
     if args.thinker and THINKER_IDLE_S > 0:
         thinker_ctl["tick"] = thinker_idle_tick
+
+    def wake_thinker(msgs: list) -> None:
+        """v0.10.2: the thinker was unloaded while idle. Reload it in the background (the GPU thread's idle steps,
+        after the current turn) instead of making this turn wait ~30 s; this turn is answered by the talker."""
+        if brains["thinker"] is not None or not thinker_ctl["unloaded"] or any(j_[0] == "wake" for j_ in idle_jobs):
+            return
+        sys_msgs = [dict(m_) for m_ in msgs if m_["role"] == "system"]
+
+        def steps():
+            t_ = time.time()
+            b_ = load_brain(args.thinker, args.thinker_draft)
+            yield
+            for _ in prime_brain_steps(b_, sys_msgs, chunk=96):
+                yield
+            brains["thinker"], thinker_ctl["unloaded"] = b_, False
+            thinker_ctl["last"] = time.monotonic()
+            emit("STATUS", f"Thinker woke in the background in {time.time() - t_:.1f}s")
+        idle_jobs.append(("wake", steps()))
+        gpu_jobs.put(lambda: None)
+
+    def prefill_later(b: dict, toks: list) -> None:
+        """Read the rest of a prompt into this brain's cache in the background (256-token idle steps), so the
+        next thinker turn finds it warm."""
+        def steps():
+            from mlx_lm.models.cache import can_trim_prompt_cache
+            while True:
+                c_ = _common(b["tokens"], toks)
+                if c_ >= len(toks):
+                    if not can_trim_prompt_cache(b["cache"]) and b.get("sys_tokens"):
+                        keep_ = [x_ for x_ in b.get("snaps", []) if b["tokens"][:len(x_[0])] == x_[0]]
+                        base_ = [x_ for x_ in keep_ if len(x_[0]) <= len(b["sys_tokens"])][-2:]
+                        b["snaps"] = base_ + [(list(b["tokens"]), cache_snapshot(b["cache"]))]
+                    emit("STATUS", f"thinker cache warm again ({len(toks)} tokens)")
+                    return
+                if len(b["tokens"]) > c_:
+                    c_ = brain_reset_to(b, c_)
+                end_ = min(len(toks), c_ + 256)
+                b["lm"](mx.array([toks[c_:end_]]), cache=b["cache"])
+                eval_cache(b["cache"])
+                b["tokens"] = toks[:end_]
+                yield
+        idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] is not b]
+        idle_jobs.append((b, steps()))
+        gpu_jobs.put(lambda: None)
+
+    def eval_cache(cache) -> None:
+        arrs_ = []
+        for c_ in cache:
+            st_ = c_.state
+            for a_ in (st_ if isinstance(st_, (list, tuple)) else [st_]):
+                if isinstance(a_, mx.array):
+                    arrs_.append(a_)
+        mx.eval(arrs_)
+
+    class ThinkerSlow(Exception):
+        pass
+
+    def compact_history(b: dict, conv: list) -> list:
+        """The thinker's view of the conversation: the latest turns in full, older ones as a one-line summary of
+        what the user said. The cut moves in big steps (to half the budget), so the prefix stays the same for
+        several turns and its cache is reused."""
+        def size(m_):
+            return len(str(m_.get("content") or "")) + 120 * len(m_.get("tool_calls") or [])
+
+        def key(i_):
+            return (i_, str(conv[i_].get("content") or "")[:80]) if i_ < len(conv) else (i_, "")
+        cut = b.get("hist_cut", 0)
+        if not (0 <= cut < len(conv)) or b.get("hist_key") != key(cut):
+            cut = 0
+        if sum(size(m_) for m_ in conv[cut:]) > THINKER_HISTORY_CHARS:
+            users = [i_ for i_, m_ in enumerate(conv) if m_["role"] == "user" and i_ >= cut]
+            new_ = users[-1] if users else cut
+            for i_ in users:
+                if sum(size(m_) for m_ in conv[i_:]) <= THINKER_HISTORY_CHARS // 2:
+                    new_ = i_
+                    break
+            cut = new_
+        b["hist_cut"], b["hist_key"] = cut, key(cut)
+        if cut == 0:
+            return conv
+        said_ = []
+        for m_ in conv[:cut]:
+            c_ = str(m_.get("content") or "").split("\n\n(")[0].strip()
+            if m_["role"] == "user" and c_ and not c_.startswith("("):
+                said_.append("User: " + c_[:110])
+            elif m_["role"] == "assistant" and c_:
+                said_.append("You: " + c_[:160])
+            elif m_["role"] == "assistant" and m_.get("tool_calls"):
+                f_ = m_["tool_calls"][0].get("function", {})
+                said_.append(f"(you called {f_.get('name')} {json.dumps(f_.get('arguments'), ensure_ascii=False)[:80]})")
+        note_ = "(Earlier in this conversation, in short: " + " | ".join(said_[-12:]) + ")"
+        first_ = dict(conv[cut])
+        first_["content"] = note_ + "\n\n" + str(first_.get("content") or "")
+        return [first_] + conv[cut + 1:]
+
+    def thinker_compact_stream(question: str, context: str, result: dict, first_s: float):
+        """v0.10.2: the thinker weighs search results on its own small prompt (the question, the last few things
+        the user said and the compact results; no system prompt, no history), so it answers in seconds. Raises
+        ThinkerSlow when it can't start within first_s. GPU thread only."""
+        B_ = brains["thinker"]
+        if B_ is None:
+            raise ThinkerSlow("asleep")
+        thinker_ctl["last"] = time.monotonic()
+        sys_ = (f"You are {args.name}, a voice assistant, answering out loud. Today is {time.strftime('%A %d %B %Y')}. "
+                "Answer the question from the search results only: compare the options that matter, give a clear pick "
+                "with the reason, and name the sites you used (for example 'according to Canstar and Kogan'). At most "
+                "four short spoken sentences, plain words, no lists, no Markdown, no links. If the results don't settle "
+                "it, say what is missing in one sentence.")
+        user_ = (("Recent conversation (the user): " + context + "\n\n" if context else "") + "Question: " + question
+                 + "\n\nSearch results:\n" + json.dumps(result.get("sources") or result, ensure_ascii=False)[:3500])
+        msgs_ = [{"role": "system", "content": sys_}, {"role": "user", "content": user_}]
+        try:
+            prompt_ = list(B_["tok"].apply_chat_template(msgs_, add_generation_prompt=True, tokenize=True, enable_thinking=False))
+        except TypeError:
+            prompt_ = list(B_["tok"].apply_chat_template(msgs_, add_generation_prompt=True, tokenize=True))
+        cache_ = make_prompt_cache(B_["lm"])
+        t0_ = time.monotonic()
+        done_ = 0
+        while done_ < len(prompt_) - 1:
+            end_ = min(len(prompt_) - 1, done_ + 256)
+            B_["lm"](mx.array([prompt_[done_:end_]]), cache=cache_)
+            eval_cache(cache_)
+            done_ = end_
+            el_ = time.monotonic() - t0_
+            if el_ + (len(prompt_) - done_) * el_ / done_ > first_s:
+                raise ThinkerSlow(f"{len(prompt_)} tokens would take {el_ * len(prompt_) / done_:.1f}s")
+        in_think_ = False
+        for r_ in stream_generate(B_["lm"], B_["tok"], prompt_[done_:], max_tokens=280,
+                                  sampler=make_sampler(temp=0.4, top_p=0.9), prompt_cache=cache_):
+            t_ = r_.text
+            if "<think>" in t_:
+                in_think_ = True
+            if in_think_:
+                if "</think>" in t_:
+                    in_think_ = False
+                    t_ = t_.split("</think>", 1)[1]
+                else:
+                    continue
+            yield t_
+        thinker_ctl["last"] = time.monotonic()
     vision = Vision(emit, gpu_jobs)
 
     def side_llm(msgs: list, max_tokens: int) -> str:
@@ -1236,6 +1384,21 @@ def main() -> None:
 
         def set_state(s: str) -> None:
             send(7, s.encode())
+
+        CARRY_S = 150.0   # how long unanswered words wait for the next turn
+
+        def carry_keep(t_: str) -> None:
+            """v0.10.2: words a newer turn cut off before they were answered; the next turn answers them too."""
+            if st["closed"] or not t_.strip():
+                return
+            prev_ = st.get("carry")
+            if prev_ and time.monotonic() - prev_[1] < CARRY_S and prev_[0] not in t_:
+                t_ = f"{prev_[0]} {t_}"
+            st["carry"] = (t_.strip()[-600:], time.monotonic())
+
+        def carry_take() -> str:
+            c_ = st.pop("carry", None)
+            return c_[0] if c_ and time.monotonic() - c_[1] < CARRY_S else ""
 
         # ---------------- VAD (CPU stream, its own thread) ----------------
         mic_q: queue.Queue = queue.Queue()
@@ -1824,6 +1987,40 @@ def main() -> None:
                 if rest_.strip() and not cancelled():
                     speak(rest_)
 
+            def thinker_compact(question_: str, result_: dict) -> str | None:
+                """Speak the thinker's comparison of the search results (its own small prompt). None: it couldn't
+                start within THINKER_FIRST_S (or failed), so the talker answers as usual."""
+                heading("Weighing the options")
+                out_: list[str] = []
+                buf_ = ""
+                t0_ = time.monotonic()
+                try:
+                    for piece_ in thinker_compact_stream(question_, " | ".join(x_[:160] for x_ in recent_user_texts()),
+                                                         result_, min(THINKER_FIRST_S, 3.0)):
+                        marks.setdefault("thinker_tok1", time.monotonic())
+                        if cancelled():
+                            break
+                        buf_ += piece_
+                        while True:
+                            chunk_, buf_ = pop_sentence(buf_, first=len(spoken) == marks.get("hold", -1))
+                            if chunk_ is None:
+                                break
+                            if not speak(chunk_):
+                                return " ".join(out_) or None
+                            out_.append(chunk_)
+                except ThinkerSlow as exc_:
+                    emit("ROUTE", f"thinker comparison skipped ({exc_}); the talker answers")
+                    return None
+                except Exception as exc_:
+                    emit("ERROR", f"thinker comparison failed: {exc_!r}")
+                    return " ".join(out_) or None
+                if buf_.strip() and not cancelled():
+                    speak(buf_)
+                    out_.append(buf_.strip())
+                emit("ROUTE", f"thinker compared the results: first token {marks.get('thinker_tok1', t0_) - t0_:.2f}s, "
+                              f"done in {time.monotonic() - t0_:.1f}s")
+                return " ".join(out_).strip() or None
+
             def day_turn(text_: str) -> bool:
                 """Habits ('track my workout', 'did my workout') and feelings shared in passing. True when handled."""
                 f_ = feeling_in(text_)
@@ -1954,13 +2151,17 @@ def main() -> None:
                 line_ = (f"Added: {line_}." if ok_ else "") + ((" Couldn't file " + ", ".join(it_["text"] for it_, _ in bad_) + ".") if bad_ else "")
                 return finish(line_.strip())
 
-            def generate(live: bool = True, check_claims: bool = False, check_sources: bool = False) -> tuple[str, list[dict]]:
+            def generate(live: bool = True, check_claims: bool = False, check_sources: bool = False,
+                         cap: int | None = None) -> tuple[str, list[dict]]:
                 """Stream one assistant message; speak it sentence by sentence.
                 Returns (text, tool_calls). Text after a <tool_call> tag is not spoken."""
                 B = st.get("use")   # None: the talker; else the thinker or heavy brain for this turn
-                if B == "thinker":   # chosen by the router; loaded now if it was unloaded while idle
-                    if brains["thinker"] is None:
-                        heading("Waking the thinker")
+                if B == "thinker" and brains["thinker"] is None:
+                    # v0.10.2: never wait ~30 s for an unloaded thinker: the talker answers, the thinker wakes later.
+                    wake_thinker(messages)
+                    trace("route", "The thinker is asleep: the talker answers now and the thinker wakes in the background")
+                    st["use"] = B = None
+                if B == "thinker":
                     # Only the name stays in st: a session holding the brain itself would keep it in memory.
                     B = thinker_ready(messages)
                     if B is None:
@@ -2006,6 +2207,40 @@ def main() -> None:
                             B["tokens"] = prompt[:common]
                             B["snaps"] = ([x_ for x_ in B.get("snaps", []) if len(x_[0]) < common
                                            and B["tokens"][:len(x_[0])] == x_[0]] + [(list(B["tokens"]), cache_snapshot(cache_))])[-2:]
+                if B is not None and B["draft"] is None and len(prompt) - 1 - common > 384:
+                    from mlx_lm.models.cache import can_trim_prompt_cache
+                    # v0.10.2: read a long prompt in 384-token steps, so a newer turn can cut in and a prompt that
+                    # would keep the listener waiting past THINKER_FIRST_S goes to the talker instead. What was
+                    # read stays cached and the rest is read in the background (warm for the next thinker turn).
+                    t_pf = time.monotonic()
+                    n_pf = len(prompt) - 1 - common
+                    while common < len(prompt) - 1 and not cancelled():
+                        end_ = min(len(prompt) - 1, common + 384)
+                        lm_(mx.array([prompt[common:end_]]), cache=cache_)
+                        eval_cache(cache_)
+                        common = end_
+                        B["tokens"] = prompt[:common]
+                        el_ = time.monotonic() - t_pf
+                        done_ = n_pf - (len(prompt) - 1 - common)
+                        if common < len(prompt) - 1 and el_ + (len(prompt) - 1 - common) * el_ / done_ > THINKER_FIRST_S:
+                            est_ = el_ * n_pf / done_
+                            emit("ROUTE", f"thinker too slow: {n_pf} new prompt tokens would take ~{est_:.0f}s "
+                                          f"(limit {THINKER_FIRST_S:g}s); the talker answers")
+                            trace("route", f"The thinker would need ~{est_:.0f} s to read this; the talker answers now")
+                            perf["new_tokens"] += done_
+                            prefill_later(B, prompt[:-1])
+                            st["use"] = None
+                            return generate(live, check_claims, check_sources, cap)
+                    if cancelled():
+                        return "", []
+                    if not can_trim_prompt_cache(cache_) and B.get("sys_tokens"):
+                        # Keep the state at the end of this prompt (see below): the next round shares it exactly.
+                        keep_ = [x_ for x_ in B.get("snaps", []) if B["tokens"][:len(x_[0])] == x_[0]]
+                        base_ = [x_ for x_ in keep_ if len(x_[0]) <= len(B["sys_tokens"])][-2:]
+                        B["snaps"] = base_ + [(list(B["tokens"]), cache_snapshot(cache_))]
+                if B is not None and B.get("sys_tokens"):
+                    from mlx_lm.models.cache import can_trim_prompt_cache
+                    sys_ = B["sys_tokens"]
                     if not can_trim_prompt_cache(cache_) and len(prompt) - common > 64:
                         # Also keep the state at the end of this prompt: the next turn (or the next tool
                         # round) shares it exactly, so only the new messages are processed then.
@@ -2036,7 +2271,7 @@ def main() -> None:
                 think_flush = [time.monotonic()]
                 while segments:
                     seg = segments.pop(0)
-                    for resp in stream_generate(lm_, tok_, seg, max_tokens=args.max_tokens, draft_model=draft_,
+                    for resp in stream_generate(lm_, tok_, seg, max_tokens=cap or args.max_tokens, draft_model=draft_,
                                                 sampler=sampler, prompt_cache=cache_):
                         perf["tokens"] += 1
                         marks.setdefault("tok1", time.monotonic())
@@ -2216,10 +2451,19 @@ def main() -> None:
                 text = typed if typed is not None else transcribe(audio)
                 stt_ms = (time.monotonic() - t_stt) * 1000
                 marks["stt_done"] = time.monotonic()
+                if text and cancelled() and typed is None:
+                    # v0.10.2: a newer turn (often a fragment, "uh", "hello?") started before this one was answered.
+                    # Keep what was said: the newer turn answers both instead of dropping this request.
+                    carry_keep(text)
+                    emit("TURN", f"carried forward (a newer turn started): text={text!r}")
+                    return
                 if not text or cancelled():
                     emit("TURN", f"skipped: text={text!r} cancelled={cancelled()}")
                     set_state("listening")
                     return
+                if (carried_ := carry_take()):
+                    emit("TURN", f"joined with the unanswered earlier words: {carried_!r} + {text!r}")
+                    text = f"{carried_} {text}"
                 if re.search(r"^\W*(let'?s )?(start )?(a )?(new (topic|conversation|chat)|start (over|fresh)|fresh start)\W*$", text, re.I):
                     # The app ends this conversation and starts a fresh one (a new note).
                     recorder.add_text(text, "You", new_line=True)
@@ -2378,7 +2622,14 @@ def main() -> None:
                     trace("route", f"{'Thinker' if who_ == 'thinker' else 'Talker'}: {route_['kind']}, {why_} "
                                    f"({route_['ms']:.0f} ms{', by the talker' if route_['by'] == 'talker' else ''})")
                     event(t="brain", who=who_, why=why_, kind=route_["kind"], ms=route_["ms"])
-                    if who_ == "thinker":
+                    if who_ == "thinker" and brains["thinker"] is None:
+                        # v0.10.2: asleep (unloaded after 5 min idle): waking it takes ~30 s, so the talker answers
+                        # this turn and the thinker wakes in the background for the next one.
+                        wake_thinker(messages)
+                        st["route"]["why"] = why_ + "; the thinker is asleep, so the talker answers and it wakes"
+                        trace("route", "The thinker is asleep: the talker answers now and the thinker wakes in the background")
+                        emit("ROUTE", "thinker asleep: the talker answers this turn; waking the thinker in the background")
+                    elif who_ == "thinker":
                         st["use"] = "thinker"
                         heading("Thinking it through")
                 ask_cloud = ""
@@ -2405,6 +2656,36 @@ def main() -> None:
                         speak(rest)
                     said_parts.extend(spoken[before_:])
 
+                def recent_user_texts(n_: int = 3) -> list[str]:
+                    out_ = []
+                    for m_ in reversed(messages[:-1]):
+                        c_ = m_.get("content")
+                        if m_["role"] == "user" and isinstance(c_, str) and not c_.startswith("("):
+                            out_.append(c_.split("\n\n(")[0].strip())
+                            if len(out_) >= n_:
+                                break
+                    return list(reversed(out_))
+
+                # v0.10.2: a request for current or outside information (prices, deals, news, "check online") is a
+                # web turn: a short "checking" line at once, then a real web_search (the talker writes the query
+                # from the conversation; if it doesn't, the query is built from the request), then the answer from
+                # the results. Web access is always allowed: no "should I connect?".
+                web_turn = bool(not internal and args.tools and net.online and st["use"] is None and not ask_cloud
+                                and (st.get("route") or {}).get("kind") == "web")
+                webstat = {"calls": 0, "forced": "", "synth": "talker", "sources": 0}
+                if web_turn:
+                    if messages and messages[-1]["role"] == "user":
+                        messages[-1]["content"] += (
+                            "\n\n(Web request: call web_search NOW with a short search query built from this request and "
+                            "the conversation so far (the product, place and constraints that matter). Write nothing before "
+                            "the call. Never ask whether to connect or search: web access is always allowed. After the "
+                            "results, answer in a few spoken sentences with the concrete names, prices and figures the "
+                            "results give, and name one or two sites by their plain name (Finder, not finder.com.au). Don't "
+                            "tell the user to go and check the sites themselves unless the results have no figures at all.)")
+                    heading("Searching the web")
+                    say(web_ack(text))
+                    marks["ack"] = time.monotonic()
+                    marks["hold"] = len(spoken)
                 if (switched := st.pop("announce", None)):
                     say(f"Switched to {switched}.")
                 if st["use"] is not None and not args.chat and not act_req["on"] and not ask_cloud:
@@ -2443,9 +2724,20 @@ def main() -> None:
                     before = len(spoken)
                     if queued:
                         reply_text, calls = "", [queued.pop(0)]
+                    elif web_turn and not webstat["calls"] and _round == 0:
+                        # The talker only writes the search call here (nothing is spoken; the "checking" line was).
+                        reply_text, calls = generate(False, cap=96)
+                        calls = merge_calls(calls) if len(calls) > 1 else calls
+                        if not any(c_["name"] in WEB_SEARCHY for c_ in calls):
+                            q_ = web_query(text, recent_user_texts())
+                            webstat["forced"] = "no call from the talker"
+                            emit("TOOLCALL", f"web turn: the talker wrote no search ({reply_text[:100]!r}); searching for {q_!r}")
+                            reply_text, calls = "", [{"name": "web_search", "arguments": {"query": q_}}]
+                        if len(calls) > 1:
+                            queued = calls[1:]
                     else:
                         reply_text, calls = generate(True, check_claims=bool(args.tools and not acted),
-                                                     check_sources=bool(args.tools and not used_tool and not src_nudged))
+                                                     check_sources=bool(args.tools and not webstat["calls"]))
                         if len(calls) > 1:
                             calls = merge_calls(calls)
                             queued = calls[1:]
@@ -2467,6 +2759,17 @@ def main() -> None:
                         messages.append({"role": "assistant", "content": line_})
                         break
                     else:
+                        if guard["source"] and src_nudged:
+                            # v0.10.2: a second claim of a search or source with no web tool: search for real.
+                            if guard["source"] != "private" and args.tools and net.online and not webstat["forced"]:
+                                q_ = web_query(text, recent_user_texts())
+                                webstat["forced"] = "claimed a source twice without a tool"
+                                emit("TOOLCALL", f"cited a source again without a tool: searching for real ({q_!r})")
+                                queued.append({"name": "web_search", "arguments": {"query": q_}})
+                                continue
+                            emit("TOOLCALL", "still claimed a source without a tool: said so honestly")
+                            say("I haven't actually checked that, so I can't point to a source.")
+                            break
                         if guard["source"] and not src_nudged:
                             src_nudged = True
                             private = guard["source"] == "private"
@@ -2582,17 +2885,45 @@ def main() -> None:
                     if name in ACTION_TOOLS and result.get("ok"):
                         acted = True
                     messages.append(tool_message(result))
+                    if name in WEB_SEARCHY:
+                        webstat["calls"] += 1
+                        if result.get("ok"):
+                            webstat["sources"] = max(webstat["sources"], len(web.last_sources or []))
+                    if (web_turn and name in WEB_SEARCHY and result.get("ok") and webstat["synth"] == "talker"
+                            and not queued and not args.chat and wants_comparison(text) and brains["thinker"] is not None):
+                        # Weighing several options: the thinker, on the compact results only (not the history).
+                        said_t = thinker_compact(text, result)
+                        if said_t:
+                            webstat["synth"] = "thinker"
+                            messages.append({"role": "assistant", "content": said_t})
+                            break
+                        webstat["synth"] = "talker (thinker too slow)"
 
                 said = " ".join(said_parts).strip()
                 if (rp := refusal_phrase(said)):
                     emit("REFUSAL", f"{rp!r} in reply to {text[:120]!r}: {said[:240]!r}")
                 interrupted = cancelled() and not st["closed"]
+                answered_ = len(spoken) > marks.get("hold", 0) or bool(shown)
+                if interrupted and not answered_ and not internal and not text.startswith("("):
+                    # Cut off before any answer (only the "checking" line, if that): the next turn answers this too.
+                    carry_keep(text)
+                    emit("TURN", f"carried forward (cut off before the answer): {text[:120]!r}")
                 if said or shown:
                     md = ""
                     for kind_, body_ in shown:
                         md += ("\n\n" + body_) if kind_ in ("table", "links", "markdown") else f"\n\n```{'' if kind_ == 'code' else kind_}\n{body_}\n```"
                     recorder.add_segment((first_audio or time.monotonic()) - recorder.start_mono, "Juno",
                                          said + (" [interrupted]" if interrupted else "") + md)
+                if web_turn or webstat["calls"]:
+                    hosts_ = [(urlparse(s_.get("url", "")).hostname or "").removeprefix("www.") for s_ in (web.last_sources or [])]
+                    names_ = {h_.split(".")[0] for h_ in hosts_ if h_} | {"wikipedia", "according to", "based on"}
+                    cited_ = any(n_ in said.lower() for n_ in names_ if len(n_) > 2)
+                    emit("WEB", f"web_turn={web_turn} searches={webstat['calls']} forced={webstat['forced'] or '-'} "
+                                f"sources={webstat['sources']} cited={cited_} answer_by={webstat['synth']} "
+                                f"ack={marks['ack'] - t_end if 'ack' in marks else -1:.2f}s "
+                                f"first_audio={(first_audio - t_end) if first_audio else -1:.2f}s "
+                                f"answer_start={marks['answer_start'] - t_end if 'answer_start' in marks else -1:.2f}s "
+                                f"total={time.monotonic() - t_end:.2f}s{' interrupted' if interrupted else ''}: {text[:100]!r}")
                 if interrupted and messages and messages[-1]["role"] == "user":
                     messages.append({"role": "assistant", "content": (said + " ...") if said else "..."})
                 if first_audio is not None:

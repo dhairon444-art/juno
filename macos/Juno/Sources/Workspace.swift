@@ -321,16 +321,13 @@ struct TalkHome: View {
 /// plus interrupt and end while they apply.
 struct TalkIconRow: View {
     @EnvironmentObject var web: WebController
-    /// Start-fresh symbol; the owner picks between the three in docs/juno-v0.10-talk-options.html.
-    @AppStorage("junoResetSymbol") private var resetSymbol = "arrow.counterclockwise"
-
     var body: some View {
         HStack(spacing: 8) {
             MonoIconButton(symbol: web.micMuted ? "mic.slash.fill" : "mic.fill", on: web.micMuted,
                            help: web.micMuted ? "Unmute mic (⇧⌘M)" : "Mute mic (⇧⌘M)") { web.toggleMicMute() }
             MonoIconButton(symbol: web.voiceMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", on: web.voiceMuted,
                            help: web.voiceMuted ? "Unmute voice (⇧⌘V)" : "Mute voice (⇧⌘V)") { web.toggleVoiceMute() }
-            MonoIconButton(symbol: resetSymbol, help: "Start fresh (⌘K). This talk stays in History.") { web.newConversation() }
+            NewTalkPill { web.newConversation() }
                 .disabled(!web.live && web.turns.isEmpty)
             MonoIconButton(symbol: "paperclip", on: web.draftImage != nil,
                            help: web.draftImage == nil ? "Attach an image" : "Image attached: \(web.draftImage!.lastPathComponent)") {
@@ -350,6 +347,34 @@ struct TalkIconRow: View {
         }
         .animation(.snappy(duration: 0.25), value: web.state == .speaking)
         .animation(.snappy(duration: 0.25), value: web.live)
+    }
+}
+
+/// v0.10.2: the start-fresh control is a small pill with a plus and the words "New talk" (the owner's pick: the arrow
+/// alone was unclear). The only button in the row with words; monochrome, thin border, 12 pt; same action as ⌘K.
+struct NewTalkPill: View {
+    let action: () -> Void
+    @State private var hover = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "plus").font(.system(size: 10.5, weight: .semibold))
+                Text("New talk").font(.system(size: 12))
+            }
+            .foregroundStyle(Mono.text)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(hover ? Mono.hover : Color.clear))
+            .overlay(Capsule().strokeBorder(Mono.line, lineWidth: 1))
+            .opacity(enabled ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("New talk ⌘K")
+        .accessibilityLabel("New talk")
+        .accessibilityHint("Clears the screen and starts a new talk; this one stays in History.")
     }
 }
 

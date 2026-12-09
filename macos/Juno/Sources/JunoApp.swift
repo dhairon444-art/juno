@@ -697,7 +697,7 @@ struct JunoMain {
         talk.addItem(item("Start or End Conversation", #selector(AppDelegate.toggleTalking), "t", target: d))
         talk.addItem(item("Pause or Resume", #selector(AppDelegate.togglePause), "p", target: d))
         talk.addItem(item("Done Talking", #selector(AppDelegate.doneTalking), "d", target: d))
-        talk.addItem(item("Start Fresh", #selector(AppDelegate.startFresh), "k", target: d))
+        talk.addItem(item("New Talk", #selector(AppDelegate.startFresh), "k", target: d))
         talk.addItem(item("Interrupt \(AssistantName.current)", #selector(AppDelegate.interruptJuno), ".", target: d))
         talk.addItem(.separator())
         talk.addItem(item("Mute Microphone", #selector(AppDelegate.toggleMicMute), "m", [.command, .shift], target: d))

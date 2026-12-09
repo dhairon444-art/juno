@@ -62,6 +62,114 @@ _LOOKUP = re.compile(r"\b(news|headlines|weather|forecast|temperature|score|stoc
 _THEN = re.compile(r"\b(and then|then|after that|and also|also)\b", re.I)
 
 
+# v0.10.2: anything that needs current or outside information (prices, deals, news, "check online", "look up",
+# "find", "best ... near me", product comparisons) goes to the talker, which searches the web at once. The
+# thinker only ever sees the compact results afterwards, if at all.
+_WEB_ASK = re.compile(
+    r"\b(check (it |that |this |them |those )?(online|on the (web|internet|net))|(go|get|hop|jump) (on|onto) the (web|internet|net)|"
+    r"on the (web|internet)|(search|look|check|browse|find|see|shop|buy|order|book|get)\b[^.?!]{0,40}\bonline\b|"
+    r"online (store|shop|deals?|prices?|stores|shops)|search (the web|online|google|for)|web search|google (it|that|this|for)?|"
+    r"look (it |that |this |them |those )?up|look for|find (me |out |us )?|where (can|do|could|should) (i|we) (buy|get|find|order)|"
+    r"near me|nearby|close to me|around here|open now|opening hours|in stock)\b", re.I)
+_MONEY = re.compile(
+    r"\b(prices?|pricing|priced|costs?|costing|cheap(er|est)?|affordable|expensive|deals?|discounts?|bargains?|"
+    r"on sale|for sale|sales?|coupons?|promo( code)?s?|fees?|rates?|quotes?|"
+    r"(mobile|phone|data|internet|nbn|broadband|sim|prepaid|postpaid|energy|electricity|health|insurance) (plans?|deals?|providers?)|"
+    r"sim( cards?)?|providers?|carriers?|telcos?|how much (does|do|would|will|is|are) [^.?!]{0,40}\b(cost|charge|go for|sell for))\b", re.I)
+_CURRENT = re.compile(
+    r"\b(news|headlines?|latest|this week'?s?|today'?s (news|price|rate|weather|score)|right now|at the moment|currently|"
+    r"weather|forecast|stock price|share price|exchange rate|score|traffic|release date|just (came out|released|announced)|"
+    r"reviews? (of|for|on)|top[- ]rated|best[- ]rated)\b", re.I)
+# "Why do interest rates affect house prices?": an explanation, not a lookup (unless they ask to check online).
+_EXPLAIN = re.compile(r"^\W*((uh+|um+|so|hey|juno|ok(ay)?)[\s,.!]+)*(why|explain|how (does|do|did|come|can|could|would|should))\b", re.I)
+_SHOP = re.compile(r"\b(best|cheapest|good|top|which|compare|comparison|vs\.?|versus|recommend)\b[^.?!]{0,60}"
+                   r"\b(phones?|laptops?|tablets?|headphones|earbuds|tvs?|cars?|plans?|deals?|providers?|brands?|products?|"
+                   r"models?|cameras?|monitors?|routers?|banks?|cards?|insurers?|gyms?|restaurants?|cafes?|hotels?|flights?)\b", re.I)
+# Not the web: the user's own things (their tools answer), or an explicit request for the research tool.
+_OWN = re.compile(r"\b(my|our) ([\w-]+ ){0,2}(files?|folders?|documents?|docs|notes?|screen|tabs?|browser|calendar|reminders?|"
+                  r"emails?|mail|inbox|messages?|photos?|downloads|desktop|vault|journal|habits?|day)\b|"
+                  r"\b(on|in) (my|this) (mac|computer|laptop)\b|\b(file|folder|document|note) (called|named)\b", re.I)
+_RESEARCH = re.compile(r"\b(research|deep dive|dig into|look into)\b", re.I)
+_MATH = re.compile(r"\d\s*(%|percent|per ?cent|[-+*/x×÷^])\s*(of\s*)?\d", re.I)
+
+
+def needs_web(text: str) -> bool:
+    """Current or outside information: answer by searching first (talker + web_search), never from memory."""
+    t = (text or "").strip()
+    if not t or t.startswith("(") or _OWN.search(t) or _RESEARCH.search(t) or _MATH.search(t):
+        return False
+    if _WEB_ASK.search(t):
+        return True
+    if _EXPLAIN.search(t):
+        return False
+    return bool(_MONEY.search(t) or _CURRENT.search(t) or _SHOP.search(t))
+
+
+def web_ack(text: str) -> str:
+    """The short line spoken straight away while the search runs."""
+    t = text or ""
+    if _MONEY.search(t) or re.search(r"\b(cheap|deal|buy|price|plan)", t, re.I):
+        return "Checking prices now."
+    if re.search(r"\b(news|headlines?|latest|announced|released)\b", t, re.I):
+        return "Checking the latest now."
+    if re.search(r"\b(weather|forecast)\b", t, re.I):
+        return "Checking the forecast."
+    if re.search(r"\b(near me|nearby|close to me|around here|open now|opening hours)\b", t, re.I):
+        return "Looking nearby now."
+    return "Checking online now."
+
+
+def wants_comparison(text: str) -> bool:
+    """A web request whose answer weighs several options (cheapest, best, compare): the thinker may help."""
+    return bool(re.search(r"\b(best|cheapest|compare|comparison|versus|vs\.?|which (one|is|are|provider|plan|deal|of)|"
+                          r"better|pros and cons|worth it)\b", text or "", re.I))
+
+
+_FILLER = re.compile(
+    r"\b(uh+|um+|er+|hmm+|mm+|like|okay|ok|so|just|please|hey|juno|actually|maybe|basically|kind of|sort of|i think|"
+    r"can you|could you|would you|will you|i want you to|i need you to|i'?d like you to|go ahead and|let'?s|for me|"
+    r"(go|get|hop|jump) (on|onto) the (web|internet|net)( and)?|on the (web|internet)|check (it |that |this )?online|"
+    r"(search|look) (the web |online )?(for|up)|search (the web|online|google)|google|look up|check|"
+    r"what'?s the holdup|hello|are you there|and)\b[\s,.!?]*", re.I)
+_PRONOUN = re.compile(r"\b(it|that|those|these|them|this|one|ones|there|they)\b", re.I)
+_QSTOP = set("the a an is are was were be to of in on at for or but with about what who when where why how do does did "
+             "you your me i it that this there their they them can could would should will really tell sure true right "
+             "yeah yes no not get got want need give giving gave go going which some any one ones has have had my our".split())
+
+
+def _content(t: str) -> list[str]:
+    ws = [w.rstrip(".'") for w in re.findall(r"[A-Za-z0-9$][A-Za-z0-9'.$+-]*", t)]
+    # A spoken stutter ("gi giving") drops the broken start.
+    ws = [w for i, w in enumerate(ws) if not (len(w) <= 3 and i + 1 < len(ws) and ws[i + 1].lower().startswith(w.lower())
+                                              and ws[i + 1].lower() != w.lower())]
+    return [w for w in ws if w.lower() not in _QSTOP and len(w) > 1]
+
+
+def web_query(text: str, recent: list[str] | None = None, limit: int = 12) -> str:
+    """A search query from the request itself plus the recent user turns when the request leans on them
+    ("which one is cheapest?"). Rules only: used when the talker didn't write a query of its own."""
+    core = _FILLER.sub(" ", text or "")
+    core = re.sub(r"\b(\w+) \1\b", r"\1", core)                  # "gi giving", "the the"
+    words = list(dict.fromkeys(_content(core)))
+    vague = len(words) < 4 or bool(_PRONOUN.search(core))
+    if vague or len(words) < 7:
+        seen = {w.lower() for w in words}
+        for prev in reversed(recent or []):
+            pw = [w for w in _content(_FILLER.sub(" ", prev)) if w.lower() not in seen]
+            if not pw or (not vague and not ({w.lower() for w in _content(prev)} & seen)):
+                continue
+            for w in pw:
+                if w.lower() in seen:
+                    continue
+                if len(words) >= limit:
+                    break
+                words.append(w)
+                seen.add(w.lower())
+            if len(words) >= limit:
+                break
+    return " ".join(words[:limit]).strip() or (text or "").strip()[:80]
+
+
 def classify_rules(text: str, action: bool) -> tuple[str | None, str, str]:
     """(route or None when unsure, kind, why). Pure rules, well under a millisecond."""
     t = (text or "").strip()
@@ -72,6 +180,8 @@ def classify_rules(text: str, action: bool) -> tuple[str | None, str, str]:
         return TALKER, "override", "you asked for a quick answer"
     if THINK_HARDER.search(t):
         return THINKER, "override", "you asked to think harder"
+    if needs_web(t) and not CAL.search(t) and len(_THEN.findall(t)) < 2:
+        return TALKER, "web", "needs current information: search first"
     if _DEEP.search(t):
         kind = ("research" if re.search(r"\b(research|look into|dig into|deep dive)\b", t, re.I) else
                 "planning" if re.search(r"\b(plan|itinerary|strategy|budget|decide|choose)", t, re.I) else

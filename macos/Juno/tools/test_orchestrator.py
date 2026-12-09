@@ -22,7 +22,10 @@ EXTRA = [
     ("What's on my calendar tomorrow?", "talker"),
     ("Remind me to call UTS at nine", "talker"),
     ("Help me plan my week around my calendar", "thinker"),
-    ("Find Power BI jobs in Sydney and compare the top three", "thinker"),
+    ("Find Power BI jobs in Sydney and compare the top three", "talker"),   # v0.10.2: search first, on the talker
+    ("Just go on the web and check uh which sim card product is gi giving the best deal.", "talker"),
+    ("check online which SIM card provider has the best deal, with a number of my choice", "talker"),
+    ("Why do interest rates affect house prices?", "thinker"),
     ("Think harder", "thinker"),
     ("Quick answer: is a tomato a fruit?", "talker"),
 ]
