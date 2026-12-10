@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
-from speech_text import Pacer, gate, paced, pause_after, speakable, trim_silence  # noqa: E402
+from speech_text import Pacer, gate, paced, pause_after, sounds_unfinished, speakable, trim_silence  # noqa: E402
 
 TODAY = dt.date(2026, 12, 7)
 CASES = [
@@ -76,5 +76,10 @@ assert 2.0 < need < 3.5, need              # 10 s sentence at 1.25x: ~2 s ready 
 assert pc.need_s("breeze:female", "x" * 140, 5.0) < need   # audio still playing covers part of it
 g = list(gate(iter([np.ones(R // 2, np.float32)] * 6), 1.2, R))
 assert [x.size for x in g] == [3 * R // 2, R // 2, R // 2, R // 2], [x.size for x in g]
+# v0.10.3 adaptive end of speech: a finished request ends the turn early, a trailing "um"/"and" waits.
+for t_ in ["What's the weather tomorrow?", "Remind me to call the bank at ten.", "Thanks.", "Can you give me one tip to sleep better?"]:
+    assert not sounds_unfinished(t_), t_
+for t_ in ["Remind me to, um.", "I need to buy milk and.", "Hey Juno.", "So,", "What about the", "Okay so", "", "Can you check the..."]:
+    assert sounds_unfinished(t_), t_
 print(f"{len(CASES) - fails}/{len(CASES)} speakable cases pass; pauses, trimming, seamless streaming and pacing pass" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

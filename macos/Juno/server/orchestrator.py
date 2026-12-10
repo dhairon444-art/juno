@@ -119,6 +119,13 @@ def web_ack(text: str) -> str:
     return "Checking online now."
 
 
+def wants_figures(text: str) -> bool:
+    """v0.10.3: the answer needs concrete figures (a price, a plan's cost, how much): worth reading a result page
+    when the search snippets have none."""
+    return bool(_MONEY.search(text or "") or re.search(r"\b(how much|cost|price|\$\d|dollars?|per month|a month|plans?)\b",
+                                                       text or "", re.I))
+
+
 def wants_comparison(text: str) -> bool:
     """A web request whose answer weighs several options (cheapest, best, compare): the thinker may help."""
     return bool(re.search(r"\b(best|cheapest|compare|comparison|versus|vs\.?|which (one|is|are|provider|plan|deal|of)|"

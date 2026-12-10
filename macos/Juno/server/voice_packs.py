@@ -110,6 +110,7 @@ class PackVoices:
         self.models: dict[str, object] = {}
         self.fallbacks = 0   # sentences spoken in the fallback voice since the last turn's timing line
         self.last: dict = {}   # the engine and speaker that made the last sentence (v0.10.1)
+        self.interval = 0.5    # Breeze streams this many seconds of audio per piece (the reply's first clause: less)
 
     def fallback_note(self) -> str:
         n, self.fallbacks = self.fallbacks, 0
@@ -286,7 +287,7 @@ class PackVoices:
         bb.make_cache, m._prompt_embeddings = make_cache, target_only
         try:
             for r in m.generate(text=text, voice="S0", temperature=BREEZE_TEMP, max_tokens=cap,
-                                stream=True, streaming_interval=0.5):
+                                stream=True, streaming_interval=self.interval):
                 yield np.array(r.audio, dtype=np.float32).reshape(-1)
         finally:
             del bb.make_cache, m._prompt_embeddings   # back to the class methods

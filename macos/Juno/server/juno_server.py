@@ -47,11 +47,11 @@ sys.dont_write_bytecode = True
 from juno_common import SessionRecorder, call_app_tool, caches_dir, emit, ensure_vault, env, support_dir as _support_dir, watch_parent, write_index
 from memory import (Memory, add_review_to_note, add_summary_to_note, build_summary_prompt, merge_profile, parse_json_object,
                     transcript_of)
-from web_tools import Connectivity, WebSession
+from web_tools import Connectivity, WebSession, has_figures
 from vision import Vision
 from research import Researcher, search as web_search_backend
 from vad import FRAME, TurnDetector, use_silero
-from speech_text import Pacer, gate, paced as _paced, speakable
+from speech_text import EOS_EARLY_MS, EOS_HESITANT_MS, EOS_MIN_MS, Pacer, gate, paced as _paced, sounds_unfinished, speakable
 import assistant as asst
 # Things worth capturing (only then the extraction step runs; plain chat costs nothing extra).
 CAPTURE = re.compile(r"\b(remind me|reminder|to-?do|need to|have to|got to|gotta|must|don't forget|dont forget|buy|pick up|"
@@ -62,7 +62,7 @@ NOT_FILING = re.compile(r"^\W*(please |juno,? |can you |could you )*(open|close|
                         r"skip|mute|unmute|switch|watch|email|message|text|send|run|read|summari[sz]e|show|stop|"
                         r"speak|talk|new topic|start over)\b", re.I)
 from orchestrator import (classify as orch_classify, TalkerClassifier, override_only, heading_for_call, heading_for_result,
-                          thought_headings, web_ack, web_query, wants_comparison)
+                          thought_headings, web_ack, web_query, wants_comparison, wants_figures)
 from juno_tools import (net_denial, NET_NUDGE, parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
                         describe, parse_tool_calls, announces_action, claims_action, NUDGE, HONEST,
                         looks_like_tool_text,
@@ -127,6 +127,9 @@ def _default_persona() -> str:
 
 DEFAULT_PERSONA = _default_persona()
 # Always appended: the reply is spoken, not read.
+# v0.10.3: end the turn after ~0.35-0.45 s of quiet when what was said sounds finished (JUNO_EOS_ADAPT=0: the fixed wait).
+EOS_ADAPT = os.environ.get("JUNO_EOS_ADAPT", "1") != "0"
+FIRST_INTERVAL = float(os.environ.get("JUNO_FIRST_INTERVAL", "0.25"))
 SPOKEN_STYLE = (
     "VOICE FORMAT: you are heard through a voice interface, not read. Reply in spoken English sentences: no "
     "markdown, no bullet points or numbered lists, no headings, no emojis, no URLs (except inside screen blocks "
@@ -135,7 +138,10 @@ SPOKEN_STYLE = (
     "microphone and on-device speech recognition turn their voice into the text you get, so if they ask whether you "
     "can hear them, say yes (and if their words came through garbled, say which part was unclear). Talk to them as "
     "'you', never 'the user'. Keep it a back-and-forth; your "
-    "personality sets your length and tone."
+    "personality sets your tone. Spoken replies are short by default: lead with the answer in a short first sentence, "
+    "then one or two more (about 50 words in all). Go longer only when they ask you to explain, go into detail or tell "
+    "them more, and even then use short sentences. Put long detail (steps, lists, comparisons, figures) on screen in a "
+    "block and say one line about it, instead of reading it all out."
 )
 CHAT_STYLE = (
     "CHAT FORMAT: this is typed chat, read on screen. Use whatever format shows the answer best, freely: short "
@@ -1414,28 +1420,70 @@ def main() -> None:
             st["play_until"] = 0.0
             send(6)
 
-        def end_turn(manual: bool = False):
+        spec = {"id": 0, "on": False, "done": False, "text": None, "ms": 0.0}   # v0.10.3 early transcription
+
+        def turn_audio(trail_ms: float) -> np.ndarray:
+            """The turn so far at 16 kHz, with all but ~150 ms of the trailing pause dropped."""
             audio24 = np.concatenate(utter) if utter else np.zeros(0, np.float32)
-            utter.clear()
-            # resample the whole turn once (per-chunk resampling leaves clicks that hurt STT)
-            if not manual and audio24.size:
-                # drop most of the trailing pause we waited through; keep ~150 ms
-                keep = audio24.shape[0] - int(24000 * max(0.0, args.silence_ms / 1000.0 - 0.15))
+            if trail_ms and audio24.size:
+                keep = audio24.shape[0] - int(24000 * max(0.0, trail_ms / 1000.0 - 0.15))
                 audio24 = audio24[: max(keep, 1)]
-            audio = resample_poly(audio24, 2, 3).astype(np.float32) if audio24.size else audio24
+            # resample the whole turn once (per-chunk resampling leaves clicks that hurt STT)
+            return resample_poly(audio24, 2, 3).astype(np.float32) if audio24.size else audio24
+
+        def spec_start() -> None:
+            """After a short pause, transcribe the turn so far on the GPU thread (Parakeet, ~0.1 s). The VAD
+            loop then ends the turn at once when it sounds finished, and the reply reuses this text."""
+            audio = turn_audio(turn["silence_ms"])
+            spec["id"] += 1
+            spec.update(on=True, done=False, text=None)
+            sid = spec["id"]
+            if audio.shape[0] < STT_RATE * 0.25:
+                spec.update(done=True, text="")
+                return
+
+            def job():
+                if spec["id"] != sid:
+                    return
+                t_ = time.monotonic()
+                try:
+                    txt = transcribe(audio)
+                except Exception:
+                    txt = None
+                if spec["id"] == sid:
+                    spec.update(done=True, text=txt, ms=(time.monotonic() - t_) * 1000)
+            gpu_jobs.put(job)
+
+        def spec_drop() -> None:
+            if spec["on"]:
+                spec["id"] += 1
+                spec.update(on=False, done=False, text=None)
+
+        def end_turn(manual: bool = False):
+            trail = 0.0 if manual else turn["silence_ms"]
+            audio = turn_audio(trail)
+            utter.clear()
             turn["speaking"] = False
             turn["speech_ms"] = 0.0
-            emit("TURN", f"end of turn: {audio.shape[0] / STT_RATE:.2f}s of audio{' (manual)' if manual else ''}")
+            sid = spec["id"] if spec["on"] and not manual else -1
+            spec["on"] = False
+            early = sid >= 0 and spec["done"] and spec["text"] is not None
+            emit("TURN", f"end of turn: {audio.shape[0] / STT_RATE:.2f}s of audio after {trail / 1000:.2f}s of quiet"
+                         f"{' (manual)' if manual else ''}{' (early: heard %r)' % spec['text'][:60] if early else ''}")
             if audio.shape[0] < STT_RATE * 0.25:
                 set_state("listening")
                 return
             # end of speech = now minus the trailing silence we waited for
-            t_end = time.monotonic() - (0 if manual else args.silence_ms / 1000.0)
+            t_end = time.monotonic() - trail / 1000.0
+
+            def heard() -> str | None:
+                # The early transcription ran before this reply on the same queue: reuse it when it was of this turn.
+                return spec["text"] if sid >= 0 and spec["id"] == sid and spec["done"] and spec["text"] else None
             gen_id = st["gen"] + 1
             st["gen"] = gen_id
             st["busy"] = True
             set_state("thinking")
-            gpu_jobs.put(lambda: reply(audio, t_end, gen_id))
+            gpu_jobs.put(lambda: reply(audio, t_end, gen_id, heard=heard))
 
         def make_detector(mode: str, sens: float):
             return TurnDetector(mode, sens, margin_db=args.vad_margin_db, floor_db=args.vad_floor_db)
@@ -1460,6 +1508,7 @@ def main() -> None:
                 except queue.Empty:
                     continue
                 if isinstance(item, str) and item == "MUTE":  # mic muted: drop whatever was being heard
+                    spec_drop()
                     utter.clear()
                     pre.clear()
                     turn.update(speaking=False, speech_ms=0.0, silence_ms=0.0)
@@ -1499,6 +1548,7 @@ def main() -> None:
                     if speech:
                         turn["speech_ms"] += 20
                         turn["silence_ms"] = 0
+                        spec_drop()   # still talking: the early transcription is out of date
                         if not turn["speaking"] and turn["speech_ms"] >= det.onset_ms(assistant_audible()):
                             turn["speaking"] = True
                             utter[:0] = pre[:]
@@ -1508,7 +1558,14 @@ def main() -> None:
                             set_state("hearing")
                     elif turn["speaking"]:
                         turn["silence_ms"] += 20
-                        if turn["silence_ms"] >= args.silence_ms:
+                        sm_ = turn["silence_ms"]
+                        if EOS_ADAPT and not spec["on"] and sm_ >= EOS_EARLY_MS:
+                            spec_start()
+                        if EOS_ADAPT and spec["on"] and spec["done"] and spec["text"] is not None:
+                            # Finished-sounding: end now. "Remind me to, um": wait longer for the rest.
+                            if sm_ >= (EOS_HESITANT_MS if sounds_unfinished(spec["text"] or "") else EOS_MIN_MS):
+                                end_turn()
+                        elif sm_ >= args.silence_ms:
                             end_turn()
                     else:
                         turn["speech_ms"] = max(0.0, turn["speech_ms"] - 20)
@@ -1563,6 +1620,19 @@ def main() -> None:
                         result = getattr(web, name)(arg)
                         if name == "web_search" and result.get("ok"):
                             st["checked"].append(topic_words(arg))   # follow-ups on this topic skip the check
+                            if st.get("want_figures") and sum(has_figures(x_.get("text", "")) for x_ in result.get("sources", [])) < 2:
+                                # v0.10.3: a price question and fewer than two snippets have figures: read the top pages
+                                # (in parallel, ~3.5 s at most) instead of telling the owner to check the sites.
+                                heading("Reading the top results for prices")
+                                t_f = time.monotonic()
+                                pages_ = web.read_figures(arg)
+                                emit("WEB", f"snippets had few figures: read {len(pages_)} page(s) in {time.monotonic() - t_f:.1f}s"
+                                            f" ({', '.join(p_['site'] for p_ in pages_) or 'none usable'})")
+                                if pages_:
+                                    result["pages"] = pages_
+                                    result["note"] = (result.get("note", "") + " The snippets had few prices, so the top pages "
+                                                      "were read: 'pages' has their figures. Give the actual prices from them "
+                                                      "and say which site each is from.")
                 except Exception as exc:
                     result = {"ok": False, "error": f"{name} failed: {exc}"}
             elif name == "watch_screen":
@@ -1859,7 +1929,7 @@ def main() -> None:
             notes = "\n".join(f"- {h['date']}: {h['summary']}" for h in hits)
             return f"{text_}\n\n(Memory that may be relevant, from earlier conversations:\n{notes})" + (f"\n{hint}" if hint else "")
 
-        def reply(audio, t_end: float, gen_id: int, typed: str | None = None, image: str | None = None):
+        def reply(audio, t_end: float, gen_id: int, typed: str | None = None, image: str | None = None, heard=None):
             def cancelled() -> bool:
                 return gen_id != st["gen"] or st["closed"]
 
@@ -1905,8 +1975,15 @@ def main() -> None:
                     if w_:
                         use_voice(w_)
                 v_ = voice
+                # v0.10.3: a short first clause streams in smaller pieces, so its first audio comes sooner (they cost more
+                # GPU per second of speech, so only there, and the pacer doesn't learn the speed from it).
+                packs.interval = FIRST_INTERVAL if first_audio is None and len(chunk) <= 48 else 0.5
                 ahead = max(0.0, st["play_until"] - time.monotonic()) if first_audio is not None else 0.0
                 said_s = 0.0
+                # v0.10.3: per sentence, where the time goes (JUNO_SPEECH): the wait since the last sentence's audio
+                # was made (talker decoding), how far ahead of the speaker it starts, its first audio and speed.
+                row_ = {"c": len(chunk), "dec": round(t_tts - perf.get("tts_end", t_tts), 2), "ahead": round(ahead, 2)}
+                perf.setdefault("rows", []).append(row_)
                 for pcm in gate(paced(tts_pcm(chunk, v_, speed_box["v"]), chunk), pacer.need_s(v_, chunk, ahead), TTS_RATE):
                     if st.get("mute_voice"):
                         break  # muted mid-sentence: stop the audio, keep the caption
@@ -1914,6 +1991,10 @@ def main() -> None:
                         return False
                     pcm16 = (np.clip(pcm, -1, 1) * 32767).astype("<i2").tobytes()
                     now = time.monotonic()
+                    if "first" not in row_:
+                        row_["first"] = round(now - t_tts, 2)
+                        if first_audio is not None and now > st["play_until"] and not st.get("paused_at"):
+                            row_["gap"] = round(now - st["play_until"], 2)
                     if first_audio is None:
                         first_audio = now
                         perf["tts_first"] = now - t_tts
@@ -1936,7 +2017,10 @@ def main() -> None:
                     event(t="spoke", **packs.last)
                     perf["spoke"] = f"{packs.last['voice']}/{packs.last['engine']}"
                 perf["tts_s"] += time.monotonic() - t_tts
-                pacer.observe(v_, time.monotonic() - t_tts, said_s, len(chunk))
+                perf["tts_end"] = time.monotonic()
+                row_.update(tts=round(time.monotonic() - t_tts, 2), sp=round(said_s, 2))
+                if packs.interval >= 0.5:
+                    pacer.observe(v_, time.monotonic() - t_tts, said_s, len(chunk))
                 return True
 
             guard = {"hit": False}
@@ -2056,6 +2140,13 @@ def main() -> None:
 
                 def finish(line: str) -> bool:
                     say_line(line)
+                    if first_audio is not None:
+                        # v0.10.3: the filing path times itself too (it returns before the normal LATENCY line).
+                        emit("LATENCY", f"end-of-speech to first audio {first_audio - t_end:.2f}s (filing"
+                                        f"{', answer after tools at %.2fs' % (marks['answer_start'] - t_end) if 'answer_start' in marks else ''})")
+                        emit("TIMING", f"route=assistant/filing first_audio_after_speech={first_audio - t_end:.2f}s "
+                                       f"speech_rtf={perf['tts_s'] / max(perf['speech_s'], 1e-6):.2f} speech={perf['speech_s']:.1f}s "
+                                       f"gaps={perf['gap_s']:.2f}s/{perf['gaps']} voice={voice} swap_used={swap_used_gb():.1f}GB")
                     recorder.add_text(line, "Juno", new_line=True)
                     messages.append({"role": "user", "content": text_})
                     messages.append({"role": "assistant", "content": line})
@@ -2121,6 +2212,10 @@ def main() -> None:
                     return finish(line_)
                 if asst.looks_like_question(text_) or NOT_FILING.search(text_) or not CAPTURE.search(text_):
                     return False   # a question, a command, or nothing to capture: the normal reply handles it
+                if not spoken and not args.chat:
+                    # v0.10.3: working out what to file takes the talker ~3-4 s: say so at once instead of silence.
+                    say_line("Got it.")
+                    marks["hold"] = len(spoken)
                 items_ = asst.extract(side_llm, text_, lists_, folders_, asst_mem.rules)
                 if not items_:
                     return False
@@ -2376,7 +2471,10 @@ def main() -> None:
                                 send_text(seg)
                             continue
                         while True:
-                            chunk, buf = pop_sentence(buf, first=not spoken or len(spoken) == marks.get("hold", -1))
+                            # v0.10.3: when the speaker has under ~1.2 s left to play, the next clause goes out as soon
+                            # as it ends (a comma is enough), instead of waiting for a long sentence to finish.
+                            low_ = bool(spoken) and st["play_until"] - time.monotonic() < 1.2
+                            chunk, buf = pop_sentence(buf, first=not spoken or len(spoken) == marks.get("hold", -1) or low_)
                             if chunk is None:
                                 break
                             if args.tools and looks_like_tool_text(chunk):
@@ -2448,7 +2546,8 @@ def main() -> None:
 
             try:
                 t_stt = time.monotonic()
-                text = typed if typed is not None else transcribe(audio)
+                early_ = heard() if heard is not None and typed is None else None
+                text = typed if typed is not None else (early_ or transcribe(audio))
                 stt_ms = (time.monotonic() - t_stt) * 1000
                 marks["stt_done"] = time.monotonic()
                 if text and cancelled() and typed is None:
@@ -2672,6 +2771,7 @@ def main() -> None:
                 # the results. Web access is always allowed: no "should I connect?".
                 web_turn = bool(not internal and args.tools and net.online and st["use"] is None and not ask_cloud
                                 and (st.get("route") or {}).get("kind") == "web")
+                st["want_figures"] = bool(args.tools and wants_figures(text))
                 webstat = {"calls": 0, "forced": "", "synth": "talker", "sources": 0}
                 if web_turn:
                     if messages and messages[-1]["role"] == "user":
@@ -2942,6 +3042,10 @@ def main() -> None:
                                     f"{' [tool call decided %.2fs, tool done %.2fs, first answer token %.2fs after %d new prompt tokens]' % (marks['r1_end'] - t_end, marks['tool_end'] - t_end, marks['r2_tok1'] - t_end, marks['r2_prompt']) if 'r2_tok1' in marks else ''}"
                                     f", net={'online' if net.online else 'offline'})"
                                     f"{' interrupted' if interrupted else ''}")
+                    if perf.get("rows"):
+                        emit("SPEECH", " | ".join(
+                            f"{r_['c']}c dec {r_['dec']:.2f} ahead {r_['ahead']:.2f} first {r_.get('first', -1):.2f} "
+                            f"gap {r_.get('gap', 0):.2f} tts {r_.get('tts', 0):.2f}/{r_.get('sp', 0):.2f}s" for r_ in perf["rows"]))
                     # v0.9.2: one line per turn with each stage of the voice path (tools/voice_pipeline_test.py
                     # measures the same things offline).
                     r_ = st.get("route") or {}

@@ -43,6 +43,15 @@ if not EXPORTS.exists() and (Path.home() / "Documents" / "Air Exports").exists()
 # A whole search, first try plus one retry with fallbacks. 1.5 s timed out on ordinary connections and
 # Juno then said it had no internet.
 SEARCH_BUDGET_S = 7.0
+FIGURES_BUDGET_S = 3.5   # v0.10.3: reading the top result pages for prices when the snippets have none
+_FIG = re.compile(r"(?:[$€£¥]|\b(?:A|AU|US|NZ)\$|\bAUD\b|\bUSD\b)\s?\d|\b\d[\d,]*(?:\.\d+)?\s?"
+                  r"(?:dollars?|cents?|GB|TB|/\s?(?:mth|month|mo|week|wk|yr|year|day)|per (?:month|week|year|day)|"
+                  r"a month|p/?m\b|%)", re.I)
+
+
+def has_figures(text: str) -> bool:
+    """A price or another concrete figure (a dollar amount, GB of data, a monthly rate, a percentage)."""
+    return bool(_FIG.search(text or ""))
 FIRST_TRY_S = 3.5
 
 
@@ -270,6 +279,49 @@ class WebSession:
         return {"ok": True, "summary": f"{len(sources)} sources in {ms:.0f} ms", "sources": compact,
                 "note": (f"Today is {datetime.now().strftime('%d %B %Y')}; these results are current and may be newer than "
                          "your training data, so trust them over memory. Answer from these; say briefly what it's based on.")}
+
+    def read_figures(self, query: str, n: int = 2, budget_s: float = FIGURES_BUDGET_S) -> list[dict]:
+        """v0.10.3: the search snippets carry no prices: read the best one or two result pages (in parallel, within
+        budget_s) and keep the lines with figures in them, so Juno answers with real prices instead of telling the
+        owner to go and check the sites. Wikipedia, video and social pages are skipped."""
+        import trafilatura
+
+        cands = [r for r in (self.last_results or [])
+                 if not re.search(r"wikipedia\.org|youtube\.com|youtu\.be|facebook\.com|reddit\.com|tiktok\.com|"
+                                  r"instagram\.com|x\.com|twitter\.com", r.get("url", ""))][:n]
+        if not cands:
+            return []
+        words = {w for w in re.findall(r"[a-z0-9]{3,}", query.lower())} - {"the", "and", "for", "how", "much", "what",
+                                                                            "which", "cheapest", "best", "price", "cost"}
+
+        def one(r: dict) -> dict | None:
+            try:
+                resp = _get(r["url"], timeout=max(1.0, budget_s - 0.3))
+                resp.raise_for_status()
+                text = trafilatura.extract(resp.text, include_comments=False, include_tables=True, favor_recall=True) or ""
+            except Exception:
+                return None
+            lines, seen = [], set()
+            for ln in re.split(r"\n+|(?<=[.!?])\s+", text):
+                ln = re.sub(r"\s+", " ", ln).strip()
+                if 12 <= len(ln) <= 260 and has_figures(ln) and ln.lower() not in seen:
+                    seen.add(ln.lower())
+                    lines.append((len(words & set(re.findall(r"[a-z0-9]{3,}", ln.lower()))), len(lines), ln))
+            # the lines that share the most words with the question, in page order
+            best = sorted(sorted(lines, key=lambda x: (-x[0], x[1]))[:8], key=lambda x: x[1])
+            facts = " / ".join(x[2] for x in best)[:700]
+            if not facts:
+                return None
+            self._note("read", r["url"], r.get("title", ""))
+            return {"site": (urlparse(r["url"]).hostname or "").removeprefix("www."), "figures": facts}
+
+        ex = cf.ThreadPoolExecutor(len(cands))
+        try:
+            futs = [ex.submit(one, r) for r in cands]
+            done, _ = cf.wait(futs, timeout=budget_s)
+            return [f.result() for f in futs if f in done and not f.exception() and f.result()]
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
 
     def open_url(self, url: str) -> dict:
         if not re.match(r"^https?://", url or ""):

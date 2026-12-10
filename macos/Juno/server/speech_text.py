@@ -263,3 +263,24 @@ def gate(pieces, need_s: float, rate: int):
             pending = []
     if pending:
         yield np.concatenate(pending)
+
+
+# v0.10.3: the end-of-speech wait adapts to what was said. After 0.2 s of quiet the turn so far is transcribed
+# (on the GPU thread, ~0.25 s); a finished-sounding request ends the turn when that is done (0.35 s at the earliest), a trailing "um", "and", "so" or a
+# bare "Hey Juno" waits longer (EOS_HESITANT_MS) for the rest.
+EOS_EARLY_MS = 200       # start transcribing after this much quiet
+EOS_MIN_MS = 350         # and end a finished-sounding turn no sooner than this
+EOS_HESITANT_MS = 1000
+_HESITANT_END = re.compile(
+    r"(\b(um+|uh+|er+|erm|hmm+|mm+|ah|like|so|and|but|or|because|cause|then|to|the|a|an|my|your|of|with|for|if|"
+    r"that|which|is|was|are|about|maybe|well|also|plus|in|on|at|from|into|what|how|when|where|who|can|could|"
+    r"would|should|i|i'm|we|let's|please|just)|[,\-–—]|\.\.\.|…)\W*$", re.I)
+_NAME_ONLY = re.compile(r"^\W*((hey|hi|hello|ok|okay|so|um+|uh+)\W+)*(juno|aria)?\W*$", re.I)
+
+
+def sounds_unfinished(text: str) -> bool:
+    """True when a turn transcribed after a short pause probably isn't over yet ('Remind me to, um')."""
+    t = (text or "").strip()
+    if not t:
+        return True
+    return bool(_NAME_ONLY.match(t) or _HESITANT_END.search(t))
