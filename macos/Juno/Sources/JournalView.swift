@@ -7,11 +7,13 @@ struct JournalView: View {
     @State private var days: [URL] = []
     @State private var selected: URL?
     @State private var text = ""
+    @ObservedObject private var sizes = PaneSizes.shared
 
     static var root: URL { Vault.url.appendingPathComponent("Journal", isDirectory: true) }
 
     var body: some View {
-        HSplitView {
+        // v0.10.4: the day list is dragged wider or narrower from its edge, and remembered.
+        HStack(spacing: 0) {
             List(selection: $selected) {
                 if days.isEmpty {
                     Text("Your journal starts with today's first conversation.").foregroundStyle(.secondary)
@@ -20,7 +22,10 @@ struct JournalView: View {
                     Text(Self.title(u)).tag(u)
                 }
             }
-            .frame(minWidth: 170, idealWidth: 200, maxWidth: 260)
+            .frame(width: sizes.width(.journalList))
+            PaneDivider(direction: .columns, current: { sizes.width(.journalList) },
+                        update: { sizes.setWidth(.journalList, $0) }, onEnd: sizes.save,
+                        onDoubleClick: { sizes.resetWidth(.journalList) })
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let u = selected {

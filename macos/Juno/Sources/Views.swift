@@ -33,18 +33,21 @@ struct ContentView: View {
     @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var ui: UIState
     @ObservedObject private var layout = PanelLayout.shared
-
-    /// Both side columns share one width, so with both open the voice line sits in the window's middle.
-    static let sideWidth: CGFloat = 232
+    @ObservedObject private var sizes = PaneSizes.shared
 
     /// The right column: on Talk when it's shown (toolbar button), and on every page while it holds the sections.
     private var rightVisible: Bool { (ui.tab == .talk && prefs.showThinking) || layout.side(of: .sections) == .right }
 
     var body: some View {
+        GeometryReader { g in
+        let cols = sizes.columnWidths(total: Double(g.size.width), rightShown: rightVisible)
         HStack(spacing: 0) {
             // v0.9: panels on both sides; only the voice line in the middle stays put.
-            PanelColumn(side: .left).frame(width: ContentView.sideWidth)
-                .overlay(alignment: .trailing) { Rectangle().fill(Mono.line).frame(width: 1) }
+            // v0.10.4: both columns resize from the thin line on their inner edge; the middle takes the rest.
+            PanelColumn(side: .left).frame(width: cols.left)
+            PaneDivider(direction: .columns, sign: 1, current: { cols.left }, update: { v in
+                sizes.setWidth(.left, min(v, Double(g.size.width) - cols.right - PaneSizes.middleMin))
+            }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.left) })
             Group {
                 switch ui.tab {
                 case .talk: talkView
@@ -60,10 +63,15 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if rightVisible {
-                PanelColumn(side: .right).frame(width: ContentView.sideWidth)
-                    .overlay(alignment: .leading) { Rectangle().fill(Mono.line).frame(width: 1) }
-                    .transition(.move(edge: .trailing))
+                Group {
+                    PaneDivider(direction: .columns, sign: -1, current: { cols.right }, update: { v in
+                        sizes.setWidth(.right, min(v, Double(g.size.width) - cols.left - PaneSizes.middleMin))
+                    }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.right) })
+                    PanelColumn(side: .right).frame(width: cols.right)
+                }
+                .transition(.move(edge: .trailing))
             }
+        }
         }
         .animation(.snappy(duration: 0.25), value: rightVisible)
         .ignoresSafeArea(.container, edges: .top)

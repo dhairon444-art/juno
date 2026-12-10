@@ -95,7 +95,11 @@ final class PanelLayout: ObservableObject {
         set(l)
     }
 
-    func reset() { set(Self.standard) }
+    /// The standard panels, places and sizes (v0.10.4: column widths and panel heights too).
+    func reset() {
+        set(Self.standard)
+        Task { @MainActor in PaneSizes.shared.reset() }
+    }
 
     /// Is this panel on screen and open (for things that show elsewhere when it isn't, like the "Needs you" cards)?
     func showing(_ id: PanelID, rightVisible: Bool) -> Bool {
@@ -192,17 +196,29 @@ struct PanelCard: View {
     @ObservedObject private var layout = PanelLayout.shared
     @EnvironmentObject var web: WebController
     @ObservedObject private var store = AssistantStore.shared
+    @ObservedObject private var sizes = PaneSizes.shared
     @State private var hover = false
     @State private var targeted = false
+    /// The body's natural height, where a drag starts from when no height is set yet.
+    @State private var natural: Double = 80
 
     var body: some View {
         let folded = layout.isFolded(id)
         VStack(alignment: .leading, spacing: 0) {
             header(folded: folded)
             if !folded {
-                PanelContent(id: id)
-                    .padding(.horizontal, id == .sections ? 2 : 10).padding(.bottom, 10)
+                panelBody
                     .transition(.opacity)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            // v0.10.4: drag the bottom edge to make the panel taller or shorter; double-click for its natural height.
+            if !folded {
+                PaneDivider(direction: .rows, sign: 1, current: { sizes.height(id) ?? natural },
+                            update: { sizes.setHeight(id, $0) }, onEnd: sizes.save,
+                            onDoubleClick: { sizes.setHeight(id, nil); sizes.save() }, line: false)
+                    .padding(.horizontal, 9)
+                    .padding(.bottom, 4)   // the whole grip inside the card: the next card covers the gap below it
             }
         }
         .background(RoundedRectangle(cornerRadius: 9).fill(Mono.bg))
@@ -219,6 +235,23 @@ struct PanelCard: View {
         } isTargeted: { targeted = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(id.title + " panel")
+    }
+
+    @ViewBuilder private var panelBody: some View {
+        let content = PanelContent(id: id)
+            .padding(.horizontal, id == .sections ? 2 : 10).padding(.bottom, 10)
+        if let h = sizes.height(id) {
+            ScrollView { content }
+                .frame(height: h)
+                .clipped()
+        } else {
+            content
+                .background(GeometryReader { g in
+                    Color.clear
+                        .onAppear { natural = Double(g.size.height) }
+                        .onChange(of: g.size.height) { _, v in natural = Double(v) }
+                })
+        }
     }
 
     private func header(folded: Bool) -> some View {

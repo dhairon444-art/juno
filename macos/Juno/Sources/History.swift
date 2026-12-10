@@ -108,6 +108,7 @@ final class HistoryStore: ObservableObject {
 struct HistoryView: View {
     @EnvironmentObject var model: ModelProcess
     @ObservedObject private var store = HistoryStore.shared
+    @ObservedObject private var sizes = PaneSizes.shared
     @AppStorage("junoHistoryLayout") private var layout = "list"
     @State private var selection: URL?
     @State private var query = ""
@@ -163,7 +164,10 @@ struct HistoryView: View {
     private var filtersActive: Bool { range != "all" || personality != "any" || !flags.isEmpty || lengthFilter != "any" || day != nil }
 
     var body: some View {
-        HSplitView {
+        // v0.10.4: the list's width is dragged from its edge and remembered; the detail keeps at least 340 pt.
+        GeometryReader { g in
+        let listW = max(240, min(sizes.width(.historyList), Double(g.size.width) - 340))
+        HStack(spacing: 0) {
             VStack(spacing: 0) {
                 StatsHeader(entries: store.entries)
                 toolbar
@@ -195,7 +199,10 @@ struct HistoryView: View {
                     }
                 }
             }
-            .frame(minWidth: 300, idealWidth: 380, maxWidth: 560)
+            .frame(width: listW)
+            PaneDivider(direction: .columns, current: { listW }, update: { v in
+                sizes.setWidth(.historyList, min(v, Double(g.size.width) - 340))
+            }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.historyList) })
             Group {
                 if let id = selection, let e = store.entries.first(where: { $0.id == id }) {
                     HistoryDetail(entry: e, query: query) { selection = nil }
@@ -204,8 +211,9 @@ struct HistoryView: View {
                                            description: Text("Each conversation is also a note in your Obsidian vault."))
                 }
             }
-            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .surface(.background)
+        }
         }
         .onAppear {
             store.reload()

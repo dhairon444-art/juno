@@ -340,6 +340,7 @@ struct CalendarView: View {
     @State private var month = Calendar.current.dateInterval(of: .month, for: Date())!.start
     @AppStorage("junoCal.listsMode") private var listsMode = false
     @State private var showSettings = false
+    @ObservedObject private var sizes = PaneSizes.shared
     @State private var drawer: Drawer?
     @State private var newFocus = false
     @FocusState private var focused: Bool
@@ -350,14 +351,17 @@ struct CalendarView: View {
     var body: some View {
         // The day column gives way first when the window is narrow (side panels open): the month or lists side
         // needs ~400 pt for its toolbar, and an overflowing row would push the whole window sideways.
+        // v0.10.4: the day column's width is dragged from its edge and remembered; it still gives way when narrow.
         GeometryReader { g in
-            let dayW = min(300, g.size.width - 400)
+            let dayW = min(sizes.width(.calendarDay), Double(g.size.width) - 400)
             HStack(spacing: 0) {
                 if dayW >= 220 {
                     DayColumn(day: $selected, drawer: $drawer, newFocus: $newFocus)
                         .frame(width: dayW)
                         .background(Mono.surface)
-                        .overlay(alignment: .trailing) { Rectangle().fill(Mono.line).frame(width: 1) }
+                    PaneDivider(direction: .columns, current: { dayW }, update: { v in
+                        sizes.setWidth(.calendarDay, min(v, Double(g.size.width) - 400))
+                    }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.calendarDay) })
                 }
                 main
             }
@@ -409,7 +413,12 @@ struct CalendarView: View {
         .overlay(alignment: .leading) {
             if let d = drawer {
                 DayDrawer(kind: d, day: selected) { withAnimation(.snappy) { drawer = nil } }
-                    .frame(width: 320)
+                    .frame(width: sizes.width(.calendarDrawer))
+                    .overlay(alignment: .trailing) {
+                        PaneDivider(direction: .columns, current: { sizes.width(.calendarDrawer) },
+                                    update: { sizes.setWidth(.calendarDrawer, $0) }, onEnd: sizes.save,
+                                    onDoubleClick: { sizes.resetWidth(.calendarDrawer) }, line: false)
+                    }
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
