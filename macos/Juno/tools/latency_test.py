@@ -81,12 +81,17 @@ def main() -> None:
     ap.add_argument("--resources", required=True)
     ap.add_argument("--python", default=str(Path.home() / "Library/Application Support/Juno/venv-smart/bin/python"))
     ap.add_argument("--thinker", default="mlx-community/Qwen3.5-9B-4bit")
+    ap.add_argument("--talker", default="mlx-community/gemma-4-e4b-it-4bit")
+    ap.add_argument("--voice", default="breeze:female")
     ap.add_argument("--no-thinker-turns", action="store_true")
     ap.add_argument("--only", default="", help="comma list of kinds to run (chat,long,tool,web)")
     ap.add_argument("--label", default="run")
     ap.add_argument("--out", default="")
     ap.add_argument("--max-wait", type=float, default=150.0)
     ap.add_argument("--extra", default="", help="extra engine arguments")
+    ap.add_argument("--pause", type=float, default=-1.0,
+                    help="v0.12.2: wait until the simulated speaker has played everything, plus this many seconds, "
+                         "before the next turn (a listener who hears the reply out); default: 2 s after the reply is made")
     a = ap.parse_args()
 
     scratch = Path(tempfile.mkdtemp(prefix="juno-lat-"))
@@ -95,7 +100,7 @@ def main() -> None:
     env = dict(os.environ, JUNO_SUPPORT_DIR=str(scratch / "support"), HF_HUB_OFFLINE="1", PYTHONUNBUFFERED="1")
     cmd = [a.python, "-u", "-s", str(Path(a.server) / "juno_server.py"), "--vault", str(scratch / "vault"),
            "--ui-dir", str(Path(a.resources) / "ui"), "--parent-pid", str(os.getpid()),
-           "--llm", "mlx-community/gemma-4-e4b-it-4bit", "--voice", "breeze:female", "--text-prompt", "",
+           "--llm", a.talker, "--voice", a.voice, "--text-prompt", "",
            "--name", "Juno"] + (["--thinker", a.thinker] if a.thinker else []) + a.extra.split()
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             env=env, cwd=a.server)
@@ -170,7 +175,7 @@ async def drive(port: int, lines: list, turns: list, pcm: dict, a) -> list[dict]
     import aiohttp
     rng = np.random.default_rng(1)
     async with aiohttp.ClientSession() as http:
-        async with http.ws_connect(f"http://127.0.0.1:{port}/api/chat?voice=breeze:female", max_msg_size=0) as ws:
+        async with http.ws_connect(f"http://127.0.0.1:{port}/api/chat?voice={a.voice}", max_msg_size=0) as ws:
             st = {"s": "", "audio": [], "events": [], "said": []}
             mic: list[np.ndarray] = []          # speech waiting to go out; noise otherwise
 
@@ -272,7 +277,10 @@ async def drive(port: int, lines: list, turns: list, pcm: dict, a) -> list[dict]
                 print(f"{kind:13s} first {row['first_audio_s']}s answer {answer}s max_gap {row['max_gap_s']}s "
                       f"(>0.5: {row['gaps_over_half']}) audio {row['audio_s']}s rtf {row['rtf']} total {row['total_s']}s "
                       f"| {row['said'][:90]}", flush=True)
-                await asyncio.sleep(2.0)
+                if a.pause >= 0 and clock is not None:
+                    await asyncio.sleep(max(0.0, clock - time.monotonic()) + a.pause)
+                else:
+                    await asyncio.sleep(2.0)
             for t in tasks:
                 t.cancel()
             return rows

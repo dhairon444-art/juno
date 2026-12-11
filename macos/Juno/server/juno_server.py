@@ -1150,33 +1150,46 @@ def main() -> None:
             thinker_ctl["last"] = time.monotonic()
             thinker_ctl["wake_s"] = time.time() - t_
             emit("STATUS", f"Thinker woke in the background in {time.time() - t_:.1f}s")
+            if thinker_ctl.get("after_wake"):
+                thinker_ctl["after_wake"]()   # v0.12.2: then read the conversation so far (when quiet)
         idle_jobs.append(("wake", steps()))
         gpu_jobs.put(lambda: None)
 
-    def prefill_later(b: dict, toks: list) -> None:
+    def prefill_later(b: dict, toks: list, quiet=None, chunk: int = 256, note: str = "thinker cache warm again",
+                      front: bool = False) -> None:
         """Read the rest of a prompt into this brain's cache in the background (256-token idle steps), so the
-        next thinker turn finds it warm."""
+        next thinker turn finds it warm. quiet: a step runs only while it says so; front: ahead of other idle jobs,
+        which are stepped in order (a topic map update waiting for silence would hold it back) (v0.12.2)."""
         def steps():
             from mlx_lm.models.cache import can_trim_prompt_cache
+            t_ = time.monotonic()
+            n_ = len(toks) - _common(b["tokens"], toks)
             while True:
+                if brains["thinker"] is not b:
+                    return   # unloaded or replaced meanwhile
+                if quiet is not None and not quiet():
+                    yield
+                    continue
                 c_ = _common(b["tokens"], toks)
                 if c_ >= len(toks):
                     if not can_trim_prompt_cache(b["cache"]) and b.get("sys_tokens"):
                         keep_ = [x_ for x_ in b.get("snaps", []) if b["tokens"][:len(x_[0])] == x_[0]]
                         base_ = [x_ for x_ in keep_ if len(x_[0]) <= len(b["sys_tokens"])][-2:]
                         b["snaps"] = base_ + [(list(b["tokens"]), cache_snapshot(b["cache"]))]
-                    emit("STATUS", f"thinker cache warm again ({len(toks)} tokens)")
+                    emit("STATUS", f"{note} ({len(toks)} tokens, {n_} read in {time.monotonic() - t_:.1f}s)")
                     return
                 if len(b["tokens"]) > c_:
                     c_ = brain_reset_to(b, c_)
-                end_ = min(len(toks), c_ + 256)
+                end_ = min(len(toks), c_ + chunk)
                 b["lm"](mx.array([toks[c_:end_]]), cache=b["cache"])
                 eval_cache(b["cache"])
                 b["tokens"] = toks[:end_]
                 yield
         idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] is not b]
-        idle_jobs.append((b, steps()))
+        gen_ = steps()
+        idle_jobs.insert(0 if front else len(idle_jobs), (b, gen_))
         gpu_jobs.put(lambda: None)
+        return gen_
 
     def eval_cache(cache) -> None:
         arrs_ = []
@@ -1444,6 +1457,32 @@ def main() -> None:
         def topic_quiet() -> bool:
             """Juno silent and you not speaking: only then does the map update take a GPU step."""
             return not (st["busy"] or time.monotonic() < st["play_until"] + 0.3 or turn["speaking"] or utter)
+
+        def thinker_catch_up() -> None:
+            """v0.12.2: read the conversation so far into the resident thinker's cache in the background, after every
+            turn. Before, the thinker caught up only when a thinker turn began: after a few talker turns it had ~2,500
+            tokens to read first (~9 s on Qwen3 8B, the longest silence in thinker replies). It runs in 128-token
+            steps, only while Juno is silent and you are not speaking (as the topic map: run during a reply or while
+            you talk, the steps slowed the voice and held up the end of your turn, measured 12 Dec), ahead of the map
+            update in the idle queue. A typed turn that arrives waits at most one step."""
+            b_ = brains["thinker"]
+            # A newer turn replaces an unfinished catch-up, never a prime of the system prompt (that one saves to disk).
+            if b_ is None or args.chat or st["closed"] or env("THINKER_CATCH_UP") == "0" \
+                    or any(j_[0] is b_ and j_[1] is not thinker_ctl.get("catch_up") for j_ in idle_jobs):
+                return
+            try:
+                msgs_, tools_ = brain_messages(b_, messages)
+                toks_ = list(b_["tok"].apply_chat_template(msgs_, tools=tools_, add_generation_prompt=False,
+                                                           tokenize=True))
+            except Exception as exc:
+                emit("ERROR", f"thinker catch-up skipped: {exc!r}")
+                return
+            if len(toks_) - _common(b_["tokens"], toks_) < 32:
+                return
+            thinker_ctl["catch_up"] = prefill_later(b_, toks_, quiet=topic_quiet, chunk=128,
+                          note="thinker caught up with the conversation", front=True)
+
+        thinker_ctl["after_wake"] = thinker_catch_up
 
         def topic_later() -> None:
             """Queue the map update as an idle job (GPU thread). A newer turn replaces an unfinished update and
@@ -3218,6 +3257,7 @@ def main() -> None:
                     st["busy"] = False
                     if not st["closed"]:
                         set_state("listening")
+                        thinker_catch_up()   # first in the idle queue: a turn waiting for the thinker matters more than the map
                         if topics_on["pending"]:
                             topic_later()
 

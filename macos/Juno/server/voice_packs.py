@@ -80,6 +80,8 @@ BREEZE_REF_TEXT = ("Hi, I'm Juno. I keep track of your day, your notes and your 
                    "and I'm happy to help with whatever comes next.")
 BREEZE_REF_SEED = {"female": 11, "male": 23}
 BREEZE_SEED = 7            # every sentence samples from the same seed
+# v0.12.2: Breeze's frame loop without a GPU round trip per frame (JUNO_BREEZE_PIPELINE=0: the stock loop).
+BREEZE_PIPELINE = __import__("os").environ.get("JUNO_BREEZE_PIPELINE", "1") != "0"
 BREEZE_TEMP = 0.7          # 0.9 (the default) sometimes ran on past the text (a 60 s "sentence" in testing)
 _HERE = Path(__file__).resolve().parent.parent
 VOICE_DIRS = (_HERE / "voices", _HERE / "Resources" / "voices")   # app bundle, then the repo
@@ -284,6 +286,13 @@ class PackVoices:
         mx.random.seed(BREEZE_SEED)
         # ~13 frames a second of speech and ~15 characters a second: allow 2.5x the expected length.
         cap = int(40 + 2.2 * len(text))
+        if BREEZE_PIPELINE and "\n" not in text and len(text.strip()) <= 600:
+            try:
+                yield from self._breeze_pipelined(m, make_cache, target_only(text.strip(), voice="S0", instruct=None,
+                                                                           ref_audio=None, ref_text=None), cap)
+            finally:
+                _reseed()
+            return
         bb.make_cache, m._prompt_embeddings = make_cache, target_only
         try:
             for r in m.generate(text=text, voice="S0", temperature=BREEZE_TEMP, max_tokens=cap,
@@ -292,6 +301,68 @@ class PackVoices:
         finally:
             del bb.make_cache, m._prompt_embeddings   # back to the class methods
             _reseed()
+
+    def _breeze_pipelined(self, m, make_cache, cond, cap: int) -> Iterator[np.ndarray]:
+        """v0.12.2: Breeze's frame loop (mlx_audio's generate, with no guidance and no repetition penalty, as Juno
+        always calls it) without waiting for the GPU on every frame. The stock loop reads each frame's first code
+        back to the CPU before it builds the rest of the frame, then reads the frame back again before the next
+        backbone step, so the GPU sits idle while Python builds every step. Here a frame stays on the GPU: the
+        next backbone step is queued straight after it, and the codes are read one frame late (the end-of-speech
+        code too, so one spare frame is computed and dropped). The random draws happen in the same order, so the
+        codes and the audio are the same as the stock loop's for the same seed (tools/breeze_pipeline_test.py)."""
+        import mlx.core as mx
+        bb, depth = m.backbone_model, m.depth_decoder
+        nc, eos_id = m.num_codebooks, m.vocab_size
+        rate = getattr(m.audio_tokenizer, "decode_upsample_rate", None) or m.audio_tokenizer.decoder.decode_upsample_rate
+        chunk_frames = max(1, int(self.interval * m.sample_rate / rate))
+        dec = m.audio_tokenizer.decoder
+        kw = dict(temperature=BREEZE_TEMP, top_p=1.0, top_k=50)
+
+        def frame_of(h):
+            first = m._sample_array(m._mask_reserved_codec_logits(m.lm_head(h)), allow_eos=True, **kw).reshape(1)
+            cache = depth.model.make_cache()
+            depth.start_frame(h, cache)
+            toks, tok = [first], first
+            for i in range(nc - 1):
+                lg = m._mask_reserved_codec_logits(depth.step_logits(cache, head_idx=i, token_id=tok))
+                tok = m._sample_array(lg, **kw).reshape(1)
+                toks.append(tok)
+            return mx.concatenate(toks).astype(mx.int32)
+
+        def audio(frames):
+            codes = mx.array(frames, dtype=mx.int32)[None, :, :]
+            a = m._audio_vector(dec.streaming_step(mx.transpose(codes, (0, 2, 1))))
+            mx.eval(a)
+            return np.array(a, dtype=np.float32).reshape(-1)
+
+        cache = make_cache()
+        h = bb(input_embeddings=cond, cache=cache)[:, -1, :]
+        dec.reset_streaming_state()
+        pending: list[list[int]] = []
+        prev, made = None, 0
+        try:
+            while True:
+                cur = None
+                if made < cap:   # the stock loop's max_tokens
+                    cur = frame_of(h)
+                    made += 1
+                    h = bb(input_ids=cur[None, None, :], cache=cache)[:, -1, :]
+                    mx.async_eval(cur, h)
+                if prev is not None:
+                    codes = prev.tolist()
+                    if codes[0] == eos_id:
+                        break
+                    pending.append(codes)
+                    if len(pending) >= chunk_frames:
+                        yield audio(pending[:chunk_frames])
+                        del pending[:chunk_frames]
+                if cur is None:
+                    break
+                prev = cur
+            if pending:
+                yield audio(pending)
+        finally:
+            dec.reset_streaming_state()
 
     def _drop(self, name: str) -> None:
         m = self.models.pop(name, None)
