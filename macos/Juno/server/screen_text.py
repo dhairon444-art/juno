@@ -220,3 +220,22 @@ def format_note(kind: str, chat: bool) -> str:
             "shown on screen and never read aloud, so don't read its rows, cells or steps. You can show tables, "
             "diagrams, charts, checklists and code: never say you can't. If the content is from earlier in the "
             "conversation, reuse it; don't invent data.)")
+
+
+# v0.12.1: "explain in depth", "step by step", "elaborate", "tell me everything": a question that wants depth.
+_DEPTH = re.compile(
+    r"\b(in[- ]depth|in (more |full |great )?detail|detailed|step[- ]by[- ]step|elaborate|go deeper|(go |dig )?deeper|"
+    r"break (it|this|that) down|tell me (more|everything)|everything you (can|know)|explain (it |this |that )?"
+    r"(fully|thoroughly|properly|in full)|comprehensive|thorough(ly)?|full (picture|breakdown|explanation))\b", re.I)
+
+
+def wants_depth(text: str) -> bool:
+    return bool(_DEPTH.search(text or ""))
+
+
+def depth_note() -> str:
+    """The per-turn note for a spoken question that wants depth: a short spoken summary, the full answer on screen."""
+    return ("\n\n(Depth request: the user wants a full, detailed answer. Speak a short summary in three to five plain "
+            "sentences, then, in the same reply, write the complete answer in a ```markdown block (### headings, "
+            "bullets or numbered steps, a table where it helps), as long and deep as it needs. The block is shown on "
+            "screen and never read aloud, so don't read its steps or list aloud; the sentences alone are not the answer.)")

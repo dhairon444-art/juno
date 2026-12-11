@@ -33,6 +33,13 @@ TURNS_OWNER = [
     ("Explain in depth how the 2008 financial crisis happened, step by step.", None),
 ]
 
+TURNS_DEPTH = [
+    ("Explain in depth how the 2008 financial crisis happened, step by step.", "markdown"),
+    ("Can you elaborate more on what the 12th house means in Vedic astrology?", "markdown"),
+    ("Can you put that in a table?", "table"),
+    ("What's the capital of France?", None),
+]
+
 TURNS = [
     ("Put Mercury, Venus, Earth and Mars in a table with their distance from the Sun and number of moons.", "table"),
     ("What are the three primary colours and the three secondary colours?", None),
@@ -121,7 +128,7 @@ async def drive(port: int, lines: list, a) -> list:
             task = asyncio.create_task(pump())
             await asyncio.sleep(8)
             out = []
-            for prompt, want in (TURNS_OWNER if a.owner else TURNS):
+            for prompt, want in (TURNS_DEPTH if os.environ.get("DEPTH") else TURNS_OWNER if a.owner else TURNS):
                 n0 = len(lines)
                 state["said"].clear()
                 state["events"].clear()

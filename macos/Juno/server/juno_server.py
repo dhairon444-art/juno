@@ -52,7 +52,7 @@ from web_tools import Connectivity, WebSession, has_figures
 from vision import Vision
 from research import Researcher, search as web_search_backend
 from vad import FRAME, TurnDetector, use_silero
-from screen_text import ScreenSplitter, format_note, has_format, says_shown, show_nudge, wants_format
+from screen_text import ScreenSplitter, depth_note, format_note, has_format, says_shown, show_nudge, wants_depth, wants_format
 from speech_text import EOS_EARLY_MS, EOS_HESITANT_MS, EOS_MIN_MS, Pacer, gate, paced as _paced, sounds_unfinished, speakable
 import assistant as asst
 # Things worth capturing (only then the extraction step runs; plain chat costs nothing extra).
@@ -2773,6 +2773,13 @@ def main() -> None:
                     extra_ctx += format_note(st["want_format"], bool(args.chat))
                     trace("route", f"You asked for a {st['want_format']}: shown on screen")
                     emit("FORMAT", f"asked for a {st['want_format']}: {text[:100]!r}")
+                elif not internal and not args.chat and not text.startswith("(") and wants_depth(text):
+                    # v0.12.1: depth in voice: a short spoken summary and the full answer on screen (the small talker
+                    # otherwise reads a long numbered list aloud, and nothing is shown).
+                    extra_ctx += depth_note()
+                    st["want_depth"] = True
+                    trace("route", "You asked for depth: a short spoken summary, the full answer on screen")
+                    emit("FORMAT", f"asked for depth: {text[:100]!r}")
                 if not internal and "?" not in text and len(text.split()) <= 25 and feeling_in(text):
                     # Just sharing a feeling: no lookups, no facts; a short, warm reply in its own words.
                     extra_ctx += ("\n\n(They're telling you how they feel. Reply warmly in one or two sentences, "
