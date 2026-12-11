@@ -9,11 +9,11 @@ import UniformTypeIdentifiers
 enum PanelSide: String, Codable { case left, right }
 
 enum PanelID: String, CaseIterable, Codable, Identifiable {
-    case sections, working, done, needs, day, calendar, habits, journal, sources, ram, thinking
+    case sections, working, done, needs, day, calendar, habits, journal, sources, ram, thinking, topics
     var id: String { rawValue }
     /// v0.11: "Working on", "Needs you" and "Done" became one Tasks panel (it keeps the "working" key, so saved
     /// layouts keep its place); the old two still decode from saved layouts but are folded into it.
-    static var allCases: [PanelID] { [.sections, .working, .day, .calendar, .habits, .journal, .sources, .ram, .thinking] }
+    static var allCases: [PanelID] { [.sections, .working, .topics, .day, .calendar, .habits, .journal, .sources, .ram, .thinking] }
     var title: String {
         switch self {
         case .sections: return "Sections"
@@ -27,6 +27,7 @@ enum PanelID: String, CaseIterable, Codable, Identifiable {
         case .sources: return "Sources"
         case .ram: return "Memory"
         case .thinking: return "Thinking log"
+        case .topics: return "Topic map"
         }
     }
 }
@@ -40,7 +41,7 @@ final class PanelLayout: ObservableObject {
         var right: [PanelID]
         var folded: [PanelID]
     }
-    static let standard = Layout(left: [.sections, .ram], right: [.working, .day], folded: [])
+    static let standard = Layout(left: [.sections, .ram], right: [.working, .topics, .day], folded: [])
 
     @Published private(set) var layout: Layout
 
@@ -61,6 +62,14 @@ final class PanelLayout: ObservableObject {
         l.folded.removeAll { $0 == .needs || $0 == .done }
         l.left = l.left.filter { seen.insert($0).inserted }
         l.right = l.right.filter { seen.insert($0).inserted }
+        // v0.12: the Topic map arrives once on the right, under Tasks (after that it's yours to move or remove).
+        if !UserDefaults.standard.bool(forKey: "junoTopicMapAdded.v1") {
+            UserDefaults.standard.set(true, forKey: "junoTopicMapAdded.v1")
+            if !l.left.contains(.topics) && !l.right.contains(.topics) {
+                if let i = l.right.firstIndex(of: .working) { l.right.insert(.topics, at: i + 1) } else { l.right.insert(.topics, at: 0) }
+                if let d = try? JSONEncoder().encode(l) { UserDefaults.standard.set(d, forKey: Self.key) }
+            }
+        }
         layout = l
     }
 
@@ -250,6 +259,17 @@ struct PanelCard: View {
     }
 
     @ViewBuilder private var panelBody: some View {
+        if id == .topics {
+            // v0.12: the map fills the panel's height (its own web view and list scroll inside).
+            TopicMapPanel(height: sizes.height(id) ?? 380)
+                .padding(.horizontal, 10).padding(.bottom, 10)
+                .onAppear { natural = 390 }
+        } else {
+            plainBody
+        }
+    }
+
+    @ViewBuilder private var plainBody: some View {
         let content = PanelContent(id: id)
             .padding(.horizontal, id == .sections ? 2 : 10).padding(.bottom, 10)
         if let h = sizes.height(id) {
@@ -359,6 +379,7 @@ struct PanelContent: View {
             case .sources: SourcesList()
             case .ram: RAMMeter(label: false)
             case .thinking: ThinkingLog()
+            case .topics: EmptyView()   // drawn by PanelCard (TopicMapPanel)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

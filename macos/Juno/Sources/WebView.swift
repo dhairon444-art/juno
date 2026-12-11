@@ -709,6 +709,8 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             }
         case "heading":
             if let t = e["text"] as? String, !t.isEmpty { heading = t }
+        case "topicmap":
+            TopicMapStore.shared.apply(e)   // v0.12
         case "sources":
             let items = (e["items"] as? [[String: Any]] ?? []).compactMap { d -> Source? in
                 guard let u = URL(string: d["url"] as? String ?? ""), u.scheme?.hasPrefix("http") == true else { return nil }
@@ -964,6 +966,14 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         }
         switch name {
         case "listening": state = .listening; turns = [you1, aria1]; micLevel = 0.05
+        case "topics":
+            // v0.12: a talk with its topic map (the map comes from -JunoDemoTopics, written by the engine's code).
+            state = .listening
+            turns = [Turn(speaker: .you, text: "Should I base myself in Tokyo or Kyoto?"),
+                     Turn(speaker: .juno, text: "Tokyo is the big city with more hotels and nightlife; Kyoto is temples and a slower pace, and books up fast in April."),
+                     Turn(speaker: .you, text: "Let's split it: week one Tokyo, week two Kyoto."),
+                     Turn(speaker: .juno, text: "Good plan. Week one in Tokyo, then the train to Kyoto for week two. Nara is an easy day trip from Kyoto, and Hakone fits between them.")]
+            TopicMapStore.shared.loadDemo()
         case "hearing": state = .hearing; turns = [you1, aria1, Turn(speaker: .you, text: "Okay, and what about the pyramids")]; micLevel = 0.18
         case "thinking":
             state = .thinking; turns = [you1]

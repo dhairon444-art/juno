@@ -273,6 +273,7 @@ class SessionRecorder:
         self.watched: list[tuple] = []   # (app, window) seen by Live Screen; only these names are kept
         self.research: list[dict] = []   # research briefs (question, sources with quotes)
         self.thinking: list[tuple] = []  # (time, kind, text): the whole thinking trace, folded in the note
+        self.topic_map = None            # v0.12: the talk's topic map (topic_map.TopicMap), saved above the transcript
         self.last_mono: dict[str, float] = {}
         self.lock = threading.Lock()
         self.finished = False
@@ -380,6 +381,7 @@ class SessionRecorder:
             "",
             "> " + self.persona.replace("\n", "\n> "),
             "",
+            *self._topic_lines(),
             "## Transcript",
             "",
             *note,
@@ -449,6 +451,13 @@ class SessionRecorder:
             body.append("")
         return "\n".join(fm + body)
 
+    def _topic_lines(self) -> list[str]:
+        try:
+            sec = self.topic_map.note_section() if self.topic_map is not None else ""
+        except Exception:
+            sec = ""
+        return sec.splitlines() if sec else []
+
     def save(self, final: bool = False) -> None:
         text = self.render(final)
         if self.prior is not None:
@@ -459,6 +468,11 @@ class SessionRecorder:
             last = max((i for i, l in enumerate(lines) if re.match(r"^\*\*\[\d+:\d\d\] ", l)), default=len(lines) - 1)
             marker = f"*Continued {self.resumed_at:%a %d %b %Y, %H:%M}*"
             text = "\n".join(lines[:last + 1] + ["", marker, ""] + [l + "\n" for l in new] + lines[last + 1:]) + "\n"
+            # v0.12: the continued talk's topic map replaces the old one (the only part of the note rewritten).
+            topic_ = "\n".join(self._topic_lines())
+            if topic_:
+                from topic_map import replace_note_section
+                text = replace_note_section(text, topic_ + "\n")
         tmp = self.path.with_name("." + self.path.name + ".tmp")
         tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, self.path)

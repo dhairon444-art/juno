@@ -201,7 +201,7 @@ final class Prefs: ObservableObject {
          "think": thinkFirst, "web": factCheck, "showThinking": showThinking,
          "noise": noiseMode, "factcheck": factCheckPolicy, "maxtabs": maxTabs, "orch": orchestrator,
          "specialists": "", "confirmtabs": confirmTabs, "sens": (interruptSensitivity * 100).rounded() / 100,
-         "temperature": 0.7]
+         "temperature": 0.7, "topics": TopicMapStore.panelShowing]
     }
     /// Changes whenever engineConfig would change (for onChange).
     var engineConfigKey: String {

@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juno Topic Map Options</title>
+<style>
+:root{
+  --bg:#0A0A0A; --surface:#121212; --raised:#1A1A1A; --line:#262626; --text:#EDEDED;
+  --muted:#8A8A8A; --faint:#5A5A5A; --sel:#232323; --hover:#1C1C1C; --you:#1F1F1F;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#FAFAFA; --surface:#FFFFFF; --raised:#F2F2F2; --line:#E4E4E4; --text:#111111;
+    --muted:#6B6B6B; --faint:#A3A3A3; --sel:#E9E9E9; --hover:#EFEFEF; --you:#ECECEC;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#FAFAFA; --surface:#FFFFFF; --raised:#F2F2F2; --line:#E4E4E4; --text:#111111;
+  --muted:#6B6B6B; --faint:#A3A3A3; --sel:#E9E9E9; --hover:#EFEFEF; --you:#ECECEC;
+}
+:root[data-theme="dark"]{
+  --bg:#0A0A0A; --surface:#121212; --raised:#1A1A1A; --line:#262626; --text:#EDEDED;
+  --muted:#8A8A8A; --faint:#5A5A5A; --sel:#232323; --hover:#1C1C1C; --you:#1F1F1F;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased;padding:24px 16px 48px}
+main{max-width:1180px;margin:0 auto}
+h1{font-size:20px;margin:0 0 4px}
+h2{font-size:15px;margin:40px 0 2px}
+h3{font-size:13px;margin:0 0 6px}
+p.lead{color:var(--muted);margin:0 0 8px;max-width:800px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);border-radius:7px;padding:4px 10px;font-size:11.5px;color:var(--muted);background:none;cursor:pointer;font:inherit}
+.chip:hover{color:var(--text);background:var(--hover)}
+.chip.on{color:var(--text);background:var(--sel)}
+.why{color:var(--muted);font-size:12px;margin:0 0 10px;max-width:840px}
+
+/* replay bar */
+.replay{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0;margin-top:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.replay input[type=range]{flex:1;min-width:160px;accent-color:var(--text)}
+.replay .lbl{font-size:12px;color:var(--muted);min-width:230px}
+
+/* the window */
+.win{display:grid;grid-template-columns:minmax(0,1fr) 360px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);margin-top:10px;height:660px}
+.win.solo{grid-template-columns:minmax(0,1fr)}
+@media (max-width:860px){.win{grid-template-columns:1fr;height:auto}.win .mid{height:560px}.win .side{border-left:none;border-top:1px solid var(--line);height:560px}}
+.mid{display:flex;flex-direction:column;min-width:0;min-height:0}
+.side{border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.vlwrap{padding:12px 0 6px;border-bottom:1px solid var(--line)}
+.vl{height:46px;display:flex;align-items:center;justify-content:center}
+.vl svg{width:58%;height:40px;overflow:visible}
+.vl path{fill:none;stroke:var(--text);stroke-width:1.6;stroke-linecap:round}
+.headline{text-align:center;font-size:11px;color:var(--muted)}
+.feed{flex:1;overflow:auto;padding:14px 16px 10px;display:flex;flex-direction:column;gap:9px;min-height:0}
+.bar{border-top:1px solid var(--line);background:var(--surface);padding:8px 10px}
+.field{height:26px;border-radius:13px;background:var(--raised);border:1px solid var(--line);font-size:11px;color:var(--faint);display:flex;align-items:center;padding:0 10px}
+.you{align-self:flex-end;max-width:78%;background:var(--you);border:1px solid var(--line);border-radius:14px;padding:6px 11px;font-size:12.5px}
+.you.new{outline:1px dashed var(--muted);outline-offset:2px}
+.juno{font-size:12.5px;max-width:92%}
+.juno p{margin:0}
+
+/* panel chrome */
+.ph{display:flex;align-items:center;gap:8px;padding:9px 10px 7px;border-bottom:1px solid var(--line)}
+.ph .grip{width:14px;height:10px;opacity:.5;flex:none}
+.ph .title{font-size:12px;font-weight:600}
+.ph .sp{flex:1}
+.ic{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.map{flex:1;overflow:auto;min-height:0;display:flex;align-items:flex-start;justify-content:flex-start;padding:10px 8px}
+.map svg{max-width:100%;height:auto;flex:none;margin:0 auto}
+.map .empty{color:var(--faint);font-size:12px;text-align:center;margin-top:40px;max-width:220px}
+.resize{position:absolute;left:0;right:0;bottom:0;height:6px;cursor:ns-resize}
+.resize:after{content:"";position:absolute;left:50%;top:2px;width:28px;height:2px;margin-left:-14px;border-radius:1px;background:var(--line)}
+
+/* strategy switcher: A = icon segments */
+.seg{display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.seg button{all:unset;cursor:pointer;width:24px;height:22px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--faint);position:relative}
+.seg button:hover{color:var(--text);background:var(--hover)}
+.seg button.on{color:var(--text);background:var(--sel)}
+.seg button.auto-pick:after{content:"";position:absolute;bottom:2px;left:50%;margin-left:-1.5px;width:3px;height:3px;border-radius:50%;background:var(--text)}
+.seg .a{font-size:10px;font-weight:600;letter-spacing:.02em}
+.reason{font-size:11px;color:var(--muted);padding:6px 12px 0;min-height:22px}
+.next{border-top:1px solid var(--line);padding:8px 10px 12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.next .k{font-size:11px;color:var(--faint);margin-right:2px}
+.pill{border:1px dashed var(--muted);border-radius:12px;padding:2px 9px;font-size:11.5px;color:var(--muted);cursor:pointer;background:none;font:inherit}
+.pill:hover{color:var(--text);border-style:solid}
+
+/* B = menu + outline */
+.menu{position:relative}
+.menu>button{all:unset;cursor:pointer;display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:3px 8px}
+.menu>button:hover{background:var(--hover)}
+.menu .list{display:none;position:absolute;right:0;top:28px;z-index:4;background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:4px;min-width:220px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.menu.open .list{display:block}
+.menu .list button{all:unset;display:grid;grid-template-columns:18px 1fr;gap:6px;align-items:center;width:100%;box-sizing:border-box;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:12px}
+.menu .list button small{grid-column:2;color:var(--muted);font-size:11px;margin-top:-3px}
+.menu .list button:hover{background:var(--hover)}
+.menu .list button.on{background:var(--sel)}
+.menu .list hr{border:none;border-top:1px solid var(--line);margin:4px 2px}
+.split{flex:none;height:5px;cursor:ns-resize;border-top:1px solid var(--line);position:relative}
+.outline{height:200px;overflow:auto;padding:6px 6px 14px;font-size:12px}
+.orow{display:flex;align-items:center;gap:7px;padding:3px 6px;border-radius:6px}
+.orow .d{width:7px;height:7px;border-radius:50%;flex:none}
+.orow.cov .d{background:var(--text)}
+.orow.cur .d{background:var(--text);box-shadow:0 0 0 2px var(--surface),0 0 0 3px var(--text)}
+.orow.sug{color:var(--muted);cursor:pointer}
+.orow.sug .d{border:1px dashed var(--muted)}
+.orow.sug:hover{background:var(--hover);color:var(--text)}
+.orow .tn{margin-left:auto;color:var(--faint);font-size:10.5px}
+.orow.sug .go{margin-left:auto;font-size:10.5px;color:var(--faint);opacity:0}
+.orow.sug:hover .go{opacity:1}
+
+/* C = band under the voice line */
+.band{border-bottom:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;height:250px;flex:none;position:relative}
+.band .bh{display:flex;align-items:center;gap:8px;padding:6px 12px 0}
+.band .bh .title{font-size:11px;color:var(--muted)}
+.band .map{padding:4px 8px 10px;align-items:flex-start}
+.cyc{all:unset;cursor:pointer;display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);padding:2px 6px;border-radius:6px}
+.cyc:hover{background:var(--hover);color:var(--text)}
+.dots{display:flex;gap:4px}
+.dots i{width:5px;height:5px;border-radius:50%;background:var(--line)}
+.dots i.on{background:var(--text)}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:7px 12px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.show{opacity:1}
+
+/* design notes */
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:14px}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:12px 14px}
+.card p,.card li{color:var(--muted);font-size:12px}
+.card ol,.card ul{margin:0;padding-left:18px}
+.card b{color:var(--text);font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500}
+td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+code,pre{font:11.5px/1.45 ui-monospace,"SF Mono",Menlo,monospace}
+pre{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow:auto;margin:6px 0 0;color:var(--text)}
+.legend{display:flex;gap:14px;align-items:center;font-size:11px;color:var(--muted);flex-wrap:wrap}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.sw{width:22px;height:12px;border-radius:3px;display:inline-block}
+
+/* ---- diagram node states, shared by every Mermaid type ---- */
+.map svg .edgePath path,.map svg path.flowchart-link{stroke:var(--faint)!important}
+.map svg .edgeLabel,.map svg .edgeLabel p,.map svg .edgeLabel span{background:var(--surface)!important;color:var(--muted)!important;fill:var(--muted)!important;font-size:11px}
+.map svg .edgeLabel rect{fill:var(--surface)!important}
+/* mindmap edges */
+.map svg path.edge{stroke:var(--faint)!important;stroke-width:1.4px!important}
+/* covered: solid outline */
+.map svg g.cov :is(rect,circle,polygon,path.node-bkg,ellipse){fill:var(--surface)!important;stroke:var(--text)!important;stroke-width:1.3px!important}
+.map svg g.cov :is(.nodeLabel,span,p,text,tspan){color:var(--text)!important;fill:var(--text)!important}
+/* current (talked about this turn): inverted */
+.map svg g.cur :is(rect,circle,polygon,path.node-bkg,ellipse){fill:var(--text)!important;stroke:var(--text)!important;stroke-width:1.3px!important}
+.map svg g.cur :is(.nodeLabel,span,p,text,tspan){color:var(--bg)!important;fill:var(--bg)!important}
+/* suggested: dashed, muted, clickable */
+.map svg g.sug{cursor:pointer}
+.map svg g.sug :is(rect,circle,polygon,path.node-bkg,ellipse){fill:transparent!important;stroke:var(--muted)!important;stroke-dasharray:4 3!important;stroke-width:1.1px!important}
+.map svg g.sug :is(.nodeLabel,span,p,text,tspan){color:var(--muted)!important;fill:var(--muted)!important}
+.map svg g.sug:hover :is(rect,circle,polygon,path.node-bkg,ellipse){stroke:var(--text)!important}
+.map svg g.sug:hover :is(.nodeLabel,span,p,text,tspan){color:var(--text)!important;fill:var(--text)!important}
+.map svg g.head :is(rect){fill:var(--raised)!important;stroke:var(--line)!important}
+.map svg g.head :is(.nodeLabel,span,p){font-weight:600;color:var(--text)!important}
+.map svg .cluster rect{fill:transparent!important;stroke:var(--line)!important}
+.map svg .cluster-label text,.map svg .cluster-label span{fill:var(--muted)!important;color:var(--muted)!important;font-size:11px}
+.map svg g.rowh :is(rect){fill:transparent!important;stroke:var(--line)!important}
+.map svg g.rowh :is(.nodeLabel,span,p){color:var(--muted)!important}
+/* mindmap lines under the root etc */
+.map svg .mindmap-node line{stroke:transparent!important}
+
+/* B styling variant: covered = grey fill, current = ring, suggested = dotted text only */
+.st-b .map svg g.cov :is(rect,circle,polygon,path.node-bkg,ellipse){fill:var(--raised)!important;stroke:var(--raised)!important}
+.st-b .map svg g.cur :is(rect,circle,polygon,path.node-bkg,ellipse){fill:var(--raised)!important;stroke:var(--text)!important;stroke-width:2.2px!important}
+.st-b .map svg g.cur :is(.nodeLabel,span,p,text,tspan){color:var(--text)!important;fill:var(--text)!important}
+.st-b .map svg g.sug :is(rect,circle,polygon,path.node-bkg,ellipse){stroke:var(--faint)!important;stroke-dasharray:1.5 3!important}
+/* C styling variant: covered plain text-like, current inverted, suggested ghost */
+.st-c .map svg g.cov :is(rect,circle,polygon,path.node-bkg,ellipse){fill:var(--bg)!important;stroke:var(--line)!important}
+.st-c .map svg g.sug{opacity:.75}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-explore" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 6V2.5M8 10v3.5M6 8H2.5M10 8h3.5M3.8 3.8l2.7 2.7M12.2 12.2 9.5 9.5"/></symbol>
+    <symbol id="i-trail" viewBox="0 0 16 16"><circle cx="2.5" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13.5" cy="8" r="1.5" stroke-dasharray="1.5 1.5"/><path d="M4 8h2.5M9.5 8H12"/></symbol>
+    <symbol id="i-decide" viewBox="0 0 16 16"><path d="M8 1.8 12.5 6.3 8 10.8 3.5 6.3Z"/><path d="M8 10.8v3.4M3.5 6.3H1.5M12.5 6.3h2"/></symbol>
+    <symbol id="i-plan" viewBox="0 0 16 16"><path d="M1.5 8h13"/><circle cx="4" cy="8" r="1.4"/><circle cx="8.5" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/><path d="M4 4.5v2M8.5 9.5v2M13 4.5v2"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 6h13M6 2.5v11M10.3 2.5v11"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 14 10"><g fill="currentColor" stroke="none"><circle cx="3" cy="2" r="1"/><circle cx="7" cy="2" r="1"/><circle cx="11" cy="2" r="1"/><circle cx="3" cy="8" r="1"/><circle cx="7" cy="8" r="1"/><circle cx="11" cy="8" r="1"/></g></symbol>
+    <symbol id="i-down" viewBox="0 0 10 10"><path d="M2 3.5 5 6.5 8 3.5"/></symbol>
+    <symbol id="i-save" viewBox="0 0 16 16"><path d="M3 2.5h8l2.5 2.5v8.5H3z"/><path d="M5.5 2.5v3h5v-3M5.5 13.5V9.5h5v4"/></symbol>
+    <symbol id="i-pop" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 8 8M11.5 9.5v4h-9v-9h4"/></symbol>
+  </defs>
+</svg>
+<main>
+  <div class="top">
+    <div>
+      <h1>Topic map: three panel options</h1>
+      <p class="lead">A live Mermaid map of the current talk. Solid nodes are topics you have talked about, the inverted node is the one from the last turn, and dashed nodes are what Juno suggests next. Click a dashed node and it becomes your next question. Same sample talk in all three options, drawn with the Mermaid build Juno bundles (11.4.1).</p>
+    </div>
+    <button class="chip" id="themeBtn">Light / dark</button>
+  </div>
+
+  <div class="replay">
+    <button class="chip" id="play">Play the talk</button>
+    <input type="range" id="turn" min="1" max="6" value="6" aria-label="Turn">
+    <span class="lbl" id="turnLbl"></span>
+  </div>
+  <p class="why">Drag the slider or press Play to watch the map grow one turn at a time, the way it would update after each spoken reply. With the style on <b>Auto</b>, Juno changes it only when the talk clearly changes shape (shown by the small dot), and holds it otherwise.</p>
+
+  <!-- ===================== A ===================== -->
+  <h2>A · Map panel with a style strip</h2>
+  <p class="why">A normal movable, resizable panel like Tasks or Calendar. Five style icons plus <b>A</b> (Auto) sit in the header, the reason for Auto's pick is one grey line, and the open suggestions also appear as dashed pills at the bottom, so you can pick one without hunting in the diagram. Covered topics are outlined, the latest is inverted, suggestions are dashed.</p>
+  <div class="win" id="optA">
+    <div class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 8 60 8 S90 32 110 32 S140 12 160 14 S190 26 210 24 S250 18 300 20"/></svg></div><div class="headline">Listening</div></div>
+      <div class="feed"></div>
+      <div class="bar"><div class="field">Type or just talk</div></div>
+    </div>
+    <div class="side st-a">
+      <div class="ph"><svg class="grip"><use href="#i-grip"/></svg><span class="title">Topic map</span><span class="sp"></span><div class="seg" data-switch></div></div>
+      <div class="reason"></div>
+      <div class="map"></div>
+      <div class="next"></div>
+      <div class="resize" title="Drag to resize"></div>
+    </div>
+  </div>
+
+  <!-- ===================== B ===================== -->
+  <h2>B · Map with a topic list</h2>
+  <p class="why">The same panel split in two: the map on top and a short outline below (drag the divider). The outline lists every topic with the turn it came up in, and the open ones are one click away. The style is a single menu that names each strategy and why you would use it. Covered topics are filled grey, the latest has a ring, suggestions are dotted. Best when the map gets big and you want the text too.</p>
+  <div class="win" id="optB">
+    <div class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 8 60 8 S90 32 110 32 S140 12 160 14 S190 26 210 24 S250 18 300 20"/></svg></div><div class="headline">Listening</div></div>
+      <div class="feed"></div>
+      <div class="bar"><div class="field">Type or just talk</div></div>
+    </div>
+    <div class="side st-b">
+      <div class="ph"><svg class="grip"><use href="#i-grip"/></svg><span class="title">Topic map</span><span class="sp"></span>
+        <div class="menu" data-menu><button><span class="cur-name"></span><svg class="ic" style="width:10px;height:10px"><use href="#i-down"/></svg></button><div class="list"></div></div>
+      </div>
+      <div class="reason"></div>
+      <div class="map"></div>
+      <div class="split" title="Drag to resize"></div>
+      <div class="outline"></div>
+    </div>
+  </div>
+
+  <!-- ===================== C ===================== -->
+  <h2>C · A band under the voice line</h2>
+  <p class="why">No side panel: the map is a band across the Talk column, right under the voice line, so it grows where you are already looking. One small button cycles the style (dots show which one), and the pop-out button turns the band into a normal panel. Covered topics are quiet, the latest is inverted, suggestions are faint ghosts. Uses the least space, but a wide talk gets small.</p>
+  <div class="win solo" id="optC">
+    <div class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 8 60 8 S90 32 110 32 S140 12 160 14 S190 26 210 24 S250 18 300 20"/></svg></div><div class="headline">Listening</div></div>
+      <div class="band st-c">
+        <div class="bh"><span class="title">Topics</span><button class="cyc" data-cycle title="Change style"><svg class="ic"><use href="#i-explore"/></svg><span class="cn"></span><span class="dots"></span></button><span class="sp" style="flex:1"></span><button class="cyc" title="Save to the session note"><svg class="ic"><use href="#i-save"/></svg></button><button class="cyc" title="Open as a panel"><svg class="ic"><use href="#i-pop"/></svg></button></div>
+        <div class="map"></div>
+        <div class="resize" title="Drag to resize"></div>
+      </div>
+      <div class="feed"></div>
+      <div class="bar"><div class="field">Type or just talk</div></div>
+    </div>
+  </div>
+
+  <h2>The strategies</h2>
+  <p class="why">One topic state, five drawings. Juno keeps a small list of topics (label, parent, status, turn, and optional fields such as when, option or question). Each style is a plain function from that list to Mermaid, so switching style by hand costs no model time at all.</p>
+  <div class="notes">
+    <div class="card"><h3>Auto picks from what you are doing</h3>
+      <table>
+        <tr><th>Style</th><th>Mermaid</th><th>Auto picks it when</th></tr>
+        <tr><td>Explore</td><td><code>mindmap</code></td><td>a new subject, open questions, learning about something (the default)</td></tr>
+        <tr><td>Trail</td><td><code>flowchart LR</code></td><td>a talk that jumps around; shows topics in the order you raised them</td></tr>
+        <tr><td>Decide</td><td><code>flowchart TD</code> with diamonds</td><td>"should I", "is it worth", yes or no questions, steps of a process</td></tr>
+        <tr><td>Plan</td><td><code>timeline</code> (stacked phases in a narrow panel)</td><td>dates, weeks, "first … then", schedules, history</td></tr>
+        <tr><td>Compare</td><td><code>block-beta</code> grid (a table)</td><td>two or more options weighed on the same points ("X or Y", "versus")</td></tr>
+      </table>
+      <p>Auto changes the style only when the same new shape wins two turns in a row, or one turn very clearly (Compare needs two named options). Picking a style by hand pins it for this talk; <b>A</b> unpins it.</p>
+    </div>
+    <div class="card"><h3>How covered and suggested work</h3>
+      <ul>
+        <li><b>Covered</b>: Juno said something useful about it. The latest turn's topics are marked as current.</li>
+        <li><b>Suggested</b>: at most 3 per turn, things that naturally come next. Old suggestions you skip fade after 4 turns so the map stays small.</li>
+        <li><b>Go into one</b>: click a dashed node or pill and it is sent as your next turn ("Tell me about crowds"), or just say it.</li>
+        <li><b>Saved</b>: when the talk ends, the map goes into the session note as a <code>```mermaid</code> block under "Topic map", in the vault's bright style, and the topic list goes in the history so the map reopens with the talk.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Keeping replies fast</h2>
+  <p class="why">The map never runs while Juno is answering or speaking. It is a small background job on the talker that starts after the last sentence has been spoken, and it stops the moment you start talking again.</p>
+  <div class="notes">
+    <div class="card"><h3>When it runs</h3>
+      <ol>
+        <li>The reply finishes and the last sentence has been played (talker and voice are both done).</li>
+        <li>Skip check, no model: greetings, thanks and one-word turns do not change the map.</li>
+        <li>The engine queues the update as an idle job on the GPU thread, the same way the thinker is primed now: it runs in 64-token prefill steps and 4-token decode steps, only while no other job waits.</li>
+        <li>When you start speaking (the voice detector fires), the job pauses. If a new turn has started by the time it would finish, its result is dropped and the next update covers both turns.</li>
+        <li>The result is a few lines of changes, sent to the app as one event. The app redraws the map locally.</li>
+      </ol>
+    </div>
+    <div class="card"><h3>What the talker sees and writes</h3>
+      <p>Its own small cache with a fixed instruction prefix (built once, like the route classifier), then only: the current topic list in short form, your last turn, and the first ~600 characters of the reply. Output is a short line format, not JSON, to keep tokens down:</p>
+<pre>S compare
+C tvk "Tokyo or Kyoto" &lt; stay
+N crowds "Crowds" &lt; when
+N golden "Golden Week" &lt; when
+W bloom "Late March"</pre>
+      <p>S = style hint, C = covered, N = new suggestion, W = when (for Plan). Bad lines are ignored; the map simply does not change.</p>
+    </div>
+    <div class="card"><h3>Estimated cost per update (M4, 24 GB)</h3>
+      <table>
+        <tr><th>Part</th><th>Size</th><th>Time</th></tr>
+        <tr><td>Read new input (topic list + turn)</td><td class="n">~250–400 tokens</td><td class="n">~0.4–0.7 s</td></tr>
+        <tr><td>Write changes</td><td class="n">~30–70 tokens</td><td class="n">~1.2–2.5 s</td></tr>
+        <tr><td>Redraw in the app (mermaid.js, CPU)</td><td class="n">≤ 40 nodes</td><td class="n">~50–150 ms</td></tr>
+        <tr><td><b>Total, off the critical path</b></td><td></td><td class="n"><b>~2–3 s after each reply</b></td></tr>
+        <tr><td>Most a new reply can wait</td><td></td><td class="n">one step, ~0.1–0.15 s</td></tr>
+      </table>
+      <p>Memory: no new model. The extra cache holds at most ~1.5k tokens, roughly 40–80 MB on the talker, freed when the talk ends. The map view is one more WebKit view (~20–40 MB), only while the panel is open. Times are estimates from the talker's measured speeds (17–24 tokens/s while speaking, ~40–90 ms for a 20–40 token prefill); I will measure them on a test copy before release, with your OK for the GPU run.</p>
+    </div>
+    <div class="card"><h3>Why not the alternatives</h3>
+      <ul>
+        <li><b>Map lines inside the spoken reply</b>: adds tokens before the next sentence, so speech would slow down. No.</li>
+        <li><b>Thinker</b>: often unloaded, 9B and slower, and loading it hurts the voice (see the 0.10.3 findings). No.</li>
+        <li><b>Re-drawing the whole Mermaid each turn</b>: 200+ tokens and the map would reshuffle every time. Small changes keep it stable and cheap.</li>
+        <li><b>Rules only, no model</b>: kept as the fallback for the style pick and the skip check, but it cannot name topics well.</li>
+      </ul>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script src="../macos/Juno/Resources/ui/vendor/mermaid.min.js"></script>
+<script>
+if (!window.mermaid) document.write('<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"><\/script>');
+</script>
+<script>
+// ---------------- sample talk ----------------
+const TURNS = [
+  {you:"I want to plan two weeks in Japan in April.", juno:"Nice. April is cherry blossom season, so timing and where you stay matter most. Want to start with when to go, where to base yourself, or a budget?"},
+  {you:"When do the cherry blossoms peak?", juno:"In Tokyo and Kyoto it is usually late March to early April. It moves a week either way each year, so watch the forecasts from February."},
+  {you:"Should I base myself in Tokyo or Kyoto?", juno:"Tokyo is the big city with more hotels and nightlife; Kyoto is temples and a slower pace, and books up fast in April. I put the two side by side on screen."},
+  {you:"Is the JR pass worth it?", juno:"Only if you take more than one long train trip, like Tokyo to Kyoto and back with a side trip. For city travel a Suica card is simpler."},
+  {you:"What's a rough budget?", juno:"Think in three parts: hotels, which cost most in April, food, and trains. I can work out numbers once the route is set."},
+  {you:"Let's split it: week one Tokyo, week two Kyoto.", juno:"Good plan. Week one in Tokyo, then the train to Kyoto for week two. Nara is an easy day trip from Kyoto, and Hakone fits between them."}
+];
+// One topic state. sug = turn it was first suggested, cov = turn it was talked about.
+const N = {
+  trip:  {l:"Japan in April", sug:1, cov:1, p:null},
+  when:  {l:"When to go", sug:1, cov:2, p:"trip"},
+  bloom: {l:"Blossom peak", sug:2, cov:2, p:"when", w:"Week 1", ws:"April"},
+  crowds:{l:"Crowds", sug:2, p:"when"},
+  golden:{l:"Golden Week", sug:2, p:"when"},
+  stay:  {l:"Where to stay", sug:1, cov:3, p:"trip"},
+  tvk:   {l:"Tokyo or Kyoto", sug:3, cov:3, p:"stay", q:"Tokyo or Kyoto?"},
+  ryokan:{l:"A ryokan night", sug:5, p:"stay", w:"Week 2", ws:"April"},
+  move:  {l:"Getting around", sug:3, cov:4, p:"trip"},
+  jr:    {l:"JR pass", sug:3, cov:4, p:"move", q:"JR pass worth it?", w:"Before you go", ws:"Now"},
+  jryes: {l:"Only for long trips", sug:4, cov:4, p:"jr", e:"more than one"},
+  suica: {l:"Suica card", sug:4, p:"move", e:"city travel", w:"Before you go", ws:"Now"},
+  budget:{l:"Budget", sug:1, cov:5, p:"trip", w:"Before you go", ws:"Now"},
+  hotels:{l:"Hotels", sug:5, cov:5, p:"budget"},
+  food:  {l:"Food", sug:5, cov:5, p:"budget"},
+  rail:  {l:"Trains", sug:5, cov:5, p:"budget"},
+  plan:  {l:"Itinerary", sug:4, cov:6, p:"trip"},
+  w1:    {l:"Week 1 Tokyo", sug:6, cov:6, p:"plan", w:"Week 1", ws:"April"},
+  w2:    {l:"Week 2 Kyoto", sug:6, cov:6, p:"plan", w:"Week 2", ws:"April"},
+  hakone:{l:"Hakone stop", sug:6, p:"plan", w:"Week 1", ws:"April"},
+  nara:  {l:"Nara day trip", sug:6, p:"plan", w:"Week 2", ws:"April"}
+};
+const TURN_TOPIC = {1:"trip",2:"bloom",3:"tvk",4:"jr",5:"budget",6:"plan"};
+const CMP = { // Compare grid rows, tied to the Tokyo or Kyoto question
+  opts:["Tokyo","Kyoto"], from:3,
+  rows:[
+    {k:"Feel", v:["Big city, nightlife","Temples, slower"], sug:3, cov:3},
+    {k:"Hotels in April", v:["Most choice","Books up early"], sug:3, cov:3},
+    {k:"Day trips", v:["Nikko, Hakone","Nara, Osaka"], sug:3, cov:6},
+    {k:"Crowds", v:["?","?"], sug:3}
+  ]
+};
+const STRATS = [
+  {id:"explore", name:"Explore", icon:"i-explore", what:"Mindmap of a subject"},
+  {id:"trail",   name:"Trail",   icon:"i-trail",   what:"Topics in the order you raised them"},
+  {id:"decide",  name:"Decide",  icon:"i-decide",  what:"Questions, choices and steps"},
+  {id:"plan",    name:"Plan",    icon:"i-plan",    what:"Timeline of dates and phases"},
+  {id:"compare", name:"Compare", icon:"i-compare", what:"Options side by side, as a table"}
+];
+const AUTO = {1:["explore","Auto: Explore, a new subject"],2:["explore","Auto: Explore, still opening the subject"],
+  3:["compare","Auto: Compare, you are weighing Tokyo and Kyoto"],4:["decide","Auto: Decide, a yes or no question"],
+  5:["decide","Auto: holding Decide, no clear change"],6:["plan","Auto: Plan, weeks in order"]};
+
+// ---------------- state -> Mermaid ----------------
+const vis = (n,t)=> n.sug<=t;
+const status = (n,t)=> n.cov && n.cov<=t ? (n.cov===t?"cur":"cov") : "sug";
+const q = s => '"' + s.replace(/"/g,"'") + '"';
+function children(id,t){ return Object.keys(N).filter(k=>N[k].p===id && vis(N[k],t)); }
+
+function mmExplore(t){
+  const out = ["mindmap"];
+  const walk = (id,depth)=>{
+    const n = N[id], pad = "  ".repeat(depth+1);
+    out.push(pad + id + (depth===0 ? "((" + q(n.l) + "))" : "(" + q(n.l) + ")"));
+    out.push(pad + "  :::" + status(n,t));
+    children(id,t).filter(k=>k!=="jryes").forEach(k=>walk(k,depth+1));
+  };
+  walk("trip",0);
+  return out.join("\n");
+}
+function mmTrail(t){
+  const out = ["flowchart TD"], cls = {cov:[],cur:[],sug:[]};
+  const path = []; for (let i=1;i<=t;i++) path.push(TURN_TOPIC[i]);
+  path.forEach((id,i)=>{ out.push(`  ${id}[${q(N[id].l)}]`); cls[status(N[id],t)].push(id); if (i) out.push(`  ${path[i-1]} --> ${id}`); });
+  // open suggestions hang off the turn that raised them; drop ones skipped for 4+ turns
+  Object.keys(N).forEach(k=>{ const n=N[k]; if (!vis(n,t) || (n.cov && n.cov<=t) || path.includes(k)) return;
+    if (t - n.sug >= 4) return;
+    const from = TURN_TOPIC[n.sug]; out.push(`  ${k}(${q(n.l)})`); out.push(`  ${from} -.-> ${k}`); cls.sug.push(k); });
+  pushClasses(out,cls); return out.join("\n");
+}
+function mmDecide(t){
+  // The decisions only: the turns in order, questions as diamonds with their answers, and what to decide next.
+  const out = ["flowchart TD"], cls = {cov:[],cur:[],sug:[]};
+  const path = []; for (let i=1;i<=t;i++) path.push(TURN_TOPIC[i]);
+  path.forEach((id,i)=>{ const n=N[id];
+    out.push(`  ${id}` + (n.q ? `{${q(n.q)}}` : `[${q(n.l)}]`)); cls[status(n,t)].push(id);
+    if (i) out.push(`  ${path[i-1]} --> ${id}`);
+    if (n.q) children(id,t).forEach(k=>{ if (path.includes(k)) return; const c=N[k], st=status(c,t);
+      out.push(`  ${k}[${q(c.l)}]`); out.push(`  ${id} ${st==="sug"?"-.->":"-->"}${c.e?`|${q(c.e)}|`:""} ${k}`); cls[st].push(k); });
+  });
+  const last = path[path.length-1];
+  openSuggestions(t).filter(k=>N[k].sug===t && !out.some(l=>l.startsWith(`  ${k}[`))).forEach(k=>{
+    out.push(`  ${k}[${q(N[k].l)}]`); out.push(`  ${last} -.-> ${k}`); cls.sug.push(k); });
+  pushClasses(out,cls); return out.join("\n");
+}
+function mmPlan(t){
+  const items = Object.keys(N).filter(k=>N[k].w && vis(N[k],t));
+  if (!items.length) return null;
+  const out = ["timeline"], per = {};
+  items.forEach(k=>{ const n=N[k]; (per[n.w] ||= []).push((status(n,t)==="sug"?"○ ":"● ") + n.l); });
+  ["Before you go","Week 1","Week 2"].forEach(w=>{ if (per[w]) out.push("  " + w + " : " + per[w].join(" : ")); });
+  return out.join("\n");
+}
+// A narrow panel cannot fit a Mermaid timeline (fixed-width columns), so Plan there stacks the phases top to bottom.
+function mmPlanStack(t){
+  const items = Object.keys(N).filter(k=>N[k].w && vis(N[k],t));
+  if (!items.length) return null;
+  const out = ["flowchart TD"], cls = {cov:[],cur:[],sug:[]}, phases = ["Before you go","Week 1","Week 2"];
+  const ph = phases.filter(w=>items.some(k=>N[k].w===w));
+  ph.forEach((w,i)=>{ out.push(`  subgraph P${i}[${q(w)}]`, "    direction LR");
+    items.filter(k=>N[k].w===w).forEach(k=>{ out.push(`    ${k}[${q(N[k].l)}]`); cls[status(N[k],t)].push(k); });
+    out.push("  end"); if (i) out.push(`  P${i-1} --> P${i}`); });
+  pushClasses(out,cls); return out.join("\n");
+}
+function mmCompare(t){
+  if (t < CMP.from) return null;
+  const out = ["block-beta","  columns 3","  space"], cls = {cov:[],cur:[],sug:[],head:[],rowh:[]};
+  CMP.opts.forEach((o,i)=>{ out.push(`  h${i}[${q(o)}]`); cls.head.push("h"+i); });
+  CMP.rows.forEach((r,ri)=>{ if (r.sug>t) return; const s = r.cov && r.cov<=t ? (r.cov===t?"cur":"cov") : "sug";
+    out.push(`  r${ri}[${q(r.k)}]`); cls.rowh.push("r"+ri);
+    r.v.forEach((v,vi)=>{ out.push(`  c${ri}_${vi}[${q(s==="sug"?"Not yet":v)}]`); cls[s].push(`c${ri}_${vi}`); }); });
+  pushClasses(out,cls); return out.join("\n");
+}
+function pushClasses(out,cls){
+  Object.entries(cls).forEach(([c,ids])=>{ out.push(`  classDef ${c} stroke-width:1px`); if (ids.length) out.push(`  class ${ids.join(",")} ${c}`); });
+}
+const GEN = {explore:mmExplore, trail:mmTrail, decide:mmDecide, plan:mmPlan, planStack:mmPlanStack, compare:mmCompare};
+const EMPTY = {planStack:"Plan fills in when the talk has dates, weeks or steps in order.", plan:"Plan fills in when the talk has dates, weeks or steps in order.", compare:"Compare fills in once two options are named, like Tokyo or Kyoto."};
+
+function openSuggestions(t){
+  return Object.keys(N).filter(k=>{ const n=N[k]; return vis(n,t) && !(n.cov && n.cov<=t) && t-n.sug<4; })
+    .sort((a,b)=>N[b].sug-N[a].sug);
+}
+
+// ---------------- rendering ----------------
+function cssVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function initMermaid(){
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches ? document.documentElement.dataset.theme!=="light" : document.documentElement.dataset.theme==="dark";
+  const surface = cssVar("--surface"), text = cssVar("--text"), muted = cssVar("--muted"), line = cssVar("--line");
+  const tv = {darkMode:dark, background:surface, primaryColor:surface, primaryTextColor:text, primaryBorderColor:text,
+    secondaryColor:surface, tertiaryColor:surface, lineColor:cssVar("--faint"), textColor:text, mainBkg:surface,
+    nodeBorder:text, clusterBkg:surface, titleColor:text, edgeLabelBackground:surface,
+    fontFamily:'-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif', fontSize:"13px"};
+  for (let i=0;i<12;i++){ tv["cScale"+i]=surface; tv["cScaleLabel"+i]=text; tv["cScalePeer"+i]=line; tv["cScaleInv"+i]=text; }
+  mermaid.initialize({startOnLoad:false, theme:"base", themeVariables:tv, securityLevel:"strict", htmlLabels:false,
+    mindmap:{padding:8}, flowchart:{curve:"basis", nodeSpacing:22, rankSpacing:30, padding:10, htmlLabels:false}, timeline:{disableMulticolor:true}});
+}
+let seq = 0;
+async function draw(el, strat, t, onPick){
+  const src = GEN[strat](t);
+  if (!src){ el.innerHTML = `<div class="empty">${EMPTY[strat]}</div>`; return; }
+  try{
+    const {svg} = await mermaid.render("m" + (++seq), src);
+    el.innerHTML = svg;
+    // Shrinking a wide map until the labels are unreadable is worse than scrolling: keep at least 80% size.
+    const sv = el.querySelector("svg"), vb = sv && sv.viewBox && sv.viewBox.baseVal;
+    if (vb && vb.width){ const room = el.clientWidth - 16; sv.style.maxWidth = "none";
+      sv.style.width = (vb.width > room ? Math.max(room, vb.width*0.75) : vb.width) + "px";
+      // The band is short: a timeline there is fitted whole instead of scrolled.
+      if (el.closest(".band") && sv.getAttribute("aria-roledescription")==="timeline"){
+        const k = Math.min(1, room/vb.width, (el.clientHeight-14)/vb.height); sv.style.width = (vb.width*k) + "px"; } }
+    // Keep the latest topic in view when the map is bigger than the panel.
+    const cur = el.querySelector("g.cur") || el.querySelector("g.sug");
+    if (cur){ const a = cur.getBoundingClientRect(), b = el.getBoundingClientRect();
+      el.scrollLeft += (a.left + a.width/2) - (b.left + b.width/2); el.scrollTop += (a.top + a.height/2) - (b.top + b.height/2); }
+    el.querySelectorAll("g.sug").forEach(g=> g.addEventListener("click", ()=> onPick(g.textContent.trim())));
+    // timeline has no per-node classes: make its ○ items clickable too
+    el.querySelectorAll(".timeline-node, g.taskWrapper").forEach(()=>{});
+  }catch(e){ el.innerHTML = `<div class="empty">Could not draw: ${String(e.message||e).slice(0,120)}</div>`; console.error(src, e); }
+}
+function feed(el, t){
+  el.innerHTML = TURNS.slice(0,t).map(x=>`<div class="you">${x.you}</div><div class="juno"><p>${x.juno}</p></div>`).join("");
+  el.scrollTop = el.scrollHeight;
+}
+function toast(msg){ const e=document.getElementById("toast"); e.textContent=msg; e.classList.add("show"); clearTimeout(toast.h); toast.h=setTimeout(()=>e.classList.remove("show"),1800); }
+function picker(win){ return label=>{
+  const f = win.querySelector(".feed"); const d=document.createElement("div"); d.className="you new";
+  d.textContent = "Tell me about " + label.replace(/^[○●]\s*/,"").toLowerCase() + "."; f.appendChild(d); f.scrollTop=f.scrollHeight;
+  toast("Sent as your next turn. You could also just say it.");
+};}
+
+const OPTS = {
+  A:{win:document.getElementById("optA"), pinned:null},
+  B:{win:document.getElementById("optB"), pinned:null},
+  C:{win:document.getElementById("optC"), pinned:null}
+};
+let T = 6;
+function stratFor(o){ return o.pinned || AUTO[T][0]; }
+function reasonFor(o){ return o.pinned ? "Pinned to " + STRATS.find(s=>s.id===o.pinned).name + " for this talk" : AUTO[T][1]; }
+
+function renderA(){
+  const o=OPTS.A, w=o.win, s=stratFor(o), seg=w.querySelector("[data-switch]");
+  seg.innerHTML = `<button class="${o.pinned?"":"on"}" data-s="" title="Auto"><span class="a">A</span></button>` +
+    STRATS.map(x=>`<button class="${o.pinned===x.id?"on":""} ${!o.pinned&&s===x.id?"auto-pick":""}" data-s="${x.id}" title="${x.name}: ${x.what}"><svg class="ic"><use href="#${x.icon}"/></svg></button>`).join("");
+  seg.querySelectorAll("button").forEach(b=>b.onclick=()=>{ o.pinned=b.dataset.s||null; renderA(); });
+  w.querySelector(".reason").textContent = reasonFor(o);
+  const pick = picker(w);
+  draw(w.querySelector(".map"), s, T, pick);
+  const nx = w.querySelector(".next"); const open = openSuggestions(T).slice(0,5);
+  nx.innerHTML = `<span class="k">Next</span>` + open.map(k=>`<button class="pill">${N[k].l}</button>`).join("");
+  nx.querySelectorAll(".pill").forEach(b=>b.onclick=()=>pick(b.textContent));
+  feed(w.querySelector(".feed"), T);
+}
+function renderB(){
+  const o=OPTS.B, w=o.win, s=stratFor(o), m=w.querySelector("[data-menu]");
+  m.querySelector(".cur-name").textContent = (o.pinned?"":"Auto · ") + STRATS.find(x=>x.id===s).name;
+  m.querySelector(".list").innerHTML = `<button class="${o.pinned?"":"on"}" data-s=""><span>A</span>Auto<small>Juno picks the style as the talk changes</small></button><hr>` +
+    STRATS.map(x=>`<button class="${o.pinned===x.id?"on":""}" data-s="${x.id}"><svg class="ic"><use href="#${x.icon}"/></svg>${x.name}<small>${x.what}</small></button>`).join("");
+  m.querySelectorAll(".list button").forEach(b=>b.onclick=e=>{ e.stopPropagation(); o.pinned=b.dataset.s||null; m.classList.remove("open"); renderB(); });
+  m.querySelector(":scope>button").onclick=e=>{ e.stopPropagation(); m.classList.toggle("open"); };
+  w.querySelector(".reason").textContent = reasonFor(o);
+  const pick = picker(w);
+  draw(w.querySelector(".map"), s, T, pick);
+  const rows=[]; const walk=(id,d)=>{ const n=N[id]; if(!vis(n,T)||id==="jryes")return; const st=status(n,T);
+    rows.push(`<div class="orow ${st}" style="padding-left:${6+d*14}px" ${st==="sug"?`data-l="${n.l}"`:""}><span class="d"></span>${n.l}${st==="sug"?`<span class="go">Go into</span>`:`<span class="tn">turn ${n.cov}</span>`}</div>`);
+    children(id,T).forEach(k=>walk(k,d+1)); };
+  walk("trip",0);
+  const ol=w.querySelector(".outline"); ol.innerHTML=rows.join("");
+  ol.querySelectorAll(".orow.sug").forEach(r=>r.onclick=()=>pick(r.dataset.l));
+  feed(w.querySelector(".feed"), T);
+}
+function renderC(){
+  const o=OPTS.C, w=o.win, s=stratFor(o), c=w.querySelector("[data-cycle]");
+  const x=STRATS.find(z=>z.id===s);
+  c.querySelector("use").setAttribute("href","#"+x.icon);
+  c.querySelector(".cn").textContent = (o.pinned?"":"Auto · ") + x.name;
+  c.querySelector(".dots").innerHTML = STRATS.map(z=>`<i class="${z.id===s?"on":""}"></i>`).join("");
+  c.onclick=()=>{ const i=STRATS.findIndex(z=>z.id===s); const nxt = o.pinned===null ? STRATS[(i+1)%5].id : (i===4?null:STRATS[i+1].id); o.pinned=nxt; renderC(); };
+  // the band is wide and short: Explore and Decide read better left to right here
+  const el=w.querySelector(".band .map");
+  const pick=picker(w);
+  draw(el, s, T, pick).then(()=>{});
+  feed(w.querySelector(".feed"), T);
+}
+function renderAll(){
+  document.getElementById("turn").value=T;
+  document.getElementById("turnLbl").textContent = `After turn ${T} of 6: "${TURNS[T-1].you}"`;
+  renderA(); renderB(); renderC();
+}
+// C uses LR versions of the tree views so the band stays short
+const _dec = GEN.decide; GEN.decideLR = t=>_dec(t).replace("flowchart TD","flowchart LR");
+const _trail = GEN.trail; GEN.trailLR = t=>_trail(t).replace("flowchart TD","flowchart LR");
+const _draw = draw;
+draw = function(el, strat, t, pick){ if (el.closest(".band") && (strat==="decide" || strat==="trail")) strat += "LR";
+  if (!el.closest(".band") && strat==="plan") strat = "planStack"; return _draw(el, strat, t, pick); };
+
+document.addEventListener("click",()=>document.querySelectorAll("[data-menu]").forEach(m=>m.classList.remove("open")));
+document.getElementById("turn").oninput=e=>{ T=+e.target.value; renderAll(); };
+let playing=null;
+document.getElementById("play").onclick=()=>{
+  if (playing){ clearInterval(playing); playing=null; document.getElementById("play").textContent="Play the talk"; return; }
+  T=1; renderAll(); document.getElementById("play").textContent="Stop";
+  playing=setInterval(()=>{ if (T>=6){ clearInterval(playing); playing=null; document.getElementById("play").textContent="Play the talk"; return; } T++; renderAll(); },2200);
+};
+document.getElementById("themeBtn").onclick=()=>{
+  const r=document.documentElement; const cur=r.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
+  r.dataset.theme = cur==="dark"?"light":"dark"; initMermaid(); renderAll();
+};
+// simple drag-to-resize for the demo
+document.querySelectorAll(".resize").forEach(h=>h.addEventListener("mousedown",e=>{
+  const box=h.parentElement, win=box.closest(".win"), target = box.classList.contains("band") ? box : win;
+  const y0=e.clientY, h0=target.getBoundingClientRect().height;
+  const mv=ev=>{ target.style.height=Math.max(160,h0+ev.clientY-y0)+"px"; }; const up=()=>{removeEventListener("mousemove",mv);removeEventListener("mouseup",up);};
+  addEventListener("mousemove",mv); addEventListener("mouseup",up); e.preventDefault(); }));
+document.querySelectorAll(".split").forEach(h=>h.addEventListener("mousedown",e=>{
+  const ol=h.nextElementSibling, y0=e.clientY, h0=ol.getBoundingClientRect().height;
+  const mv=ev=>{ ol.style.height=Math.max(60,h0-(ev.clientY-y0))+"px"; }; const up=()=>{removeEventListener("mousemove",mv);removeEventListener("mouseup",up);};
+  addEventListener("mousemove",mv); addEventListener("mouseup",up); e.preventDefault(); }));
+
+function start(){
+  if (!window.mermaid) return setTimeout(start,50);
+  const u = new URLSearchParams(location.search);   // for screenshots: ?t=3&s=explore&theme=dark
+  if (u.get("theme")) document.documentElement.dataset.theme = u.get("theme");
+  if (u.get("t")) T = +u.get("t");
+  if (u.get("s")) Object.values(OPTS).forEach(o=>o.pinned=u.get("s"));
+  initMermaid(); renderAll();
+}
+start();
+</script>
+</body>
+</html>

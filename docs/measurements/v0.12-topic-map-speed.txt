@@ -1,0 +1,81 @@
+loaded mlx-community/Qwen3-4B-Instruct-2507-4bit in 1.2s, 2.26 GB active
+
+turn 1: prompt 623 new (+550 fixed, cached=False), 50 out, gpu 3544 ms, wall 3546 ms, 44 steps, longest step 253 ms, style explore (Auto: exploring a subject)
+  steps ms: [253, 97, 97, 98, 101, 103, 102, 101, 107, 103, 104, 104, 104, 105, 105, 107, 106, 106, 107, 184, 54, 52, 52, 52, 54, 52, 52, 53, 52, 52, 52, 52, 53, 54, 52, 52, 53, 52, 52, 53, 53, 51, 53, 54]
+  C trip "Two weeks in Japan" < root  
+  W trip "April"  
+  C timing "When to go" < trip  
+  C location "Where to stay" < trip  
+  C budget "Budget" < trip  
+  S decide  
+  END
+
+turn 2: prompt 99 new (+550 fixed, cached=True), 50 out, gpu 1715 ms, wall 1716 ms, 28 steps, longest step 116 ms, style explore (Auto: holding Explore)
+  steps ms: [116, 107, 106, 102, 52, 52, 52, 51, 52, 52, 56, 55, 55, 55, 55, 54, 53, 53, 53, 52, 52, 54, 54, 56, 55, 56, 54, 54]
+  C blossoms "Cherry blossoms peak" < timing
+  V Tokyo | Peak | Late March to early April
+  V Kyoto | Peak | Late March to early April
+  N forecast "Blossom forecast" < timing
+  S explore
+  END
+
+turn 3: prompt 130 new (+550 fixed, cached=True), 72 out, gpu 2442 ms, wall 2443 ms, 40 steps, longest step 118 ms, style compare (Auto: Compare, options side by side)
+  steps ms: [118, 110, 105, 105, 100, 54, 54, 54, 55, 55, 54, 55, 54, 54, 54, 55, 56, 55, 55, 54, 54, 54, 54, 54, 54, 55, 55, 54, 54, 55, 55, 55, 55, 55, 54, 55, 54, 55, 54, 54]
+  C Tokyo "Tokyo" < location  
+  C Kyoto "Kyoto" < location  
+  V Tokyo | Size | Big city  
+  V Tokyo | Amenities | More hotels, nightlife  
+  V Kyoto | Atmosphere | Slower pace  
+  V Kyoto | Booking | Books up fast in April  
+  N split "Split trip" < root  
+  S compare  
+  END
+
+turn 4: prompt 155 new (+550 fixed, cached=True), 48 out, gpu 1861 ms, wall 1861 ms, 28 steps, longest step 178 ms, style decide (Auto: Decide, a choice or a question)
+  steps ms: [117, 105, 105, 105, 178, 54, 54, 54, 54, 54, 55, 55, 54, 54, 54, 55, 54, 55, 55, 55, 55, 54, 55, 54, 55, 54, 55, 55]
+  C pass "JR pass" < budget  
+  V JR pass | Usage | Multiple long trips  
+  V JR pass | Alternatives | Suica for city travel  
+  N trip "Tokyo to Kyoto trip" < timing  
+  S compare  
+  END
+
+turn 5: prompt 172 new (+550 fixed, cached=True), 38 out, gpu 1689 ms, wall 1690 ms, 24 steps, longest step 164 ms, style decide (Auto: Decide, a choice or a question)
+  steps ms: [117, 104, 106, 105, 105, 164, 55, 55, 54, 54, 57, 58, 56, 54, 54, 54, 55, 56, 56, 54, 54, 54, 54, 55]
+  C budget "Budget" < root
+  V hotels | Cost | Most in April
+  V food | Cost | Variable
+  V trains | Cost | Included in pass
+  S explore
+  END
+
+turn 6: prompt 184 new (+550 fixed, cached=True), 78 out, gpu 2723 ms, wall 2723 ms, 44 steps, longest step 180 ms, style plan (Auto: Plan, times and phases in order)
+  steps ms: [118, 105, 105, 107, 105, 180, 52, 53, 53, 52, 53, 52, 52, 51, 52, 52, 55, 56, 56, 56, 55, 53, 57, 52, 52, 52, 52, 52, 52, 52, 52, 54, 51, 53, 52, 52, 52, 53, 52, 52, 53, 52, 52, 53]
+  C week1 "Week one Tokyo" < timing
+  C week2 "Week two Kyoto" < timing
+  C trip "Tokyo to Kyoto trip" < timing
+  W week1 "Week one"
+  W week2 "Week two"
+  N nara "Nara day trip" < kyoto
+  N hakone "Hakone visit" < week1
+  S plan
+  END
+
+cache + activations above the weights: 316 MB peak
+median gpu per update (turns 2-6): 1861 ms; longest single step: 253 ms
+
+final outline:
+  ● Two weeks in Japan
+    ● When to go
+      ● Cherry blossoms peak
+      ● Tokyo to Kyoto trip
+      ● Week one Tokyo
+        ○ Hakone visit
+      ● Week two Kyoto
+    ● Where to stay
+      ● Tokyo
+      ● Kyoto
+        ○ Nara day trip
+    ● Budget
+      ● JR pass
+    ○ Split trip

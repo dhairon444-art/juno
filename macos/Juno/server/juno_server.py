@@ -1280,6 +1280,9 @@ def main() -> None:
     # v0.10 orchestrator: unclear requests get one forward pass of the talker (cached prefix, ~20-40 new tokens).
     from mlx_lm.models.cache import can_trim_prompt_cache as _can_trim
     talker_judge = TalkerClassifier(lm, tokenizer, make_prompt_cache, trim_prompt_cache, _can_trim)
+    # v0.12 topic map: the talker's small update after each spoken reply (its own cache, idle steps only).
+    from topic_map import TopicJob, TopicMap, small_talk as topic_small_talk
+    topic_job = TopicJob(lm, tokenizer, make_prompt_cache, trim_prompt_cache, _can_trim)
     if args.thinker:
         gpu_jobs.put(lambda: _safe_warm(talker_judge))
 
@@ -1364,6 +1367,10 @@ def main() -> None:
                     emit("STATUS", f"continuing {note_.name} ({len(prev_)} earlier turns)")
             except Exception as exc:
                 emit("STATUS", f"couldn't continue {resume_q}: {exc}")
+        # v0.12: the topic map of this talk (a continued talk picks up its map from the note).
+        topics = TopicMap.from_note(recorder.prior or "") or TopicMap()
+        topics_on = {"on": request.query.get("topics", "1") != "0", "pending": []}
+        recorder.topic_map = topics
         st = {
             "gen": 0,                 # bumped to cancel the reply being generated
             "play_until": 0.0,        # monotonic time when queued audio finishes playing
@@ -1422,6 +1429,33 @@ def main() -> None:
 
         def set_state(s: str) -> None:
             send(7, s.encode())
+
+        # ---------------- v0.12 topic map ----------------
+        def topic_quiet() -> bool:
+            """Juno silent and you not speaking: only then does the map update take a GPU step."""
+            return not (st["busy"] or time.monotonic() < st["play_until"] + 0.3 or turn["speaking"] or utter)
+
+        def topic_later() -> None:
+            """Queue the map update as an idle job (GPU thread). A newer turn replaces an unfinished update and
+            the next one covers both turns."""
+            turns_ = list(topics_on["pending"])
+            stats_: dict = {}
+
+            def alive() -> bool:
+                return not st["closed"] and topics_on["on"]
+
+            def done(text_: str) -> None:
+                topics.apply(text_, user=" / ".join(u_ for u_, _ in turns_))
+                topics_on["pending"] = topics_on["pending"][len(turns_):] if topics_on["pending"][:len(turns_)] == turns_ else topics_on["pending"]
+                topics.last_ms = stats_.get("busy_ms", 0.0)
+                event(**topics.event())
+                emit("TOPICS", f"turn {topics.turn}: {stats_.get('prompt', 0)} new prompt tokens (fixed prefix "
+                               f"{stats_.get('prefix', 0)}, cached={stats_.get('cached')}), {stats_.get('out', 0)} out, "
+                               f"gpu {stats_.get('busy_ms', 0):.0f} ms, wall {stats_.get('wall_ms', 0):.0f} ms, "
+                               f"{len(topics.nodes)} topics, style {topics.style()}: {stats_.get('text', '')[:300]!r}")
+            idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] != ("topics", id(topics))]
+            idle_jobs.append((("topics", id(topics)), topic_job.steps(topics, turns_, topic_quiet, alive, done, stats_)))
+            gpu_jobs.put(lambda: None)   # wake the GPU thread
 
         CARRY_S = 150.0   # how long unanswered words wait for the next turn
 
@@ -3100,6 +3134,10 @@ def main() -> None:
                         md += ("\n\n" + body_) if kind_ in ("table", "links", "markdown") else f"\n\n```{'' if kind_ == 'code' else kind_}\n{body_}\n```"
                     recorder.add_segment((first_audio or time.monotonic()) - recorder.start_mono, "Juno",
                                          said + (" [interrupted]" if interrupted else "") + md)
+                    # v0.12: the topic map updates after this reply has been spoken (never during it).
+                    if topics_on["on"] and not interrupted and text and not text.startswith("(") \
+                            and not topic_small_talk(text):
+                        topics_on["pending"] = (topics_on["pending"] + [(text[:400], (said + md)[:1200])])[-3:]
                 if web_turn or webstat["calls"]:
                     hosts_ = [(urlparse(s_.get("url", "")).hostname or "").removeprefix("www.") for s_ in (web.last_sources or [])]
                     names_ = {h_.split(".")[0] for h_ in hosts_ if h_} | {"wikipedia", "according to", "based on"}
@@ -3149,6 +3187,8 @@ def main() -> None:
                     st["busy"] = False
                     if not st["closed"]:
                         set_state("listening")
+                        if topics_on["pending"]:
+                            topic_later()
 
         # ---------------- websocket plumbing ----------------
         async def sender():
@@ -3217,6 +3257,7 @@ def main() -> None:
         await ws.send_bytes(b"\x00")
         event(t="note", path=str(recorder.path), resumed=recorder.prior is not None)
         event(t="day", **day_box.snapshot())   # habits and today's filed items for the Day panel
+        event(**topics.event()) if not topics.empty() else event(t="topicmap", reset=True)
         set_state("listening")
         send_task = asyncio.create_task(sender())
         save_task = asyncio.create_task(autosave())
@@ -3235,6 +3276,15 @@ def main() -> None:
                         mic_q.put("END")
                     elif data.get("type") == "stop_speaking":
                         barge_in()
+                    elif data.get("type") == "topic_style":
+                        # v0.12: a style picked by hand pins it for this talk; "auto" lets Juno pick again.
+                        topics.set_style(str(data.get("style") or ""))
+                        if not topics.empty():
+                            event(**topics.event())
+                    elif data.get("type") == "topics":
+                        topics_on["on"] = bool(data.get("on"))
+                        if topics_on["on"] and topics_on["pending"] and not st["busy"]:
+                            gpu_jobs.put(topic_later)
                     elif data.get("type") == "voice":
                         # v0.10.1: Settings > Voice (or the menu bar) picked a voice mid-conversation. It applies
                         # from the next sentence; when Juno is quiet, it loads now so the next reply doesn't wait.
@@ -3417,6 +3467,10 @@ def main() -> None:
             done = threading.Event()
             gpu_jobs.put(done.set)
             await asyncio.to_thread(done.wait, 10)
+            def drop_topics() -> None:   # GPU thread: the map's own cache (~0.1 GB) leaves with the talk
+                idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] != ("topics", id(topics))]
+                topic_job.cache = None
+            gpu_jobs.put(drop_topics)
             path = recorder.finish()
             if path is not None:
                 emit("SESSION_SAVED", str(path))

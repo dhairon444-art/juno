@@ -1,0 +1,103 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;">
+<style>
+  /* v0.12 Topic map panel: Juno's monochrome tokens (Theme.swift Mono), light and dark. */
+  :root { --bg:#0A0A0A; --surface:#121212; --raised:#1A1A1A; --line:#262626; --text:#EDEDED; --muted:#8A8A8A; --faint:#5A5A5A; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#FAFAFA; --surface:#FFFFFF; --raised:#F2F2F2; --line:#E4E4E4; --text:#111111; --muted:#6B6B6B; --faint:#A3A3A3; }
+  }
+  html, body { margin:0; padding:0; background:transparent; color:var(--text); height:100%; }
+  body { font:12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; -webkit-font-smoothing:antialiased; overflow:auto; }
+  #m { min-height:100%; display:flex; align-items:flex-start; justify-content:flex-start; padding:8px 6px; box-sizing:border-box; }
+  #m svg { flex:none; margin:0 auto; height:auto; }
+  .empty { color:var(--faint); font-size:11.5px; text-align:center; margin:28px auto 0; max-width:220px; line-height:1.45; }
+  svg .edgePath path, svg path.flowchart-link { stroke:var(--faint) !important; }
+  svg path.edge { stroke:var(--faint) !important; stroke-width:1.4px !important; }
+  svg marker path, svg .marker { fill:var(--faint) !important; stroke:var(--faint) !important; }
+  svg .edgeLabel, svg .edgeLabel rect { fill:var(--surface) !important; background:var(--surface) !important; }
+  svg .edgeLabel text, svg .edgeLabel span { fill:var(--muted) !important; color:var(--muted) !important; font-size:11px; }
+  svg .cluster rect { fill:transparent !important; stroke:var(--line) !important; }
+  svg .cluster-label text, svg .cluster-label span { fill:var(--muted) !important; color:var(--muted) !important; }
+  svg .mindmap-node line { stroke:transparent !important; }
+  /* option B: covered = grey fill, latest = ring, suggested = dotted and clickable */
+  svg g.cov :is(rect,circle,polygon,path.node-bkg,ellipse) { fill:var(--raised) !important; stroke:var(--raised) !important; stroke-width:1px !important; }
+  svg g.cov :is(.nodeLabel,span,p,text,tspan) { fill:var(--text) !important; color:var(--text) !important; }
+  svg g.cur :is(rect,circle,polygon,path.node-bkg,ellipse) { fill:var(--raised) !important; stroke:var(--text) !important; stroke-width:2px !important; }
+  svg g.cur :is(.nodeLabel,span,p,text,tspan) { fill:var(--text) !important; color:var(--text) !important; }
+  svg g.sug { cursor:pointer; }
+  svg g.sug :is(rect,circle,polygon,path.node-bkg,ellipse) { fill:transparent !important; stroke:var(--faint) !important; stroke-dasharray:1.5 3 !important; stroke-width:1.2px !important; }
+  svg g.sug :is(.nodeLabel,span,p,text,tspan) { fill:var(--muted) !important; color:var(--muted) !important; }
+  svg g.gap :is(rect,polygon) { fill:transparent !important; stroke:var(--faint) !important; stroke-dasharray:1.5 3 !important; }
+  svg g.gap :is(text,tspan,span) { fill:var(--faint) !important; }
+  svg g.sug:hover :is(rect,circle,polygon,path.node-bkg,ellipse) { stroke:var(--text) !important; }
+  svg g.sug:hover :is(.nodeLabel,span,p,text,tspan) { fill:var(--text) !important; color:var(--text) !important; }
+  svg g.head rect { fill:var(--raised) !important; stroke:var(--line) !important; }
+  svg g.head :is(text,tspan,span) { font-weight:600; fill:var(--text) !important; }
+  svg g.rowh rect { fill:transparent !important; stroke:var(--line) !important; }
+  svg g.rowh :is(text,tspan,span) { fill:var(--muted) !important; }
+  svg .timeline-node line, svg line.lineWrapper, svg .lineWrapper line { stroke:var(--faint) !important; }
+</style>
+</head>
+<body>
+<div id="m"><div class="empty">Talk for a bit and the topics appear here.</div></div>
+<script src="mermaid.min.js"></script>
+<script>
+(function () {
+  const post = (m) => { try { webkit.messageHandlers.topics.postMessage(m); } catch (_) {} };
+  const box = document.getElementById("m");
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  let last = null, seq = 0, scheme = "";
+
+  function init() {
+    const dark = !matchMedia("(prefers-color-scheme: light)").matches;
+    if (scheme === String(dark)) return;
+    scheme = String(dark);
+    const surface = css("--surface"), text = css("--text"), line = css("--line");
+    const tv = { darkMode: dark, background: surface, primaryColor: surface, primaryTextColor: text, primaryBorderColor: text,
+      secondaryColor: surface, tertiaryColor: surface, lineColor: css("--faint"), textColor: text, mainBkg: surface,
+      nodeBorder: text, clusterBkg: surface, titleColor: text, edgeLabelBackground: surface,
+      fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif', fontSize: "12px" };
+    for (let i = 0; i < 12; i++) { tv["cScale" + i] = surface; tv["cScaleLabel" + i] = text; tv["cScalePeer" + i] = line; tv["cScaleInv" + i] = text; }
+    mermaid.initialize({ startOnLoad: false, theme: "base", themeVariables: tv, securityLevel: "strict", htmlLabels: false,
+      mindmap: { padding: 8 }, flowchart: { curve: "basis", nodeSpacing: 20, rankSpacing: 28, padding: 9, htmlLabels: false },
+      timeline: { disableMulticolor: true } });
+  }
+
+  // Called by the app: {src, empty}. Same source twice does nothing (no flicker).
+  window.show = async function (d) {
+    if (last && d && last.src === d.src && last.scheme === scheme) return;
+    init();
+    last = Object.assign({}, d, { scheme });
+    if (!d || !d.src) { box.innerHTML = `<div class="empty">${d && d.empty ? d.empty : "Talk for a bit and the topics appear here."}</div>`; return; }
+    try {
+      const { svg } = await mermaid.render("t" + (++seq), d.src);
+      box.innerHTML = svg;
+    } catch (e) {
+      box.innerHTML = `<div class="empty">This style can't draw the talk yet. Pick another one above.</div>`;
+      post({ error: String(e && e.message || e).slice(0, 200) });
+      return;
+    }
+    const sv = box.querySelector("svg"), vb = sv && sv.viewBox && sv.viewBox.baseVal;
+    if (vb && vb.width) {
+      // Shrink to fit, but never below 75%: past that the labels can't be read, so the panel scrolls instead.
+      const room = box.clientWidth - 12;
+      sv.style.maxWidth = "none";
+      sv.style.width = (vb.width > room ? Math.max(room, vb.width * 0.75) : vb.width) + "px";
+    }
+    box.querySelectorAll("g.sug").forEach((g) => g.addEventListener("click", () => post({ pick: g.textContent.trim().replace(/^[○●]\s*/, "") })));
+    // Keep the latest topic in view.
+    const cur = box.querySelector("g.cur");
+    if (cur) {
+      const a = cur.getBoundingClientRect();
+      window.scrollTo({ left: window.scrollX + a.left + a.width / 2 - innerWidth / 2, top: window.scrollY + a.top + a.height / 2 - innerHeight / 2 });
+    }
+  };
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { const d = last; last = null; if (d) window.show(d); });
+  post({ ready: true });
+})();
+</script>
+</body>
+</html>
