@@ -256,9 +256,9 @@ def transcript_span(lines):
             line = lines[i]
             if line.lstrip().startswith("```"):
                 fenced = not fenced
-            if not fenced and (line.startswith(("## Tool calls", "## Choices", "## Research:",
-                                                "## Deep research:", "## Screen", "## Sources and web activity"))
-                               or line == "> [!abstract]- Thinking"):
+            if not fenced and (line in {"## Tool calls", "## Choices", "## Choices and quiz", "## Screen",
+                                        "## Sources and web activity", "> [!abstract]- Thinking"}
+                               or line.startswith(("## Research: ", "## Deep research: "))):
                 end = i
                 break
     return start, end
