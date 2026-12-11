@@ -9,6 +9,17 @@
   :root {
     --text: #ececf1; --muted: #9a9aa3; --faint: #5d5d66; --line: #26262b; --card: #111114; --code: #0b0b0d; --accent: #8b7cf6;
     --note: #38bdf8; --tip: #34d399; --warn: #fbbf24; --summary: #a78bfa; --danger: #fb7185;
+    --th-text: #d8d8de; --th-bg: #17171b; --row-alt: #0f0f12; --row-hover: #18181d; --quote: #c9c9d1; --icode: #1a1a1f;
+    --btn-hover: #1f1f25; --kv-bg: #0f0f12; --kv-line: #1c1c21; --edge: #8b8b96; --link: #8fd0ff; --pre-text: #e6e6eb;
+  }
+  /* v0.11.1: follows the app's light or dark appearance (it used to be dark-only: near-invisible in light mode). */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --text: #1d1d1f; --muted: #6e6e73; --faint: #a1a1a6; --line: #d9d9de; --card: #ffffff; --code: #1e1e22; --accent: #6d5ce7;
+      --note: #0284c7; --tip: #059669; --warn: #b45309; --summary: #7c3aed; --danger: #e11d48;
+      --th-text: #1d1d1f; --th-bg: #f2f2f5; --row-alt: #f8f8fa; --row-hover: #eef0f4; --quote: #3a3a3f; --icode: #ececf0;
+      --btn-hover: #e8e8ed; --kv-bg: #fafafc; --kv-line: #ececf0; --edge: #6e6e73; --link: #0a66c2; --pre-text: #e6e6eb;
+    }
   }
   html, body { margin: 0; padding: 0; background: transparent; color: var(--text); }
   body { font: 14px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
@@ -19,47 +30,47 @@
   h1 { font-size: 1.35em; } h2 { font-size: 1.2em; } h3 { font-size: 1.07em; } h4 { font-size: 1em; color: var(--muted); }
   ul, ol { margin: 0 0 .6em; padding-left: 1.4em; } li { margin: .15em 0; } li > ul, li > ol { margin: .15em 0; }
   li.task { list-style: none; margin-left: -1.3em; } li.task input { margin-right: .5em; accent-color: var(--accent); }
-  strong { font-weight: 650; } a { color: #8fd0ff; text-decoration: none; } a:hover { text-decoration: underline; }
+  strong { font-weight: 650; } a { color: var(--link); text-decoration: none; } a:hover { text-decoration: underline; }
   .site { font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; margin-left: 4px; vertical-align: 1px; }
   hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
-  blockquote { margin: 0 0 .6em; padding: .1em .9em; border-left: 3px solid var(--line); color: #c9c9d1; }
+  blockquote { margin: 0 0 .6em; padding: .1em .9em; border-left: 3px solid var(--line); color: var(--quote); }
   .callout { border-left: 3px solid var(--c); background: color-mix(in srgb, var(--c) 8%, transparent); border-radius: 0 8px 8px 0; padding: .5em .9em; margin: 0 0 .7em; color: var(--text); }
   .callout .ct { font-weight: 650; color: var(--c); font-size: 12.5px; letter-spacing: .02em; margin-bottom: .2em; display: flex; align-items: center; gap: 6px; }
   .callout p:last-child { margin-bottom: 0; }
-  code { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; background: #1a1a1f; border-radius: 4px; padding: .05em .35em; }
+  code { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; background: var(--icode); border-radius: 4px; padding: .05em .35em; }
   .block { position: relative; margin: 0 0 .8em; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
   .block .bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--muted); }
   .block .bar .t { flex: 1; text-transform: uppercase; letter-spacing: .05em; }
   .btn { border: 0; background: transparent; color: var(--muted); border-radius: 6px; padding: 3px 6px; cursor: pointer; font: inherit; display: inline-flex; align-items: center; }
-  .btn:hover { background: #1f1f25; color: var(--text); }
+  .btn:hover { background: var(--btn-hover); color: var(--text); }
   .btn svg { width: 14px; height: 14px; }
-  pre { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--code); }
+  pre { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--code); color: var(--pre-text); }
   pre code { background: transparent; padding: 0; font-size: 12.5px; line-height: 1.5; }
   .tw { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
   th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
   th[align="center"], td[align="center"] { text-align: center; } th[align="right"], td[align="right"] { text-align: right; }
-  th { font-weight: 650; color: #d8d8de; background: #17171b; position: sticky; top: 0; white-space: nowrap; }
-  tbody tr:nth-child(even) td { background: #0f0f12; }
-  tbody tr:hover td { background: #18181d; }
+  th { font-weight: 650; color: var(--th-text); background: var(--th-bg); position: sticky; top: 0; white-space: nowrap; }
+  tbody tr:nth-child(even) td { background: var(--row-alt); }
+  tbody tr:hover td { background: var(--row-hover); }
   .mermaid-out { padding: 10px; display: flex; justify-content: center; cursor: zoom-in; }
   .mermaid-out svg { max-width: 100%; height: auto; }
   .mermaid-out svg .lineWrapper line, .mermaid-out svg line[class*="timeline"], .mermaid-out svg .timeline-node line,
-  .mermaid-out svg path.lineWrapper, .mermaid-out svg g.lineWrapper line { stroke: #8b8b96 !important; }
-  .mermaid-out svg marker path, .mermaid-out svg #arrowhead path { fill: #8b8b96 !important; stroke: #8b8b96 !important; }
+  .mermaid-out svg path.lineWrapper, .mermaid-out svg g.lineWrapper line { stroke: var(--edge) !important; }
+  .mermaid-out svg marker path, .mermaid-out svg #arrowhead path { fill: var(--edge) !important; stroke: var(--edge) !important; }
   .chart-out { padding: 10px 12px; cursor: zoom-in; position: relative; height: 240px; }
   .wait { padding: 14px; color: var(--faint); font-size: 12px; display: flex; align-items: center; gap: 8px; }
   .wait::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--faint); border-top-color: transparent; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; padding: 10px; }
-  .kv { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: #0f0f12; }
+  .kv { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--kv-bg); }
   .kv .h { font-weight: 650; margin-bottom: 4px; }
-  .kv .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 2px 0; border-top: 1px solid #1c1c21; }
+  .kv .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 2px 0; border-top: 1px solid var(--kv-line); }
   .kv .row:first-of-type { border-top: 0; }
   .kv .k { color: var(--muted); } .kv .v { text-align: right; font-weight: 550; }
   .kv.best { border-color: color-mix(in srgb, var(--tip) 60%, transparent); }
   details { border: 1px solid var(--line); border-radius: 9px; padding: .4em .8em; margin: 0 0 .7em; background: var(--card); }
-  summary { cursor: pointer; font-weight: 600; color: #d8d8de; }
+  summary { cursor: pointer; font-weight: 600; color: var(--th-text); }
   details[open] summary { margin-bottom: .4em; }
   .katex-display { margin: .5em 0; overflow-x: auto; overflow-y: hidden; }
   .err { color: var(--warn); font-size: 12px; padding: 6px 10px 0; }
@@ -85,9 +96,13 @@
   };
   const CALLOUT = { NOTE: ["Note", "var(--note)"], TIP: ["Tip", "var(--tip)"], WARNING: ["Warning", "var(--warn)"], CAUTION: ["Caution", "var(--danger)"],
                     IMPORTANT: ["Important", "var(--summary)"], SUMMARY: ["Summary", "var(--summary)"] };
-  mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict", fontFamily: "-apple-system, sans-serif",
-                       themeVariables: {"background": "transparent", "primaryColor": "#1e1b33", "primaryTextColor": "#ececf1", "lineColor": "#8b8b96", "fontSize": "13px", "cScale0": "#38bdf8", "cScaleLabel0": "#0b0b0d", "cScaleInv0": "#38bdf8", "cScale1": "#34d399", "cScaleLabel1": "#0b0b0d", "cScaleInv1": "#34d399", "cScale2": "#fbbf24", "cScaleLabel2": "#0b0b0d", "cScaleInv2": "#fbbf24", "cScale3": "#a78bfa", "cScaleLabel3": "#0b0b0d", "cScaleInv3": "#a78bfa", "cScale4": "#fb7185", "cScaleLabel4": "#0b0b0d", "cScaleInv4": "#fb7185", "cScale5": "#f472b6", "cScaleLabel5": "#0b0b0d", "cScaleInv5": "#f472b6", "cScale6": "#38bdf8", "cScaleLabel6": "#0b0b0d", "cScaleInv6": "#38bdf8", "cScale7": "#34d399", "cScaleLabel7": "#0b0b0d", "cScaleInv7": "#34d399", "cScale8": "#fbbf24", "cScaleLabel8": "#0b0b0d", "cScaleInv8": "#fbbf24", "cScale9": "#a78bfa", "cScaleLabel9": "#0b0b0d", "cScaleInv9": "#a78bfa", "cScale10": "#fb7185", "cScaleLabel10": "#0b0b0d", "cScaleInv10": "#fb7185", "cScale11": "#f472b6", "cScaleLabel11": "#0b0b0d", "cScaleInv11": "#f472b6", "pie1": "#38bdf8", "pie2": "#34d399", "pie3": "#fbbf24", "pie4": "#a78bfa", "pie5": "#fb7185", "pie6": "#f472b6", "pie7": "#38bdf8", "pie8": "#34d399", "pie9": "#fbbf24", "pie10": "#a78bfa", "pie11": "#fb7185", "pie12": "#f472b6", "pieTitleTextColor": "#ececf1", "pieLegendTextColor": "#d8d8de", "pieStrokeColor": "#000", "pieSectionTextColor": "#0b0b0d", "pieOuterStrokeColor": "#26262b", "sectionBkgColor": "#1e1b33", "altSectionBkgColor": "#141417", "taskBkgColor": "#38bdf8", "taskTextColor": "#0b0b0d", "taskBorderColor": "#38bdf8", "activeTaskBkgColor": "#34d399", "activeTaskBorderColor": "#34d399", "doneTaskBkgColor": "#a78bfa", "doneTaskBorderColor": "#a78bfa", "critBkgColor": "#fb7185", "critBorderColor": "#fb7185", "gridColor": "#26262b", "todayLineColor": "#fbbf24", "titleColor": "#ececf1"} });
-  Chart.defaults.color = "#b4b4bd"; Chart.defaults.borderColor = "#26262b"; Chart.defaults.font.family = "-apple-system, sans-serif";
+  const LIGHT = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches;
+  const MV = {"background": "transparent", "primaryColor": "#1e1b33", "primaryTextColor": "#ececf1", "lineColor": "#8b8b96", "fontSize": "13px", "cScale0": "#38bdf8", "cScaleLabel0": "#0b0b0d", "cScaleInv0": "#38bdf8", "cScale1": "#34d399", "cScaleLabel1": "#0b0b0d", "cScaleInv1": "#34d399", "cScale2": "#fbbf24", "cScaleLabel2": "#0b0b0d", "cScaleInv2": "#fbbf24", "cScale3": "#a78bfa", "cScaleLabel3": "#0b0b0d", "cScaleInv3": "#a78bfa", "cScale4": "#fb7185", "cScaleLabel4": "#0b0b0d", "cScaleInv4": "#fb7185", "cScale5": "#f472b6", "cScaleLabel5": "#0b0b0d", "cScaleInv5": "#f472b6", "cScale6": "#38bdf8", "cScaleLabel6": "#0b0b0d", "cScaleInv6": "#38bdf8", "cScale7": "#34d399", "cScaleLabel7": "#0b0b0d", "cScaleInv7": "#34d399", "cScale8": "#fbbf24", "cScaleLabel8": "#0b0b0d", "cScaleInv8": "#fbbf24", "cScale9": "#a78bfa", "cScaleLabel9": "#0b0b0d", "cScaleInv9": "#a78bfa", "cScale10": "#fb7185", "cScaleLabel10": "#0b0b0d", "cScaleInv10": "#fb7185", "cScale11": "#f472b6", "cScaleLabel11": "#0b0b0d", "cScaleInv11": "#f472b6", "pie1": "#38bdf8", "pie2": "#34d399", "pie3": "#fbbf24", "pie4": "#a78bfa", "pie5": "#fb7185", "pie6": "#f472b6", "pie7": "#38bdf8", "pie8": "#34d399", "pie9": "#fbbf24", "pie10": "#a78bfa", "pie11": "#fb7185", "pie12": "#f472b6", "pieTitleTextColor": "#ececf1", "pieLegendTextColor": "#d8d8de", "pieStrokeColor": "#000", "pieSectionTextColor": "#0b0b0d", "pieOuterStrokeColor": "#26262b", "sectionBkgColor": "#1e1b33", "altSectionBkgColor": "#141417", "taskBkgColor": "#38bdf8", "taskTextColor": "#0b0b0d", "taskBorderColor": "#38bdf8", "activeTaskBkgColor": "#34d399", "activeTaskBorderColor": "#34d399", "doneTaskBkgColor": "#a78bfa", "doneTaskBorderColor": "#a78bfa", "critBkgColor": "#fb7185", "critBorderColor": "#fb7185", "gridColor": "#26262b", "todayLineColor": "#fbbf24", "titleColor": "#ececf1"};
+  if (LIGHT) Object.assign(MV, {"primaryColor": "#ede9fe", "primaryTextColor": "#1d1d1f", "primaryBorderColor": "#a78bfa", "lineColor": "#6e6e73",
+    "pieTitleTextColor": "#1d1d1f", "pieLegendTextColor": "#3a3a3f", "pieStrokeColor": "#fff", "pieOuterStrokeColor": "#d9d9de",
+    "sectionBkgColor": "#ede9fe", "altSectionBkgColor": "#f5f5f7", "gridColor": "#d9d9de", "titleColor": "#1d1d1f", "textColor": "#1d1d1f"});
+  mermaid.initialize({ startOnLoad: false, theme: LIGHT ? "default" : "dark", securityLevel: "strict", fontFamily: "-apple-system, sans-serif", themeVariables: MV });
+  Chart.defaults.color = LIGHT ? "#4a4a50" : "#b4b4bd"; Chart.defaults.borderColor = LIGHT ? "#d9d9de" : "#26262b"; Chart.defaults.font.family = "-apple-system, sans-serif";
   const PALETTE = ["#38bdf8", "#34d399", "#fbbf24", "#a78bfa", "#fb7185", "#f472b6", "#60a5fa", "#f97316"];
 
   const cache = {};          // rendered diagrams and charts by source hash (kept across streaming updates)
@@ -283,7 +298,7 @@
     const img = new Image(); const bb = svg.getBoundingClientRect(); const scale = 2;
     await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml); });
     const c = document.createElement("canvas"); c.width = Math.max(1, bb.width * scale); c.height = Math.max(1, bb.height * scale);
-    const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const g = c.getContext("2d"); g.fillStyle = LIGHT ? "#fff" : "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL("image/png");
   }
 

@@ -482,11 +482,12 @@ struct HistoryDetail: View {
             extra = []
         }
         for raw in body.components(separatedBy: "\n") {
-            if raw.hasPrefix("**["), let close = raw.range(of: "] "), let colon = raw.range(of: ":** ") {
+            if raw.hasPrefix("**["), let close = raw.range(of: "] "), let colon = raw.range(of: ":**") {
                 flush()
+                // v0.11.1: a reply that opens with a table or list has nothing after the label (it starts below).
                 cur = (String(raw[raw.index(raw.startIndex, offsetBy: 3)..<close.lowerBound]), String(raw[close.upperBound..<colon.lowerBound]),
-                       String(raw[colon.upperBound...]))
-            } else if cur != nil, !raw.hasPrefix(">") {
+                       String(raw[colon.upperBound...]).trimmingCharacters(in: .whitespaces))
+            } else if cur != nil, !raw.hasPrefix("> **") {
                 extra.append(raw)
             }
         }
@@ -494,22 +495,11 @@ struct HistoryDetail: View {
         return out
     }
 
+    /// v0.11.1: everything saved under a reply (tables, lists, checklists, callouts, Mermaid, charts, code, links)
+    /// as one Markdown block for the shared renderer, so each format looks as it did in the chat.
     static func blocks(_ s: String) -> [DisplayBlock] {
-        var out: [DisplayBlock] = []
-        var rest = s
-        while let a = rest.range(of: "```") {
-            let after = rest[a.upperBound...]
-            guard let b = after.range(of: "```") else { break }
-            let inner = String(after[..<b.lowerBound])
-            let first = inner.components(separatedBy: "\n").first?.trimmingCharacters(in: .whitespaces) ?? ""
-            out.append(DisplayBlock(kind: first == "mermaid" ? "mermaid" : "code", body: inner.components(separatedBy: "\n").dropFirst().joined(separator: "\n")))
-            rest = String(rest[..<a.lowerBound]) + String(after[b.upperBound...])
-        }
-        let table = rest.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("|") }
-        if table.count >= 2 { out.append(DisplayBlock(kind: "table", body: table.joined(separator: "\n"))) }
-        let md = rest.components(separatedBy: "\n").filter { let t = $0.trimmingCharacters(in: .whitespaces); return t.hasPrefix("- [") || t.hasPrefix("* [") }
-        if !md.isEmpty { out.append(DisplayBlock(kind: "links", body: md.joined(separator: "\n"))) }
-        return out
+        let md = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return md.isEmpty ? [] : [DisplayBlock(kind: "markdown", body: md)]
     }
 
     private var sections: (thinking: [String], sources: [(String, URL)]) {

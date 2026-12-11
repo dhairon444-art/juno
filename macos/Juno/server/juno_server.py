@@ -51,6 +51,7 @@ from web_tools import Connectivity, WebSession, has_figures
 from vision import Vision
 from research import Researcher, search as web_search_backend
 from vad import FRAME, TurnDetector, use_silero
+from screen_text import ScreenSplitter, format_note, has_format, says_shown, show_nudge, wants_format
 from speech_text import EOS_EARLY_MS, EOS_HESITANT_MS, EOS_MIN_MS, Pacer, gate, paced as _paced, sounds_unfinished, speakable
 import assistant as asst
 # Things worth capturing (only then the extraction step runs; plain chat costs nothing extra).
@@ -141,14 +142,17 @@ SPOKEN_STYLE = (
     "personality sets your tone. Spoken replies are short by default: lead with the answer in a short first sentence, "
     "then one or two more (about 50 words in all). Go longer only when they ask you to explain, go into detail or tell "
     "them more, and even then use short sentences. Put long detail (steps, lists, comparisons, figures) on screen in a "
-    "block and say one line about it, instead of reading it all out."
+    "block and say one line about it, instead of reading it all out. These spoken rules are for your words only: the "
+    "screen blocks below can hold tables, diagrams, charts, checklists and code, and the 'about 50 words' limit "
+    "doesn't apply to them."
 )
 CHAT_STYLE = (
     "CHAT FORMAT: this is typed chat, read on screen. Use whatever format shows the answer best, freely: short "
     "paragraphs, lists, **bold** key terms, ### headings for longer answers, tables for comparisons, - [ ] task lists "
     "for plans, > [!TIP] / > [!WARNING] / > [!SUMMARY] callouts, ```mermaid diagrams for processes, timelines and "
     "concept maps, ```chart for numbers, ```cards for quick facts, $maths$, and ```lang code. Small talk stays plain. "
-    "No emojis."
+    "Everything here renders, tables and diagrams included: when the user asks for a table, chart, diagram, list or "
+    "checklist, give exactly that; never say you can't show one. No emojis."
 )
 DISPLAY_RULES = (
     "SCREEN: the user also sees your reply on screen. When a format expresses the answer or data better than speech, "
@@ -156,7 +160,13 @@ DISPLAY_RULES = (
     "```mermaid (flowchart TD, sequenceDiagram, timeline, mindmap, gantt, pie) for processes, timelines and concepts, "
     "```chart for numbers, ```cards for quick facts, ```links for real links from tools, ```math or ```code. Casual "
     "chat, opinions and single facts stay plain speech. Outside the blocks, speak a one or two sentence summary and say "
-    "it's on screen ('I've put a comparison table on screen: the Pixel wins on battery'). Never read a block aloud."
+    "it's on screen, then write the block itself in the same reply, for example:\n"
+    "The Pixel is the cheapest of the three; the table is on screen.\n```table\n| Phone | Price |\n|---|---|\n"
+    "| Pixel 10 | $999 |\n| iPhone 17 | $1,099 |\n```\nSaying it's on screen without the block shows nothing. "
+    "Never read a block aloud. "
+    "Lists and checklists for the screen go in a ```markdown block. When the user asks for a table, chart, diagram, "
+    "list, checklist or code (typed or spoken, 'in a table', 'tabular format', 'in the chat'), always give it in a "
+    "block, even for a few rows, and even to reformat something you said earlier; never say you can't show it."
 )
 
 # The thinker writes the richer answers: the full format guide lives in its (cached) system prompt.
@@ -263,6 +273,9 @@ THINK_OPEN = ("<think>", "<|channel>thought")
 THINK_CLOSE = ("</think>", "<channel|>")
 
 
+# Tools that read the owner's own calendar, reminders, mail, messages or files: after one runs, a reply may state them.
+PRIVATE_READS = {"calendar_events", "reminder_lists", "list_reminders", "search_conversations", "read_conversation",
+                 "find_files", "read_file", "read_browser_tabs", "mail_unread", "messages_unread"}
 DISPLAY_KINDS = ("table", "mermaid", "links", "code", "markdown", "chart", "cards", "kv", "math")
 
 
@@ -903,7 +916,9 @@ def main() -> None:
             # The thinker answers out loud: give the substance in a few spoken sentences (cached with the system).
             sys_ += ("\n\nTHINKER, SPOKEN: you are answering out loud for a harder question. Give the useful substance in "
                      "at most five short spoken sentences unless the user asked for detail; put any long comparison in a table "
-                     "block on screen instead of reading it out.")
+                     "block on screen instead of reading it out. In this spoken mode, everything that isn't said aloud "
+                     "(tables, lists, checklists, diagrams, charts, code) goes in ``` blocks on screen; never read their "
+                     "rows or steps aloud.")
         if inline_tools and sys_.startswith(inline_tools):
             sys_ = sys_[len(inline_tools):].lstrip("\n")
         if b["inline"]:
@@ -1004,7 +1019,7 @@ def main() -> None:
     if heavy_cloud:
         emit("STATUS", f"heavy brain: {cloud_name} {heavy_cloud[1]} (cloud; asks before each use)")
 
-    def cloud_answer(messages: list, say, send_text, speak, cancelled, persona_: str, trace) -> bool:
+    def cloud_answer(messages: list, say, send_text, speak, cancelled, persona_: str, trace, show=None) -> bool:
         """Answer this turn with the cloud heavy brain. False: not possible (offline, error); answer locally."""
         if not net.online:
             say("I'm offline, so I'll answer here on the Mac.")
@@ -1021,11 +1036,16 @@ def main() -> None:
         trace("cloud", f"Asking {cloud_name} ({heavy_cloud[1]}); sent {len(hist)} turns"
                        + (" with your profile" if args.cloud_context else ", no profile or notes"))
         full_, buf_ = "", ""
+        split_ = None if args.chat or show is None else ScreenSplitter(take_fences=True)   # v0.11.1: on screen, not spoken
         try:
             for piece in cb.stream(system_, hist):
                 if cancelled():
                     break
                 full_ += piece
+                if split_ is not None:
+                    piece, scr_ = split_.feed(piece)
+                    for k_, b_ in scr_:
+                        show(b_ if k_ == "fence" else k_ + "\n" + b_)
                 buf_ += piece
                 if args.chat:
                     cut = buf_.rfind("\n") + 1
@@ -1042,6 +1062,11 @@ def main() -> None:
             if not full_:
                 say(f"I couldn't reach {cloud_name}, so I'll answer here on the Mac.")
                 return False
+        if split_ is not None and not cancelled():
+            rest_, scr_ = split_.feed("", final=True)
+            for k_, b_ in scr_:
+                show(b_ if k_ == "fence" else k_ + "\n" + b_)
+            buf_ += rest_
         if buf_.strip() and not cancelled():
             (send_text if args.chat else speak)(buf_)
         messages.append({"role": "assistant", "content": full_.strip() or "..."})
@@ -1952,7 +1977,8 @@ def main() -> None:
                 if first_audio is None:
                     first_audio = time.monotonic()
                     marks.setdefault("chunk1", first_audio)
-                spoken.append(seg.strip())
+                # v0.11.1: kept with its line breaks, so tables and lists reach the session note (and History) intact.
+                spoken.append(seg if seg.strip() else "\n")
                 send(2, seg.encode())
 
             def speak(chunk: str) -> bool:
@@ -2055,7 +2081,8 @@ def main() -> None:
                 rows = [ln for ln in body.splitlines() if ln.strip().startswith("|") and not re.fullmatch(r"[|:\-\s]+", ln.strip())]
                 if kind == "mermaid":
                     body = fix_mermaid(body)
-                if (kind == "table" and len(rows) < 3) or (kind == "mermaid" and len(re.findall(r"--|==|->>|-->>", body)) < 2
+                # v0.11.1: a table the owner asked for is kept even when it is small (a header and one row).
+                if (kind == "table" and len(rows) < (2 if st.get("want_format") else 3)) or (kind == "mermaid" and len(re.findall(r"--|==|->>|-->>", body)) < 2
                                                            and not re.match(r"\s*(timeline|mindmap|pie|gantt|quadrantChart)", body)):
                     emit("DISPLAY", f"dropped a trivial {kind}")
                     return
@@ -2359,6 +2386,19 @@ def main() -> None:
                 sampler = make_sampler(temp=st.get("temp", args.temp), top_p=0.9)
                 full = ""
                 buf = ""
+                # v0.11.1: a bare Markdown table or checklist in a spoken reply goes to the screen, never the voice.
+                screen_ = None if args.chat else ScreenSplitter()
+
+                def priv_(s_: str) -> bool:
+                    # Stating the calendar, reminders or files is fine once a tool that reads them ran this turn.
+                    return claims_private(s_) and not st.get("private_ran")
+
+                def to_screen(pairs_: list) -> None:
+                    for k_, b_ in pairs_:
+                        if check_sources and priv_(b_):
+                            guard["source"] = "private"
+                            continue
+                        show_block(k_ + "\n" + b_)
                 in_think = False
                 in_tool = False
                 t0 = time.monotonic()
@@ -2427,6 +2467,9 @@ def main() -> None:
                                 piece = piece.split(closer, 1)[1]
                             else:
                                 continue
+                        if screen_ is not None and live:
+                            piece, scr_ = screen_.feed(piece)
+                            to_screen(scr_)
                         buf += piece
                         if not drafting[0] and piece.strip() and (B is not None or "tool_end" in marks) and tool_start_ not in buf + piece:
                             drafting[0] = True
@@ -2443,7 +2486,7 @@ def main() -> None:
                                 disp.update(on=True, text="")
                             if "```" in buf:
                                 inner, buf = buf.split("```", 1)
-                                if check_sources and claims_private(disp["text"] + inner):
+                                if check_sources and priv_(disp["text"] + inner):
                                     guard["source"] = "private"   # a made-up calendar/mail record: never show it
                                     live = False
                                     disp["on"] = False
@@ -2471,8 +2514,8 @@ def main() -> None:
                                     guard["plan"] = True
                                     live = False
                                     continue
-                                if check_sources and (claims_source(seg) or claims_private(seg)):
-                                    guard["source"] = "private" if claims_private(seg) else True
+                                if check_sources and (claims_source(seg) or priv_(seg)):
+                                    guard["source"] = "private" if priv_(seg) else True
                                     live = False
                                     continue
                                 send_text(seg)
@@ -2497,9 +2540,9 @@ def main() -> None:
                                 guard["hit"] = True
                                 live = False
                                 break
-                            if check_sources and (claims_source(chunk) or claims_private(chunk)):
+                            if check_sources and (claims_source(chunk) or priv_(chunk)):
                                 # Would cite a search or reading, or the user's calendar/files, that no tool gave: stop here.
-                                guard["source"] = "private" if claims_private(chunk) else True
+                                guard["source"] = "private" if priv_(chunk) else True
                                 live = False
                                 break
                             if not speak(chunk):
@@ -2508,6 +2551,11 @@ def main() -> None:
                             break
                     if cancelled():
                         break
+                if screen_ is not None and live and not cancelled():
+                    rest_, scr_ = screen_.feed("", final=True)
+                    to_screen(scr_)
+                    if not in_tool:
+                        buf += rest_
                 if live and args.chat and not cancelled() and buf.strip():
                     if not (args.tools and looks_like_tool_text(buf)) and not (check_claims and act_req["on"] and announces_plan(buf)):
                         send_text(buf)
@@ -2517,8 +2565,8 @@ def main() -> None:
                         pass
                     elif check_claims and claims_action(buf):
                         guard["hit"] = True
-                    elif check_sources and (claims_source(buf) or claims_private(buf)):
-                        guard["source"] = "private" if claims_private(buf) else True
+                    elif check_sources and (claims_source(buf) or priv_(buf)):
+                        guard["source"] = "private" if priv_(buf) else True
                     else:
                         speak(buf)
                 perf["llm_s"] += (time.monotonic() - t0) - (perf["tts_s"] - tts_before)
@@ -2623,6 +2671,13 @@ def main() -> None:
 
                 if not internal and day_turn(text):
                     return
+                # v0.11.1: "in a table", "tabular format", "draw a flowchart": say so in the turn, so the model shows it
+                # (it used to answer "I can't present a tabular format in this chat") and speaks one line about it.
+                st["want_format"] = None if internal or text.startswith("(") else wants_format(text)
+                if st["want_format"]:
+                    extra_ctx += format_note(st["want_format"], bool(args.chat))
+                    trace("route", f"You asked for a {st['want_format']}: shown on screen")
+                    emit("FORMAT", f"asked for a {st['want_format']}: {text[:100]!r}")
                 if not internal and "?" not in text and len(text.split()) <= 25 and feeling_in(text):
                     # Just sharing a feeling: no lookups, no facts; a short, warm reply in its own words.
                     extra_ctx += ("\n\n(They're telling you how they feel. Reply warmly in one or two sentences, "
@@ -2698,9 +2753,11 @@ def main() -> None:
                 t_llm = time.monotonic()
                 said_parts: list[str] = []
                 used_tool = False
+                st["private_ran"] = False
                 nudged = False
                 src_nudged = False
                 plan_nudged = False
+                shown_nudged = False
                 net_nudged = False
                 act_req["on"] = bool(args.tools and ACT_ASK.search(text or ""))
                 acted = confirmed_ok
@@ -2789,6 +2846,9 @@ def main() -> None:
                             "results, answer in a few spoken sentences with the concrete names, prices and figures the "
                             "results give, and name one or two sites by their plain name (Finder, not finder.com.au). Don't "
                             "tell the user to go and check the sites themselves unless the results have no figures at all.)")
+                        if st.get("want_format"):
+                            messages[-1]["content"] += (" (They asked for a " + st["want_format"] + ": after the spoken "
+                                                        "line, put the names and figures in it on screen, as asked above.)")
                     heading("Searching the web")
                     say(web_ack(text))
                     marks["ack"] = time.monotonic()
@@ -2811,7 +2871,7 @@ def main() -> None:
                     messages.append({"role": "assistant", "content": q_})
                     rounds = 0
                 elif st["use"] == "cloud":
-                    if cloud_answer(messages, say, send_text, speak, cancelled, persona, trace):
+                    if cloud_answer(messages, say, send_text, speak, cancelled, persona, trace, show_block):
                         rounds = 0
                     else:
                         st["use"] = "thinker" if thinker_on() else None
@@ -2890,6 +2950,16 @@ def main() -> None:
                             emit("TOOLCALL", f"nudge: said there is no internet while online: {reply_text[:120]!r}")
                             messages.append({"role": "assistant", "content": reply_text})
                             messages.append({"role": "user", "content": NET_NUDGE})
+                            continue
+                        # v0.11.1: "I've put a table on screen" and nothing else (the small talker stops after the line):
+                        # ask once for the block itself; it goes to the screen, and nothing more is spoken.
+                        if (not shown_nudged and not shown and not has_format(reply_text) and not acted
+                                and (st.get("want_format") or (says_shown(reply_text) and not args.chat))):
+                            shown_nudged = True
+                            emit("FORMAT", f"nudge: said it's shown but wrote no block: {reply_text[:120]!r}")
+                            trace("act", "Said it was on screen but wrote nothing: asked for the block itself")
+                            messages.append({"role": "assistant", "content": reply_text})
+                            messages.append({"role": "user", "content": show_nudge(st.get("want_format"), bool(args.chat))})
                             continue
                         # A clear action request answered with a plan, or with a short line and no tool
                         # ("Pause the music."), gets one nudge to act; questions and refusals don't.
@@ -2992,6 +3062,8 @@ def main() -> None:
                         marks["hold"] = len(spoken)  # the answer proper starts after this
                     marks.setdefault("r1_end", time.monotonic())
                     result = run_tool(name, targs, "not needed (read-only or navigation)")
+                    if name in PRIVATE_READS and result.get("ok"):
+                        st["private_ran"] = True
                     last_result["r"] = result
                     marks.setdefault("tool_end", time.monotonic())
                     if name in ACTION_TOOLS and result.get("ok"):
@@ -3002,6 +3074,7 @@ def main() -> None:
                         if result.get("ok"):
                             webstat["sources"] = max(webstat["sources"], len(web.last_sources or []))
                     if (web_turn and name in WEB_SEARCHY and result.get("ok") and webstat["synth"] == "talker"
+                            and not st.get("want_format")   # the compact thinker answers in speech only, no table
                             and not queued and not args.chat and wants_comparison(text) and brains["thinker"] is not None):
                         # Weighing several options: the thinker, on the compact results only (not the history).
                         said_t = thinker_compact(text, result)
@@ -3011,7 +3084,8 @@ def main() -> None:
                             break
                         webstat["synth"] = "talker (thinker too slow)"
 
-                said = " ".join(said_parts).strip()
+                said = (" ".join(said_parts) if not args.chat else
+                        "".join(p_ if p_.endswith("\n") else p_ + "\n" for p_ in said_parts)).strip()
                 if (rp := refusal_phrase(said)):
                     emit("REFUSAL", f"{rp!r} in reply to {text[:120]!r}: {said[:240]!r}")
                 interrupted = cancelled() and not st["closed"]

@@ -388,7 +388,11 @@ class SessionRecorder:
         if segs:
             for offset, speaker, text in segs:
                 mm, ss = divmod(int(offset), 60)
-                body.append(f"**[{mm:02d}:{ss:02d}] {speaker}:** {text}")
+                if "\n" in text and re.match(r"([|#>]|[-*] |\d+[.)] |```)", text):
+                    # v0.11.1: a reply that opens with a table, heading or list starts below the label, so it renders.
+                    body.append(f"**[{mm:02d}:{ss:02d}] {speaker}:**\n\n{text}")
+                else:
+                    body.append(f"**[{mm:02d}:{ss:02d}] {speaker}:** {text}")
                 body.append("")
         else:
             body.append("_Nothing was said in this session._")
