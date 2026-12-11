@@ -1373,6 +1373,13 @@ def main() -> None:
 
         show = {"on": request.query.get("showThinking") == "1"}
 
+        def short_args(a: dict) -> dict:
+            """v0.11: a tool's arguments for the app's task list and transcript rows (short values only)."""
+            out_ = {}
+            for k_, v_ in list(a.items())[:6]:
+                out_[k_] = v_ if isinstance(v_, (int, float, bool)) else str(v_)[:160]
+            return out_
+
         def trace(kind: str, text_: str) -> None:
             """Activity trace: a few words on screen while Juno works; the whole trace is kept in the session
             note (a folded Thinking section, linked from the day's journal), not on screen."""
@@ -1580,7 +1587,7 @@ def main() -> None:
             t = time.strftime("%H:%M:%S")
             set_state("checking" if name in ("web_search", "research", "read_page", "extract_page", "web_search_and_open",
                                              "get_video_transcript", "transcribe_video_audio") else "working")
-            event(t="tool", phase="start", name=name)
+            event(t="tool", phase="start", name=name, args=short_args(clean))
             heading(heading_for_call(name, clean))
             if name in VISION_TOOLS:
                 result = look(name, clean)
@@ -1688,7 +1695,7 @@ def main() -> None:
                                       "result": ("ok: " if result.get("ok") else "failed: ") + str(summary)})
             emit("TOOLCALL", f"{name} {json.dumps(clean)} -> {str(summary)[:200]}")
             trace("result", f"{name}: {str(summary)[:300]}")
-            event(t="tool", phase="end", name=name, ok=bool(result.get("ok")), summary=str(summary)[:160])
+            event(t="tool", phase="end", name=name, ok=bool(result.get("ok")), summary=str(summary)[:160], args=short_args(clean))
             if name in WEB_TOOLS and result.get("ok") and web.last_sources:
                 trace("sources", ", ".join(urlparse(s_["url"]).hostname or s_["url"] for s_ in web.last_sources[:10]))
                 event(t="sources", items=[{"title": s_["title"], "url": s_["url"]} for s_ in web.last_sources[:6]])
@@ -2645,7 +2652,7 @@ def main() -> None:
                             correct = idx is not None and idx + 1 == asked["correct"]
                             res_["correct"] = correct
                             res_["right_answer"] = opts[asked["correct"] - 1] if 0 < asked["correct"] <= len(opts) else None
-                        event(t="choice_done", index=idx if idx is not None else -1, correct=correct,
+                        event(t="choice_done", index=idx if idx is not None else -1, correct=correct, chosen=str(chosen)[:200],
                               explanation=str(asked.get("explanation") or "")[:300])
                         recorder.choices.append((asked["question"], opts, chosen, correct))
                         trace("result", f"choice: {chosen}" + ("" if correct is None else (" (correct)" if correct else " (wrong)")))
@@ -2947,11 +2954,16 @@ def main() -> None:
                         opts = opts[:6]
                         if len(opts) >= 2:
                             q = str(targs.get("question") or "").strip()
+                            try:   # v0.11: Juno's recommended option (1-based); without one, the first is her pick
+                                rec_ = int(targs.get("recommended") or 0) - 1
+                            except (TypeError, ValueError):
+                                rec_ = -1
+                            rec_ = rec_ if 0 <= rec_ < len(opts) else (-1 if targs.get("quiz") else 0)
                             st["pending_choice"] = {"question": q, "options": opts, "quiz": bool(targs.get("quiz")),
                                                     "correct": targs.get("correct"), "explanation": targs.get("explanation"),
                                                     "allow_other": bool(targs.get("allow_other"))}
                             event(t="choice", question=q, options=opts, quiz=bool(targs.get("quiz")),
-                                  allow_other=bool(targs.get("allow_other")))
+                                  allow_other=bool(targs.get("allow_other")), recommended=rec_)
                             say(spoken_choice(q, opts))
                             emit("TOOLCALL", f"ask_choice {json.dumps(targs)[:200]} awaiting an answer")
                             break
@@ -3282,9 +3294,15 @@ def main() -> None:
                     elif data.get("type") == "choice" and st.get("pending_choice"):
                         # A clicked or keyed option: answer it like a spoken turn.
                         try:
-                            st["pending_choice"]["clicked"] = int(data.get("index"))
+                            i_ = int(data.get("index"))
                         except (TypeError, ValueError):
-                            pass
+                            i_ = -1
+                        if 0 <= i_ < len(st["pending_choice"].get("options") or []):
+                            st["pending_choice"]["clicked"] = i_
+                        else:
+                            # v0.11: an answer in the owner's own words (the box under the options) is an answer,
+                            # not a new request (index -1 used to pick the last option).
+                            st["pending_choice"]["allow_other"] = True
                         typed = str(data.get("text") or "")[:200] or "(chose an option)"
                         if assistant_audible():
                             barge_in()

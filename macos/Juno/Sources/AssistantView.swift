@@ -139,6 +139,7 @@ final class AssistantStore: ObservableObject {
                             priority: (d["priority"] as? Int) ?? 0,
                             area: map[id] ?? LifeArea.guess(title + " " + ((d["list"] as? String) ?? "")).rawValue)
         }
+        TaskBook.shared.syncReminders(tasks)
     }
 
     func setArea(_ id: String, _ area: LifeArea) {

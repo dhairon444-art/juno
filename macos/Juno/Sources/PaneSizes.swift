@@ -12,8 +12,11 @@ final class PaneSizes: ObservableObject {
 
     enum Pane: String, CaseIterable {
         case left, right, calendarDay, calendarDrawer, journalList, historyList
+        /// v0.11: the height of Talk's voice-line area above the conversation history.
+        case talkVisual
         var standard: Double {
             switch self {
+            case .talkVisual: return 290
             case .left, .right: return 232
             case .calendarDay: return 300
             case .calendarDrawer: return 320
@@ -23,6 +26,7 @@ final class PaneSizes: ObservableObject {
         }
         var range: ClosedRange<Double> {
             switch self {
+            case .talkVisual: return 190...560
             case .left, .right: return 170...440
             case .calendarDay: return 220...420
             case .calendarDrawer: return 260...440

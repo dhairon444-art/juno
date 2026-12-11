@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         web.onAssistantMode = { [weak self] in self?.showAssistant(start: true) }
         web.onCheckin = { kind, time in AssistantStore.shared.setCheckin(kind, time) }
         AssistantStore.shared.onCheckinDue = { [weak self] kind in
+            TaskBook.shared.checkin(kind)   // v0.11: each check-in is a task in the list
             self?.showAssistant(start: false)
             AssistantStore.shared.briefShown = kind
             if kind == "wrapup" { self?.web.finaliseDay() }

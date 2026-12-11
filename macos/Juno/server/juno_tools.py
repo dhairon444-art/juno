@@ -118,7 +118,8 @@ TOOLS = [
         "out; the answer comes back to you. For a quiz, give the correct option number and a one-line explanation.",
         {"question": S, "options": {"type": "array", "items": S, "description": "2 to 6 short options"},
          "quiz": {"type": "boolean"}, "correct": {"type": "integer", "description": "quiz only: 1-based number of the right option"},
-         "explanation": S, "allow_other": {"type": "boolean", "description": "also accept a free answer"}},
+         "explanation": S, "allow_other": {"type": "boolean", "description": "also accept a free answer"},
+         "recommended": {"type": "integer", "description": "1-based number of the option you recommend (not for a quiz)"}},
         ["question", "options"]),
     _fn("save_as", "Save the last transcript or extracted page (or given text) as Excel, Word, CSV, or a note in the Obsidian vault. "
         "Files go to the Exports folder in Documents and are never overwritten.",

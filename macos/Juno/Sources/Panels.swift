@@ -11,10 +11,13 @@ enum PanelSide: String, Codable { case left, right }
 enum PanelID: String, CaseIterable, Codable, Identifiable {
     case sections, working, done, needs, day, calendar, habits, journal, sources, ram, thinking
     var id: String { rawValue }
+    /// v0.11: "Working on", "Needs you" and "Done" became one Tasks panel (it keeps the "working" key, so saved
+    /// layouts keep its place); the old two still decode from saved layouts but are folded into it.
+    static var allCases: [PanelID] { [.sections, .working, .day, .calendar, .habits, .journal, .sources, .ram, .thinking] }
     var title: String {
         switch self {
         case .sections: return "Sections"
-        case .working: return "Working on"
+        case .working: return "Tasks"
         case .done: return "Done"
         case .needs: return "Needs you"
         case .day: return "Day"
@@ -37,7 +40,7 @@ final class PanelLayout: ObservableObject {
         var right: [PanelID]
         var folded: [PanelID]
     }
-    static let standard = Layout(left: [.sections, .ram], right: [.working, .needs, .done, .day], folded: [])
+    static let standard = Layout(left: [.sections, .ram], right: [.working, .day], folded: [])
 
     @Published private(set) var layout: Layout
 
@@ -48,6 +51,14 @@ final class PanelLayout: ObservableObject {
         }
         // Each panel at most once (a hand-edited or older file can't duplicate one).
         var seen = Set<PanelID>()
+        // v0.11: Needs you and Done live inside Tasks now; Tasks takes the place of the first of the three.
+        for side in [\Layout.left, \Layout.right] {
+            if let i = l[keyPath: side].firstIndex(where: { [.working, .needs, .done].contains($0) }) {
+                l[keyPath: side][i] = .working
+            }
+            l[keyPath: side].removeAll { $0 == .needs || $0 == .done }
+        }
+        l.folded.removeAll { $0 == .needs || $0 == .done }
         l.left = l.left.filter { seen.insert($0).inserted }
         l.right = l.right.filter { seen.insert($0).inserted }
         layout = l
@@ -197,6 +208,7 @@ struct PanelCard: View {
     @EnvironmentObject var web: WebController
     @ObservedObject private var store = AssistantStore.shared
     @ObservedObject private var sizes = PaneSizes.shared
+    @ObservedObject private var book = TaskBook.shared
     @State private var hover = false
     @State private var targeted = false
     /// The body's natural height, where a drag starts from when no height is set yet.
@@ -307,7 +319,9 @@ struct PanelCard: View {
     private var count: String? {
         let model = WorkModel(web: web, store: store)
         switch id {
-        case .working: return model.current.map { "step \(min($0.done + 1, $0.steps.count)) of \($0.steps.count)" }
+        case .working:
+            let book = TaskBook.shared
+            return book.needsCount > 0 ? "\(book.needsCount) needs you" : (book.runningCount > 0 ? "\(book.runningCount) running" : nil)
         case .done: return model.done.isEmpty ? nil : "\(model.done.count)"
         case .needs: return model.needs > 0 ? "\(model.needs)" : nil
         case .sources:
@@ -331,7 +345,7 @@ struct PanelContent: View {
             switch id {
             case .sections: SectionsList()
             case .working:
-                if let c = model.current { WorkCardView(card: c) } else { empty("Nothing running.") }
+                TasksHome()
             case .done:
                 if model.done.isEmpty { empty("Nothing finished yet.") }
                 ForEach(model.done) { WorkCardView(card: $0) }
@@ -360,6 +374,7 @@ struct SectionsList: View {
     @EnvironmentObject var ui: UIState
     @EnvironmentObject var web: WebController
     @ObservedObject private var store = AssistantStore.shared
+    @ObservedObject private var book = TaskBook.shared
 
     private var main: [(Tab, String, String)] {
         [(.talk, "waveform", "Talk (⌘1)"), (.day, "checklist", "Day (⌘2)"), (.calendar, "calendar", "Calendar (⌘3)"),
@@ -371,7 +386,7 @@ struct SectionsList: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(main, id: \.0) { tab, symbol, help in
                 SidebarRow(title: tab.rawValue, symbol: symbol, selected: ui.tab == tab, help: help,
-                           count: tab == .tasks ? WorkModel(web: web, store: store).badge : nil) { ui.tab = tab }
+                           count: tab == .tasks ? book.needsCount + book.runningCount : nil) { ui.tab = tab }
             }
             Rectangle().fill(Mono.line).frame(height: 1).padding(.vertical, 6).padding(.horizontal, 6)
             SidebarRow(title: "How \(AssistantName.current) works", symbol: "slider.horizontal.3", selected: ui.tab == .how,

@@ -13,6 +13,7 @@ struct Sidebar: View {
     @EnvironmentObject var ui: UIState
     @EnvironmentObject var web: WebController
     @ObservedObject private var store = AssistantStore.shared
+    @ObservedObject private var book = TaskBook.shared
 
     private var main: [(Tab, String, String)] {
         [(.talk, "waveform", "Talk (⌘1)"), (.day, "checklist", "Day (⌘2)"), (.calendar, "calendar", "Calendar (⌘3)"),
@@ -24,7 +25,7 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(main, id: \.0) { tab, symbol, help in
                 SidebarRow(title: tab.rawValue, symbol: symbol, selected: ui.tab == tab, help: help,
-                           count: tab == .tasks ? WorkModel(web: web, store: store).badge : nil) { ui.tab = tab }
+                           count: tab == .tasks ? book.needsCount + book.runningCount : nil) { ui.tab = tab }
             }
             Rectangle().fill(Mono.line).frame(height: 1).padding(.vertical, 8).padding(.horizontal, 6)
             Text(AssistantName.current.uppercased()).font(.system(size: 9.5, weight: .semibold)).tracking(0.6)
@@ -253,15 +254,49 @@ struct TalkHome: View {
         return r.count > 220 ? String(r.prefix(217)).trimmingCharacters(in: .whitespaces) + "…" : r
     }
 
+    @ObservedObject private var sizes = PaneSizes.shared
+
+    /// v0.11 (owner): the conversation history sits under the voice line once there is one; the divider between
+    /// them resizes the voice line's area (kept per Mac; double-click for the standard height).
+    private var hasHistory: Bool { !web.turnsFor("").isEmpty || !web.pastTalks.isEmpty }
+
     var body: some View {
-        let model = WorkModel(web: web, store: store)
-        let mutedMic = web.live && web.micMuted && (web.state == .listening || web.state == .hearing)
         VStack(spacing: 0) {
             if let err = web.error {
                 Banner(symbol: "exclamationmark.triangle.fill", tint: .orange, text: err) { web.error = nil }
                     .padding(.horizontal, 20).padding(.top, 48)
             }
-            Spacer(minLength: 24)
+            if hasHistory {
+                visual(docked: true)
+                    .padding(.top, web.error == nil ? 30 : 4)
+                    .frame(height: sizes.width(.talkVisual))
+                    .clipped()
+                PaneDivider(direction: .rows, sign: 1, current: { sizes.width(.talkVisual) },
+                            update: { sizes.setWidth(.talkVisual, $0) }, onEnd: sizes.save,
+                            onDoubleClick: { sizes.resetWidth(.talkVisual) })
+                TalkTranscript().frame(maxHeight: .infinity)
+            } else {
+                Spacer(minLength: 24)
+                visual(docked: false)
+                Spacer(minLength: 24)
+            }
+            // With the right panel folded, a confirmation still shows here (questions sit in the history).
+            if !needsShown, let card = web.confirm { ConfirmCardView(card: card).padding(.horizontal, 20).padding(.bottom, 8) }
+            if !needsShown, !hasHistory, let ch = web.choice { ChoiceCardView(choice: ch).padding(.horizontal, 20).padding(.bottom, 8) }
+            JunoReceipt().padding(.horizontal, 20).padding(.bottom, 6)
+            JunoControlBar(docked: false, fieldOnly: true)
+        }
+        .foregroundStyle(Mono.text)
+        .animation(.easeInOut(duration: 0.2), value: web.state)
+        .animation(.snappy(duration: 0.3), value: hasHistory)
+    }
+
+    /// The voice line with its topic, what Juno is doing, and the controls under it.
+    @ViewBuilder private func visual(docked: Bool) -> some View {
+        let model = WorkModel(web: web, store: store)
+        let mutedMic = web.live && web.micMuted && (web.state == .listening || web.state == .hearing)
+        VStack(spacing: 0) {
+            if docked { Spacer(minLength: 0) }
             if showMark { JunoMark().padding(.bottom, 8) }
             VStack(spacing: 3) {
                 Text(topic.isEmpty ? "Say something, or type below" : topic)
@@ -293,24 +328,16 @@ struct TalkHome: View {
             .animation(.easeInOut(duration: 0.35), value: model.current == nil)
             // v0.10 layout C: what Juno is doing, then the controls, right under the line.
             ThinkingPop().frame(height: 22)
-            TalkIconRow().padding(.top, 4).padding(.bottom, 14)
-            Text(caption.isEmpty ? (web.live ? web.state.hint : "Press Space, or click the line.") : "“\(caption)”")
-                .font(.system(size: 12.5)).foregroundStyle(caption.isEmpty ? Mono.muted : Mono.text.opacity(0.85))
-                .multilineTextAlignment(.center).lineLimit(3)
-                .frame(maxWidth: 560).padding(.horizontal, 40)
-                .textSelection(.enabled)
-            StatusExtras().padding(.top, 8)
-            Spacer(minLength: 24)
-            // With the right panel folded, what needs an answer still shows here.
-            if !needsShown {
-                if let ch = web.choice { ChoiceCardView(choice: ch).padding(.horizontal, 20).padding(.bottom, 8) }
-                if let card = web.confirm { ConfirmCardView(card: card).padding(.horizontal, 20).padding(.bottom, 8) }
+            TalkIconRow().padding(.top, 4).padding(.bottom, docked ? 6 : 14)
+            if !docked {
+                Text(web.live ? web.state.hint : "Press Space, or click the line.")
+                    .font(.system(size: 12.5)).foregroundStyle(Mono.muted)
+                    .multilineTextAlignment(.center).lineLimit(3)
+                    .frame(maxWidth: 560).padding(.horizontal, 40)
             }
-            JunoReceipt().padding(.horizontal, 20).padding(.bottom, 6)
-            JunoControlBar(docked: false, fieldOnly: true)
+            StatusExtras().padding(.top, docked ? 0 : 8)
+            if docked { Spacer(minLength: 0) }
         }
-        .foregroundStyle(Mono.text)
-        .animation(.easeInOut(duration: 0.2), value: web.state)
     }
 
     @AppStorage("junoMark") private var markStyle = 1
@@ -653,7 +680,13 @@ struct NeedsYouList: View {
 
 /// Tasks on the left: the same three lists, full size.
 struct TasksView: View {
-    var body: some View { WorkPanel(full: true).frame(maxWidth: 640).frame(maxWidth: .infinity) }
+    var body: some View {
+        ScrollView {
+            TasksHome(full: true).padding(.horizontal, 16).padding(.top, 48).padding(.bottom, 16)
+                .frame(maxWidth: 640).frame(maxWidth: .infinity)
+        }
+        .background(Mono.surface)
+    }
 }
 
 // MARK: - How Juno works: her rules in plain words, editable here or by voice

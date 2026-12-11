@@ -77,6 +77,16 @@ struct Turn: Identifiable, Equatable {
     /// The specialist whose lens shaped this reply (Orchestrator), e.g. "🧾 Financial Analyst".
     var lens: String?
     let time = Date()
+    /// v0.11: on your line, the work it set off ("Worked for 13s", "Searched the web: …"); on Juno's, a question she asked.
+    var work: [WorkRow] = []
+    var asked: AskedCard?
+}
+
+/// v0.11: an earlier talk in this session, kept above a divider after "+ New talk".
+struct PastTalk: Identifiable, Equatable {
+    let id = UUID()
+    let ended: Date
+    let turns: [Turn]
 }
 
 /// One line of the Show thinking activity trace.
@@ -128,6 +138,8 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
     @Published private(set) var engineVoice: String?
     @Published private(set) var state: TalkState = .idle
     @Published private(set) var turns: [Turn] = []
+    /// v0.11: earlier Talk conversations from this session (newest last), shown above the current one.
+    @Published private(set) var pastTalks: [PastTalk] = []
     @Published private(set) var confirm: ConfirmCard?
     @Published private(set) var choice: ChoicePrompt?
     /// Audio levels and bands change ~16 times a second; they live in their own object so only the
@@ -337,7 +349,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         let idle = (UserDefaults.standard.object(forKey: "junoNewConversationMinutes") as? Double) ?? 30
         var note = resume
         if note == nil, !fresh, let n = currentNote, Date().timeIntervalSince(lastActive) < idle * 60 { note = n }
-        if note == nil || resume != nil { turns = [] }
+        if note == nil || resume != nil { archiveTurns(); turns = [] }
         error = nil
         applyMutes()
         js("window.junoStart && window.junoStart(\(Self.json(["resume": note ?? "", "mode": mode])))")
@@ -351,8 +363,16 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             stop()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.start(fresh: true) }
         } else {
+            archiveTurns()
             turns = []
         }
+    }
+    /// v0.11: a finished Talk conversation stays readable above the new one (the last five, this session).
+    private func archiveTurns() {
+        guard mode == "", !turns.isEmpty else { return }
+        endTurnWork()
+        pastTalks.append(PastTalk(ended: Date(), turns: turns))
+        if pastTalks.count > 5 { pastTalks.removeFirst(pastTalks.count - 5) }
     }
     /// Pick an image to send with the next typed message.
     func pickDraftImage() {
@@ -462,9 +482,11 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         case "you":
             lastActive = Date()
             junoOpen = false
+            let answering = choice != nil && choice?.answered == nil
             if choice?.answered != nil { choice = nil }  // the card stays until the next thing you say
             research = nil
             turns.append(Turn(speaker: .you, text: body["text"] as? String ?? ""))
+            beginTurnWork(body["text"] as? String ?? "", continuing: answering || confirm != nil)
         case "juno":
             lastActive = Date()
             appendJuno(body["text"] as? String ?? "")
@@ -508,6 +530,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             paused = false
             state = stateBeforePause == .paused ? .listening : stateBeforePause
         case "ended", "idle":
+            endTurnWork()
             let was = live
             live = false
             if let m = pendingMode {
@@ -528,6 +551,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
                 if paused { stateBeforePause = t; return }   // shown again on resume
                 state = t
                 if t == .listening || t == .hearing { junoOpen = false; heading = nil }
+                if t == .listening { scheduleTurnEnd() }
             }
         }
     }
@@ -583,6 +607,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             filePlan = nil
             let items = ((e["filed"] as? [[String: Any]]) ?? []).map(PlanItem.init)
             filed += items
+            filedWork(items.filter { $0.ok == true })
             if (e["auto"] as? Bool) == true {
                 autoFiled = items.filter { $0.ok == true }
                 canUndo = (e["undo"] as? Bool) ?? false
@@ -637,6 +662,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             }
         case "tool":
             activeTool = (e["phase"] as? String) == "start" ? e["name"] as? String : nil
+            toolWork(e)
             if let n = e["name"] as? String, n == "look_at_screen" || n == "look_at_image" {
                 looking = (e["phase"] as? String) == "start" ? (n == "look_at_screen" ? "your screen" : "the image") : nil
             }
@@ -644,14 +670,23 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             if let app = e["app"] as? String, !app.isEmpty, looking == "your screen" { looking = "your screen (\(app))" }
         case "confirm":
             confirm = ConfirmCard(tool: e["tool"] as? String ?? "", text: e["text"] as? String ?? "")
+            askWork(JTQuestion(text: "\(AssistantName.current) wants to " + (e["text"] as? String ?? "").replacingOccurrences(of: "I'm about to ", with: ""),
+                               options: ["Yes", "No"], recommended: 0, confirm: true))
         case "confirm_done":
             confirm = nil
+            if let a = e["answer"] as? String, a == "yes" || a == "no" { answerWork(a == "yes" ? "Yes" : "No", how: "by voice", confirm: true) }
         case "choice":
             choice = ChoicePrompt(question: e["question"] as? String ?? "", options: e["options"] as? [String] ?? [],
                                   quiz: e["quiz"] as? Bool ?? false, allowOther: e["allow_other"] as? Bool ?? false)
+            let rec = e["recommended"] as? Int ?? -1
+            askWork(JTQuestion(text: choice!.question, options: choice!.options,
+                               recommended: choice!.options.indices.contains(rec) ? rec : nil))
         case "choice_done":
             let i = e["index"] as? Int ?? -1
-            if i < 0 && choice?.allowOther != true { choice = nil }
+            let chosen = (e["chosen"] as? String) ?? (choice.flatMap { c in c.options.indices.contains(i) ? c.options[i] : nil } ?? "")
+            if !chosen.isEmpty { answerWork(chosen, how: answerHow ?? "by voice", confirm: false) }
+            answerHow = nil
+            if i < 0 && chosen.isEmpty && choice?.allowOther != true { choice = nil }
             else {
                 choice?.answered = i
                 choice?.correct = e["correct"] as? Bool
@@ -660,6 +695,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         case "research":
             let step = e["step"] as? String ?? ""
             let text = e["text"] as? String ?? ""
+            if step != "done", !text.isEmpty { workStep(text) }
             if step == "done" { research = nil } else if research == nil { research = ResearchProgress(step: step, text: text) }
             else { research?.step = step; research?.text = text }
         case "thought":
@@ -668,6 +704,9 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             else if !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { appendTrace("reasoning", t) }
         case "trace":
             appendTrace(e["kind"] as? String ?? "", e["text"] as? String ?? "")
+            if (e["kind"] as? String) == "route", let t = e["text"] as? String, t.hasPrefix("Thinker") || t.contains("thinker wakes") {
+                thinkerWork(t)
+            }
         case "heading":
             if let t = e["text"] as? String, !t.isEmpty { heading = t }
         case "sources":
@@ -677,6 +716,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             }
             let i = currentJunoIndex()
             turns[i].sources = items
+            sourcesWork(items)
         case "display":
             let i = currentJunoIndex()
             turns[i].blocks.append(DisplayBlock(kind: e["kind"] as? String ?? "markdown", body: e["body"] as? String ?? ""))
@@ -696,6 +736,202 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
     }
 
     func clearTrace() { trace = [] }
+
+    // MARK: v0.11 tasks: what Juno really does becomes numbered tasks and compact transcript rows
+
+    /// How the open question was just answered here ("on this Mac", "typed"); nil means by voice.
+    var answerHow: String?
+    private var turnStarted = Date()
+    private var turnHeard = ""
+    private var turnTask: Int?
+    private var askTask: Int?
+    private var turnEndCheck: DispatchWorkItem?
+
+    private var lastYou: Int? { turns.lastIndex(where: { $0.speaker == .you }) }
+
+    private func beginTurnWork(_ text: String, continuing: Bool) {
+        if continuing && turnTask != nil { return }   // an answer to her question carries on the same task
+        endTurnWork()
+        turnStarted = Date(); turnHeard = text; turnTask = nil
+    }
+
+    /// The task for this turn, opened at its first real work.
+    private func ensureTurnTask(kind: String) -> Int {
+        if let id = turnTask, TaskBook.shared.tasks.contains(where: { $0.id == id }) {
+            if TaskBook.shared.tasks.first(where: { $0.id == id })?.status == .closed { TaskBook.shared.setStatus(id, .progress) }
+            return id
+        }
+        let id = TaskBook.shared.open(turnHeard.isEmpty ? "Working" : turnHeard, kind: kind)
+        turnTask = id
+        return id
+    }
+
+    /// The "Worked for …" row on your line, and a step in it.
+    private func workStep(_ text: String) {
+        guard let y = lastYou else { return }
+        if let id = turnTask { TaskBook.shared.step(id, text) }
+        let line = "\(TaskTime.span(Date().timeIntervalSince(turnStarted)))  \(text)"
+        if let r = turns[y].work.firstIndex(where: { $0.kind == .worked }) {
+            if turns[y].work[r].lines.last?.hasSuffix(text) != true { turns[y].work[r].lines.append(line) }
+            turns[y].work[r].end = nil
+        } else {
+            var w = WorkRow(kind: .worked, title: "Worked")
+            w.start = turnStarted
+            w.lines = [line]
+            turns[y].work.insert(w, at: 0)
+        }
+    }
+
+    private static func argText(_ a: [String: Any], _ keys: [String]) -> String {
+        for k in keys { if let v = a[k] { let s = "\(v)".trimmingCharacters(in: .whitespacesAndNewlines); if !s.isEmpty { return s } } }
+        return ""
+    }
+
+    private func toolWork(_ e: [String: Any]) {
+        guard let name = e["name"] as? String, name != "ask_choice" else { return }
+        let args = e["args"] as? [String: Any] ?? [:]
+        let label = WorkModel.label(name)
+        let key = Self.argText(args, ["query", "question", "title", "url", "urls", "app", "name", "text"])
+        let kind = ["web_search", "research", "read_page", "web_search_and_open"].contains(name) ? "web" : "talk"
+        if (e["phase"] as? String) == "start" {
+            _ = ensureTurnTask(kind: kind)
+            workStep(key.isEmpty ? label : "\(label): \(key)")
+            guard let y = lastYou else { return }
+            switch name {
+            case "web_search", "web_search_and_open":
+                turns[y].work.append(WorkRow(kind: .web, title: "Searched the web", detail: key, tool: name))
+            case "research":
+                turns[y].work.append(WorkRow(kind: .web, title: "Researched", detail: key, tool: name))
+            case "read_page", "extract_page", "open_url":
+                turns[y].work.append(WorkRow(kind: .web, title: name == "open_url" ? "Opened" : "Read", detail: key, tool: name))
+            default: break
+            }
+            return
+        }
+        // The end of a tool call: its result, and the things it made.
+        let ok = e["ok"] as? Bool ?? false
+        let summary = (e["summary"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ok { workStep("\(label) failed: \(summary.prefix(120))"); return }
+        guard let y = lastYou else { return }
+        if let r = turns[y].work.lastIndex(where: { $0.tool == name && $0.end == nil && $0.kind == .web }) {
+            turns[y].work[r].end = Date()
+            if !summary.isEmpty, turns[y].work[r].lines.isEmpty { turns[y].work[r].lines = [summary] }
+        }
+        let due = Self.argText(args, ["due", "start", "when"])
+        let dueText = Self.dueText(due)
+        switch name {
+        case "add_reminder":
+            let title = Self.argText(args, ["title"])
+            var row = WorkRow(kind: .reminder, title: "Added to Reminders", detail: title + (dueText.isEmpty ? "" : " · \(dueText)"), tool: name)
+            let id = TaskBook.shared.open(title, kind: "reminder", status: .waiting, step: "Added to Reminders" + (dueText.isEmpty ? "" : ", due \(dueText)"))
+            TaskBook.shared.update(id) { $0.due = Self.parseDue(due) }
+            row.lines = ["Task #\(id)"] + (Self.argText(args, ["list"]).isEmpty ? [] : ["List: \(Self.argText(args, ["list"]))"])
+            turns[y].work.append(row)
+            Task { await AssistantStore.shared.reload() }
+        case "create_event":
+            let title = Self.argText(args, ["title"])
+            turns[y].work.append(WorkRow(kind: .event, title: "Added to Calendar", detail: title + (dueText.isEmpty ? "" : " · \(dueText)"), tool: name))
+        case "save_as":
+            turns[y].work.append(WorkRow(kind: .file, title: "Saved", detail: Self.argText(args, ["title", "format"]), tool: name))
+        case "complete_reminder":
+            turns[y].work.append(WorkRow(kind: .reminder, title: "Ticked off", detail: summary, tool: name))
+        default: break
+        }
+    }
+
+    private static func parseDue(_ s: String) -> Date? {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+        for fmt in ["yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd"] {
+            f.dateFormat = fmt
+            if let d = f.date(from: String(s.prefix(fmt.count - 2))) ?? f.date(from: s) { return d }
+        }
+        return nil
+    }
+    private static func dueText(_ s: String) -> String {
+        guard let d = parseDue(s) else { return s }
+        let time = d.formatted(.dateTime.hour().minute()).lowercased().replacingOccurrences(of: ":00", with: "")
+        if Calendar.current.isDateInToday(d) { return s.count > 10 ? "today \(time)" : "today" }
+        if Calendar.current.isDateInTomorrow(d) { return s.count > 10 ? "tomorrow \(time)" : "tomorrow" }
+        return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) + (s.count > 10 ? " \(time)" : "")
+    }
+
+    private func sourcesWork(_ items: [Source]) {
+        guard let y = lastYou, let r = turns[y].work.lastIndex(where: { $0.kind == .web }) else { return }
+        turns[y].work[r].lines = items.map { "\($0.host): \($0.title)" }
+    }
+
+    private func thinkerWork(_ text: String) {
+        let id = ensureTurnTask(kind: "thinker")
+        TaskBook.shared.update(id) { if $0.kind == "talk" { $0.kind = "thinker" } }
+        workStep(text.hasPrefix("Thinker") ? "The thinker took this" : "The talker answered; the thinker keeps working")
+    }
+
+    private func askWork(_ q: JTQuestion) {
+        let id: Int
+        if let t = turnTask, TaskBook.shared.tasks.first(where: { $0.id == t })?.status != .closed {
+            id = t
+        } else {
+            id = TaskBook.shared.open(q.text, kind: q.confirm ? "confirm" : "question", status: .needs)
+        }
+        TaskBook.shared.ask(id, q)
+        askTask = id
+        let j = currentJunoIndex()
+        turns[j].asked = AskedCard(question: q, taskID: id)
+    }
+
+    private func answerWork(_ answer: String, how: String, confirm: Bool) {
+        guard let id = askTask else { return }
+        let task = TaskBook.shared.tasks.first { $0.id == id }
+        guard task?.question?.answer == nil else { return }
+        // A question that was its own task closes with the answer; one on a bigger task lets the work carry on.
+        let standalone = task?.kind == "question" || task?.kind == "confirm"
+        TaskBook.shared.answer(id, answer, how: how, close: standalone || (confirm && answer == "No"))
+        if let j = turns.lastIndex(where: { $0.asked?.taskID == id }) {
+            turns[j].asked?.question.answer = answer; turns[j].asked?.question.how = how; turns[j].asked?.question.answeredAt = Date()
+        }
+        if !standalone { turnTask = id }
+        askTask = nil
+    }
+
+    private func filedWork(_ items: [PlanItem]) {
+        guard !items.isEmpty else { return }
+        for it in items {
+            let toReminders = it.destination.lowercased().contains("reminder")
+            let id = TaskBook.shared.open(it.text, kind: toReminders ? "filed" : "note", status: toReminders ? .waiting : .closed,
+                                          step: "Filed to \(it.destination.isEmpty ? "your notes" : it.destination)")
+            if !toReminders { TaskBook.shared.update(id) { $0.result = "Filed to \(it.destination)" } }
+            if let d = Self.parseDue(it.when) { TaskBook.shared.update(id) { $0.due = d } }
+        }
+        if let y = lastYou {
+            let dest = items.first?.destination ?? "Reminders"
+            var row = WorkRow(kind: .filed, title: items.count == 1 ? "Added to \(dest)" : "Filed \(items.count) items",
+                              detail: items.count == 1 ? items[0].text : items.map(\.text).joined(separator: ", "))
+            row.lines = items.map { "\($0.destination): \($0.text)" }
+            turns[y].work.append(row)
+        }
+        Task { await AssistantStore.shared.reload() }
+    }
+
+    /// Back to listening: once it stays quiet for a moment, this turn's work is done.
+    private func scheduleTurnEnd() {
+        turnEndCheck?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.state == .listening || self.state == .idle, self.activeTool == nil else { return }
+            self.endTurnWork()
+        }
+        turnEndCheck = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: w)
+    }
+
+    private func endTurnWork() {
+        if let id = turnTask {
+            let reply = turns.last(where: { $0.speaker == .juno })?.text ?? ""
+            TaskBook.shared.finish(id, result: reply.count > 280 ? String(reply.prefix(277)) + "…" : reply)
+        }
+        if let y = lastYou {
+            for r in turns[y].work.indices where turns[y].work[r].end == nil { turns[y].work[r].end = Date() }
+        }
+    }
 
     // MARK: demo states for screenshots and UI review (-JunoDemo <state>)
     func loadDemo(_ name: String) {
@@ -803,6 +1039,55 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
                      TraceItem(kind: "result", text: "web_search: 12 results in 1.1 s"),
                      TraceItem(kind: "call", text: "read_page({\"url\": \"https://www.seek.com.au\"})"),
                      TraceItem(kind: "call", text: "save_as({\"format\": \"xlsx\"})")]
+        case "tasks", "tasks-answered":
+            // v0.11: the task list and the transcript rows (layout B), with an open question.
+            state = .listening
+            let now = Date()
+            func ago(_ m: Double) -> Date { now.addingTimeInterval(-m * 60) }
+            let q = JTQuestion(text: "Which fare should I watch for you?", options: ["Jetstar $89", "Virgin $129", "Both"], recommended: 0,
+                               answer: name == "tasks-answered" ? "Jetstar $89" : nil, how: name == "tasks-answered" ? "by voice" : nil,
+                               answeredAt: name == "tasks-answered" ? now : nil)
+            var y1 = Turn(speaker: .you, text: "What's the cheapest flight to Sydney next Friday?")
+            var worked = WorkRow(kind: .worked, title: "Worked"); worked.start = ago(0.3); worked.end = ago(0.3).addingTimeInterval(13)
+            worked.lines = ["0.8s  Said: \"Checking the fares now.\"", "1.1s  Searched the web: flights Melbourne Sydney 18 December", "4.6s  Read 3 pages for prices", "13s  Answered"]
+            var web1 = WorkRow(kind: .web, title: "Searched the web", detail: "flights Melbourne Sydney 18 December", tool: "web_search"); web1.end = now
+            web1.lines = ["skyscanner.com.au: Cheap flights Melbourne to Sydney", "webjet.com.au: MEL to SYD fares", "virginaustralia.com: Book flights"]
+            y1.work = [worked, web1]
+            let j1 = Turn(speaker: .juno, text: "Jetstar has the cheapest at **$89**, leaving 6:05 am. Virgin is $129 at 7 am.")
+            var y2 = Turn(speaker: .you, text: "Remind me to book it tonight")
+            var rem = WorkRow(kind: .reminder, title: "Added to Reminders", detail: "Book Sydney flight · today 7 pm", tool: "add_reminder"); rem.end = now
+            rem.lines = ["Task #14", "List: Personal"]
+            y2.work = [rem]
+            var j2 = Turn(speaker: .juno, text: "Done, it's in Reminders for 7 tonight. Which fare should I watch for you: Jetstar at 89 dollars, Virgin at 129, or both?")
+            j2.asked = AskedCard(question: q, taskID: 15)
+            pastTalks = [PastTalk(ended: ago(40), turns: [Turn(speaker: .you, text: "Move the dentist to Thursday at 3"),
+                                                           Turn(speaker: .juno, text: "Moved: the dentist is now Thursday at 3 pm.")])]
+            turns = [y1, j1, y2, j2]
+            choice = name == "tasks-answered" ? nil : ChoicePrompt(question: q.text, options: q.options, quiz: false, allowOther: false)
+            func t(_ id: Int, _ title: String, _ kind: String, _ st: JTStatus, _ created: Date, steps: [String] = [], due: Date? = nil, result: String? = nil) -> JTask {
+                var x = JTask(id: id, title: title, kind: kind, status: st, created: created, updated: created)
+                x.steps = steps.map { JTStep(at: created, text: $0) }; x.due = due; x.result = result
+                if st == .closed { x.seconds = 13 }
+                return x
+            }
+            let cal = Calendar.current
+            let seven = cal.date(bySettingHour: 19, minute: 0, second: 0, of: now)!
+            var needs = t(15, "Which fare to watch", "question", name == "tasks-answered" ? .closed : .needs, ago(0.2), steps: ["Asked: Which fare should I watch for you?"])
+            needs.question = q
+            TaskBook.shared.demo([
+                needs,
+                t(13, "Compare Sydney hotels near Circular Quay", "thinker", .progress, ago(2), steps: ["Searched the web: hotels Circular Quay", "The thinker took this", "Reading 4 pages"]),
+                t(14, "Book Sydney flight", "reminder", .waiting, ago(0.5), steps: ["Added to Reminders, due today 7 pm"], due: seven),
+                t(9, "Email Priya about the brief", "filed", .waiting, ago(1500), steps: ["Filed to Reminders"]),
+                t(8, "Renew passport", "reminder", .planned, ago(3000), steps: ["Added to Reminders"], due: cal.date(byAdding: .day, value: 9, to: now)),
+                t(7, "Pay the electricity bill", "reminder", .planned, ago(3100), steps: ["Added to Reminders"], due: cal.date(byAdding: .day, value: 3, to: now)),
+                t(12, "Cheapest flight to Sydney next Friday", "web", .closed, ago(3), steps: ["Searched the web: flights Melbourne Sydney 18 December", "Read 3 pages for prices"], result: "Jetstar has the cheapest at $89, leaving 6:05 am."),
+                t(11, "Morning check-in", "checkin", .closed, ago(250), steps: ["Read today's reminders and calendar"], result: "Morning brief shown"),
+                t(10, "Move the dentist to Thursday at 3", "talk", .closed, ago(300), steps: ["Updated calendar: Dentist"], result: "Moved: the dentist is now Thursday at 3 pm."),
+                t(6, "Weather in Melbourne this weekend", "web", .closed, ago(1440), steps: ["Searched the web: Melbourne weekend weather"]),
+                t(5, "Evening wrap-up", "checkin", .closed, ago(1000), result: "Wrap-up shown"),
+                t(4, "Find Power BI analyst jobs in Sydney", "web", .closed, ago(2900), steps: ["Searched the web: Power BI analyst jobs Sydney"]),
+            ])
         case "checking": state = .checking; turns = [you1, Turn(speaker: .juno, text: "Let me check that.")]; activeTool = "web_search"
         case "speaking": state = .speaking; turns = [you1, aria1, you2, aria2]; outLevel = 0.16
         case "confirm":
