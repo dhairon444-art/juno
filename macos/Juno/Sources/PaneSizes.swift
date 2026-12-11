@@ -27,7 +27,10 @@ final class PaneSizes: ObservableObject {
         var range: ClosedRange<Double> {
             switch self {
             case .talkVisual: return 190...560
-            case .left, .right: return 170...440
+            case .left: return 170...440
+            // v0.12.1 (owner): "the right panel to work for a longer distance". It can now take most of the window;
+            // the drag and columnWidths still keep the middle (voice line) at least middleMin wide.
+            case .right: return 170...1800
             case .calendarDay: return 220...420
             case .calendarDrawer: return 260...440
             case .journalList: return 150...360
@@ -73,12 +76,16 @@ final class PaneSizes: ObservableObject {
         }
     }
 
-    /// The two side columns as drawn: when the window is too narrow for both plus the middle, they give way
-    /// proportionally (never below 150) rather than squeezing the voice line.
+    /// The two side columns as drawn: when the window is too narrow for both plus the middle, a right column
+    /// dragged wider than standard gives way first, then both give way proportionally (never below 150) rather
+    /// than squeezing the voice line.
     func columnWidths(total: Double, leftShown: Bool = true, rightShown: Bool) -> (left: Double, right: Double) {
         var l = leftShown ? width(.left) : 0
         var r = rightShown ? width(.right) : 0
         let room = total - Self.middleMin
+        if rightShown, l + r > room, r > Pane.right.standard {
+            r = max(Pane.right.standard, room - l)
+        }
         if l + r > room, l + r > 0 {
             let k = max(0, room) / (l + r)
             l = leftShown ? max(150, l * k) : 0
