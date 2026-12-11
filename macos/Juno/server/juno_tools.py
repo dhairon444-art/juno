@@ -118,13 +118,27 @@ TOOLS = [
         "out; the answer comes back to you. For a quiz, give the correct option number and a one-line explanation.",
         {"question": S, "options": {"type": "array", "items": S, "description": "2 to 6 short options"},
          "quiz": {"type": "boolean"}, "correct": {"type": "integer", "description": "quiz only: 1-based number of the right option"},
-         "explanation": S, "allow_other": {"type": "boolean", "description": "also accept a free answer"}},
+         "explanation": S, "allow_other": {"type": "boolean", "description": "also accept a free answer"},
+         "recommended": {"type": "integer", "description": "1-based number of the option you recommend (not for a quiz)"}},
         ["question", "options"]),
     _fn("save_as", "Save the last transcript or extracted page (or given text) as Excel, Word, CSV, or a note in the Obsidian vault. "
         "Files go to the Exports folder in Documents and are never overwritten.",
         {"format": {"type": "string", "enum": ["xlsx", "docx", "csv", "md"]}, "title": S,
          "content": {"type": "string", "description": "optional text to save instead of the last extraction"}},
         ["format"]),
+]
+TOOLS += [
+    _fn("set_voice", "Change the voice you speak with when the owner asks ('switch to Ming male', 'use the Breeze voice', "
+        "'go back to Heart'). The choice is remembered.", {"name": {"type": "string", "description": "the voice as the owner said it"}}, ["name"]),
+    _fn("set_brains", "Switch the pair of brains you run on when the owner asks ('use the Best brains', 'switch to Light', "
+        "'use the faster brains'). Presets: Best (Gemma 4 E4B + Qwen3.5 9B), Balanced (Gemma 4 E4B + Qwen3 8B), "
+        "Light (Qwen3 4B + Qwen3 8B). You restart a few seconds after this reply, so say so; remembered.",
+        {"preset": {"type": "string", "enum": ["best", "balanced", "light"]}}, ["preset"]),
+    _fn("update_how_i_work", "Change how you work when the owner says so ('from now on...', 'stop doing...', 'always...'). "
+        "Writes their rule in plain words to 'How Juno works'; it applies from the next conversation.",
+        {"section": {"type": "string", "description": "personality, speaking, on_her_own, sources or other"},
+         "text": {"type": "string", "description": "the rule in plain words, third person ('Never reads out links.')"},
+         "mode": {"type": "string", "description": "add (default) or replace"}}, ["section", "text"]),
 ]
 TOOLS += [
     _fn("look_at_screen", "Look at the user's screen (or just the front window) and answer a question about it. "
@@ -362,7 +376,10 @@ REFUSAL = re.compile(
 
 _SOURCE_CLAIM = re.compile(
     r"\b(i (just )?(read|saw|found) (on|in|that (study|report|article|story|paper)|about|an? (report|article|study|post)|the news|online|somewhere)\b|"
-    r"i (just )?(looked (it |that )?up|searched|checked online)\b|"
+    r"i (just |also )?(looked (it |that )?up|searched|checked online|ran a (web )?search|did a (quick |web )?search)\b|"
+    r"i('m| am) (currently |now |still |just )?(running|doing) a (quick |web )?search|"
+    r"i('ve| have) (just )?(searched|looked (it |that )?up|checked online)|"
+    r"(the |my )?(search )?results (show|say|suggest|indicate|mention)|i found (that|some|a few|several|these|the following)\b|"
     r"(web )?search (shows|confirms|results? (show|say))|according to (my|the) search|"
     r"i('ve| have) (just )?(read|seen|found)\b|(sources?|reports?) (say|show|confirm)s?\b)", re.I)
 
@@ -393,6 +410,25 @@ def claims_source(text: str) -> bool:
 SOURCE_NUDGE = ("(System note for the assistant, not from the user: you cited a search, a source or something "
                 "you read, but no web tool ran. Call web_search now if a source matters, or answer again without "
                 "claiming any source, search or reading.)")
+
+
+# "I can't access the internet / real-time information / browse the web": wrong while the Mac is online, since
+# Juno has web_search. Caught once per turn and answered with NET_NUDGE.
+NET_DENIAL = re.compile(
+    r"\b(i\s*(can't|cannot|can not|am not able to|'m not able to|am unable to|'m unable to|don't have)\s+"
+    r"(\w+\s+){0,3}?(access|browse|search|reach|look up|check)\b[^.?!]{0,40}\b(internet|web|online|live|real[- ]time|current|news|up[- ]to[- ]date)"
+    r"|no (live |real[- ]time )?(internet|web) access|(don't|do not) have (live |real[- ]time )?(internet|web) access"
+    r"|i\s*(don't|do not) have (access to )?(live|real[- ]time|current|up[- ]to[- ]date) (\w+ ){0,2}?(information|data|news|internet|results|prices|pricing|deals)"
+    r"|i\s*(can't|cannot|can not|am not able to|'m not able to|am unable to|'m unable to) (\w+ ){0,2}?(connect|go online|browse)"
+    r"|(should|shall|do you want me to|would you like me to|want me to) (i )?(connect|go online|get online)"
+    r"|you (would|will|'ll|'d) need to (visit|check|go to) (the|their|each|those) (websites?|sites?|providers?))", re.I)
+NET_NUDGE = ("(System note for the assistant, not from the user: you said you can't reach the internet, but the Mac is "
+             "online and you have web_search. Call web_search now for what the user asked. If a search fails, say "
+             "the search was slow or failed and offer to try again; never say you have no internet access.)")
+
+
+def net_denial(text: str) -> bool:
+    return bool(NET_DENIAL.search(text or ""))
 
 
 def refusal_phrase(text: str) -> str | None:

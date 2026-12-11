@@ -119,7 +119,7 @@ struct GeneralSettings: View {
                     Text("Auto").tag("auto"); Text("Ask first").tag("ask"); Text("Off").tag("off")
                 }
                 .pickerStyle(.segmented)
-                Text("\(AssistantName.current) answers through the installed specialist that fits each question (a small \"lens\" chip shows which). Ask first: she offers to bring them in. Off: one personality, as before. Routing runs on this Mac in a few milliseconds.")
+                Text("\(AssistantName.current) answers through the installed specialist that fits each question (a small \"lens\" chip shows which). Ask first: she offers to bring them in. Off: \(AssistantName.current) answers alone. Routing runs on this Mac.")
                     .font(.callout).foregroundStyle(.secondary)
             } header: { Text("Orchestrator") }
             Section {
@@ -140,7 +140,7 @@ struct GeneralSettings: View {
             } header: {
                 Text("Start-up")
             } footer: {
-                Text("With the window closed, \(AssistantName.current) stays loaded in the menu bar so she answers at once (uses about 5 GB of memory). She unloads after the idle time, and loads again when you open Juno or press ⌃⌥Space.")
+                Text("With the window closed, \(AssistantName.current) stays loaded in the menu bar and answers at once (about 9 GB with the Best brains). She unloads after the idle time and loads again when you open her or press ⌃⌥Space.")
             }
             Section {
                 HStack(spacing: 14) {
@@ -186,6 +186,13 @@ struct ShortcutRow: View {
 
 struct VoiceSettings: View {
     @EnvironmentObject var prefs: Prefs
+    @EnvironmentObject var web: WebController
+    /// v0.10.1: a change applies within a few seconds, mid-conversation too; say what the engine is using.
+    private var voiceStatus: String {
+        guard web.live else { return "Applies at once: the next thing \(AssistantName.current) says uses the new voice." }
+        guard let v = web.engineVoice else { return "Applies from the next sentence." }
+        return v == prefs.voice ? "Speaking now as \(Voices.name(v))." : "Switching to \(Voices.name(prefs.voice)) from the next sentence…"
+    }
     private var noiseNote: String {
         switch prefs.noiseMode {
         case "standard": return "Any sound loud enough counts as you talking. Fine in a quiet room."
@@ -208,11 +215,11 @@ struct VoiceSettings: View {
                     }
                 }
             } footer: {
-                Text("Your voices: the built-in ones plus any you add below. Previews need the engine running. Changes apply to the next conversation.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(voiceStatus)
+                    Text("Breeze TTS 2: research and non-commercial weights, for your personal use only. Ming 3.0 TTS: MIT licence. If Breeze can't load or memory is tight, \(AssistantName.current) speaks with Ming Emma. You can also ask: “switch to Ming James”.")
+                }
             }
-            Section {
-                VoicesMarket()
-            } header: { Text("More voices") }
             Section {
                 Picker("Background noise handling", selection: $prefs.noiseMode) {
                     Text("Standard").tag("standard")
@@ -247,12 +254,12 @@ struct BrainSettings: View {
             Section {
                 Toggle("Show thinking", isOn: $prefs.showThinking)
             } footer: {
-                Text("A panel on the Talk screen shows \(AssistantName.current)'s reasoning (never spoken) and what she did: what she heard, tool calls, searches, pages read, sources and memory. When on, it's also saved in the session note under a collapsed Thinking section.")
+                Text("A Talk panel shows \(AssistantName.current)'s reasoning (never spoken) and what she did: tools, searches, pages, sources and memory. Also saved, collapsed, in the session note.")
             }
             Section {
                 Toggle("Thinker reasons first", isOn: $prefs.thinkFirst)
             } footer: {
-                Text("For questions the thinker answers, it reasons silently before answering. Adds about 10 to 15 seconds to those turns; chat and simple actions are never slowed down.")
+                Text("The thinker reasons silently before answering: about 10 to 15 s more on those turns. Chat and simple actions are not slowed.")
             }
         }
     }
@@ -280,7 +287,7 @@ struct OnlineSettings: View {
                         .foregroundStyle(web.online ? Color.secondary : Color.orange)
                 }
             } footer: {
-                Text("When the Mac is online, \(AssistantName.current) checks facts on the web and says what an answer is based on. Only the search words leave the Mac, never the conversation or your profile. Offline, she answers from what she knows and says she couldn't verify. Sources appear as chips under her reply.")
+                Text("Online, \(AssistantName.current) checks facts on the web and shows her sources. Only the search words leave the Mac, never the conversation or your profile. Offline, she says she couldn't verify.")
             }
             Section("Tabs") {
                 Stepper("Max tabs per request: \(prefs.maxTabs)", value: $prefs.maxTabs, in: 1...30)
@@ -377,7 +384,7 @@ struct PrivacySettings: View {
         Form {
             Section("What stays on this Mac") {
                 Label("Speech recognition, the language model and the voice all run locally.", systemImage: "lock.shield")
-                Label("Conversations are saved only to your Obsidian vault in Obsidian.", systemImage: "doc.text")
+                Label("Conversations are saved only to your Obsidian vault.", systemImage: "doc.text")
                 Label("Online fact-check sends only search words or a link.", systemImage: "globe")
             }
             VisionPrivacySection()
@@ -477,7 +484,7 @@ struct MemorySettings: View {
             } header: {
                 Text("What \(AssistantName.current) remembers")
             } footer: {
-                Text("After each conversation \(AssistantName.current) adds a summary to the note and new facts to Profile.md: goals, preferences, decisions, corrections and open threads. She never deletes lines there, so your edits win. At the start of a conversation she reads the profile and the three most recent summaries.")
+                Text("After each conversation \(AssistantName.current) adds a summary to the note and new facts to Profile.md. She never deletes lines there, so your edits win. Each conversation starts with the profile and the three latest summaries.")
             }
         }
     }
@@ -555,6 +562,11 @@ struct AssistantSettings: View {
                 timeRow("Wrap-up", $store.wrapupTime)
             } header: { Text("Check-ins") } footer: {
                 Text("The Assistant window opens with today's events, what's due and what's overdue. You can also say \"move my morning brief to 8\". A check-in more than two hours late is skipped.")
+            }
+            Section {
+                CalendarSettings()
+            } header: { Text("Calendar") } footer: {
+                Text("What the Calendar area shows. The same settings are behind its gear button.")
             }
             Section {
                 LabeledContent("Tasks", value: "Reminders: Freelance, Job Search, Personal, Subscriptions, Shopping")

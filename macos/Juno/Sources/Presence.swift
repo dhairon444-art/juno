@@ -32,8 +32,8 @@ struct PresenceView: View {
     private var moving: Bool { state != .idle && state != .paused }
 
     var body: some View {
-        // 30 fps at rest, the display rate while anything moves.
-        TimelineView(.animation(minimumInterval: moving ? nil : 1.0 / 30, paused: false)) { tl in
+        // Stop the display clock at rest and under Reduce Motion.
+        TimelineView(.animation(minimumInterval: nil, paused: !moving || reduceMotion)) { tl in
             Canvas { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 let raw = state == .listening || state == .hearing ? meter.mic : state == .speaking ? meter.out : 0
@@ -170,11 +170,11 @@ struct AppearancePresenceSettings: View {
                 Text("Monochrome: greys only, the accent is the text colour. Reduce Motion follows the Mac (System Settings, Accessibility, Display).")
             }
             Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 10) {   // all five forms on one row
                     ForEach(PresenceForm.allCases) { f in
                         Button { presence = f.rawValue } label: {
                             VStack(spacing: 6) {
-                                PresenceView(meter: demo, state: .speaking, form: f).frame(width: 96, height: 56)
+                                PresenceView(meter: demo, state: .speaking, form: f).frame(width: 80, height: 52)
                                 Text(f.title).font(.caption)
                             }
                             .padding(8)

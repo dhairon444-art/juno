@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var liveSub: Any?
     private var statusItem: NSStatusItem?
     private var hotKeyRef: EventHotKeyRef?
+    private var islandHotKeyRef: EventHotKeyRef?
     private var assistantHotKeyRef: EventHotKeyRef?
     private var keyMonitor: Any?
     private var signalSources: [DispatchSourceSignal] = []
@@ -27,6 +28,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        if UserDefaults.standard.bool(forKey: "JunoIslandPreview") {
+            // Isolated UI review: no engine, sync, tracking, windows or permission requests.
+            web.loadDemo(UserDefaults.standard.string(forKey: "JunoDemo") ?? "speaking")
+            island = IslandController(web: web, prefs: prefs, open: {})
+            island?.demo = true
+            island?.refresh()
+            return
+        }
         installSignalHandlers()
         AppearanceMode.apply()
         IconArt.applyDockIcon()
@@ -42,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         web.onAssistantMode = { [weak self] in self?.showAssistant(start: true) }
         web.onCheckin = { kind, time in AssistantStore.shared.setCheckin(kind, time) }
         AssistantStore.shared.onCheckinDue = { [weak self] kind in
+            TaskBook.shared.checkin(kind)   // v0.11: each check-in is a task in the list
             self?.showAssistant(start: false)
             AssistantStore.shared.briefShown = kind
             if kind == "wrapup" { self?.web.finaliseDay() }
@@ -84,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try? log.write(to: u, atomically: true, encoding: .utf8)
             }
         }
+        if ud.bool(forKey: "JunoCalendarSyncTest") {
+            Task { await CalendarSyncTest.run() }
+        }
         if ud.bool(forKey: "JunoCleanupTest") {
             Task {
                 let r = await ToolRunner.shared.run(name: "assistant_cleanup_test", args: [:])
@@ -94,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         prefs.onUIPrefsChanged = { [weak self] in self?.applyQuickAccess() }
 
-        let root = ContentView()
+        let root = ZoomRoot { ContentView() }   // v0.10: ⌘+ / ⌘- / ⌘0 scale the whole window
             .junoThemed()
             .environmentObject(model).environmentObject(web).environmentObject(prefs).environmentObject(ui)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 720),
@@ -103,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.title = "Juno"
         window.toolbarStyle = .unified
         window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none   // in light mode the rule cut through the top of the side panels
         window.contentView = NSHostingView(rootView: root)
         window.setFrameAutosaveName("JunoMain")
         if !window.setFrameUsingName("JunoMain") { window.center() }
@@ -416,6 +430,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ScreenWatch.shared.watching { _ = ScreenWatch.shared.stop() } else { _ = ScreenWatch.shared.start() }
     }
     @objc func toggleVoiceMute() { web.toggleVoiceMute() }
+    @objc func zoomIn() { UIZoom.shared.zoomIn() }
+    @objc func zoomOut() { UIZoom.shared.zoomOut() }
+    @objc func zoomReset() { UIZoom.shared.reset() }
+    /// v0.10: one action clears the running talk and starts fresh; the talk stays in History and the vault.
+    @objc func startFresh() { ui.tab = .talk; showMain(); web.newConversation() }
     @objc func toggleThinking() { ui.tab = .talk; showMain(); prefs.showThinking.toggle() }
     @objc func pickVoice(_ sender: NSMenuItem) { if let id = sender.representedObject as? String { prefs.voice = id } }
 
@@ -465,7 +484,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                               MemoryLayout<EventHotKeyID>.size, nil, &hk)
             let which = hk.id
             Task { @MainActor in
-                if which == 2 { AppDelegate.shared?.showAssistant(start: true) } else { AppDelegate.shared?.hotKeyPressed() }
+                switch which {
+                case 2: AppDelegate.shared?.showAssistant(start: true)
+                case 3: AppDelegate.shared?.island?.toggleOpen()
+                default: AppDelegate.shared?.hotKeyPressed()
+                }
             }
             return noErr
         }, 1, &spec, nil, nil)
@@ -473,6 +496,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Finder uses it for Applications).
         RegisterEventHotKey(UInt32(kVK_ANSI_A), UInt32(controlKey | optionKey), EventHotKeyID(signature: OSType(0x4A554E31), id: 2),
                             GetApplicationEventTarget(), 0, &assistantHotKeyRef)
+        // Control-Option-J: open or close Juno's notch panel (needed when another app holds the notch).
+        RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(controlKey | optionKey), EventHotKeyID(signature: OSType(0x4A554E31), id: 3),
+                            GetApplicationEventTarget(), 0, &islandHotKeyRef)
         let id = EventHotKeyID(signature: OSType(0x4A554E31), id: 1)  // 'JUN1'
         RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | optionKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
     }
@@ -480,6 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func unregisterHotKey() {
         if let r = hotKeyRef { UnregisterEventHotKey(r); hotKeyRef = nil }
         if let r = assistantHotKeyRef { UnregisterEventHotKey(r); assistantHotKeyRef = nil }
+        if let r = islandHotKeyRef { UnregisterEventHotKey(r); islandHotKeyRef = nil }
     }
 
     /// ⌃⌥Space from anywhere: bring Juno forward and start talking, then pause and resume (like the orb).
@@ -512,10 +539,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let p = NSPopover()
         p.behavior = .transient
         p.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // The panel is drawn for the black notch (light ink, no background of its own): keep it dark and
+        // opaque here too, or it shows as unreadable white-on-translucent over whatever is behind it.
+        p.appearance = NSAppearance(named: .darkAqua)
         let root = JunoCompactPanel(openJuno: { [weak self] in self?.statusPopover.performClose(nil); self?.showTalk() })
             .environmentObject(web).environmentObject(prefs)
+            .environment(\.colorScheme, .dark)
+            .padding(.top, 10)
             .frame(width: 420)
-            .background(Mono.bg)
+            .background(Color.black)
         p.contentViewController = NSHostingController(rootView: root)
         return p
     }()
@@ -527,6 +559,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem?.menu = nil
         } else if statusPopover.isShown {
             statusPopover.performClose(nil)
+        } else if IslandController.enabled && IslandController.notched, let island {
+            // A notched Mac: the panel belongs at the notch. (The menu bar icon may also sit in the overflow
+            // behind the notch, where a popover attached to it lands in the middle of a window.)
+            wakeEngine()
+            island.toggleOpen()
         } else {
             wakeEngine()
             statusPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
@@ -566,7 +603,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "History", action: #selector(showHistory), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Juno Settings…", action: #selector(openSettingsMenu), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit \(AssistantName.current)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        // Asks first: it sits right under Settings and was easy to hit by accident (⌘Q in the app menu stays direct).
+        menu.addItem(withTitle: "Quit \(AssistantName.current)…", action: #selector(confirmQuit), keyEquivalent: "").target = self
+    }
+
+    @objc func confirmQuit() {
+        let a = NSAlert()
+        a.messageText = "Quit \(AssistantName.current)?"
+        a.informativeText = "The notch, the hotkeys and the check-ins stop until you open \(AssistantName.current) again."
+        a.addButton(withTitle: "Quit")
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if a.runModal() == .alertFirstButtonReturn { NSApp.terminate(nil) }
     }
 
     // MARK: misc
@@ -597,12 +645,13 @@ struct JunoMain {
     static func main() {
         // Before anything reads settings or files: Juno's settings and folders become Juno's (nothing deleted).
         DefaultsMigration.run()
-        let migrated = JunoPaths.migrate()
         if CommandLine.arguments.contains("-JunoMigrateOnly") {
+            let migrated = JunoPaths.migrate()
             // Test hook: run the data migration (under a test JUNO_HOME) and exit before any UI or permission prompt.
             print(migrated.joined(separator: "\n"))
             exit(0)
         }
+        JunoPaths.migrateInBackground()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -649,6 +698,7 @@ struct JunoMain {
         talk.addItem(item("Start or End Conversation", #selector(AppDelegate.toggleTalking), "t", target: d))
         talk.addItem(item("Pause or Resume", #selector(AppDelegate.togglePause), "p", target: d))
         talk.addItem(item("Done Talking", #selector(AppDelegate.doneTalking), "d", target: d))
+        talk.addItem(item("New Talk", #selector(AppDelegate.startFresh), "k", target: d))
         talk.addItem(item("Interrupt \(AssistantName.current)", #selector(AppDelegate.interruptJuno), ".", target: d))
         talk.addItem(.separator())
         talk.addItem(item("Mute Microphone", #selector(AppDelegate.toggleMicMute), "m", [.command, .shift], target: d))
@@ -668,6 +718,15 @@ struct JunoMain {
         view.addItem(item("Day and Habits", #selector(AppDelegate.showDay), "a", [.command, .shift], target: d))
         view.addItem(.separator())
         view.addItem(item("Show Thinking", #selector(AppDelegate.toggleThinking), "t", [.command, .option], target: d))
+        view.addItem(.separator())
+        view.addItem(item("Actual Size", #selector(AppDelegate.zoomReset), "0", target: d))
+        view.addItem(item("Zoom In", #selector(AppDelegate.zoomIn), "+", target: d))
+        // ⌘= (no Shift) zooms in too, as in browsers; hidden, it still answers its key.
+        let zoomInAlt = item("Zoom In", #selector(AppDelegate.zoomIn), "=", target: d)
+        zoomInAlt.isHidden = true
+        zoomInAlt.allowsKeyEquivalentWhenHidden = true
+        view.addItem(zoomInAlt)
+        view.addItem(item("Zoom Out", #selector(AppDelegate.zoomOut), "-", target: d))
         viewItem.submenu = view
 
         let winItem = NSMenuItem(); main.addItem(winItem)
@@ -687,6 +746,10 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(toggleMicMute): item.state = web.micMuted ? .on : .off
         case #selector(toggleVoiceMute): item.state = web.voiceMuted ? .on : .off
         case #selector(toggleThinking): item.state = prefs.showThinking ? .on : .off
+        case #selector(zoomIn): return UIZoom.shared.canZoomIn
+        case #selector(zoomOut): return UIZoom.shared.canZoomOut
+        case #selector(zoomReset): return UIZoom.shared.scale != 1
+        case #selector(startFresh): return web.engineReady
         default: break
         }
         return true

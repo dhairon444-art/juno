@@ -41,10 +41,10 @@ struct BrainMapSettings: View {
                     }
                     Divider()
                     Toggle("Thinker reasons first", isOn: $prefs.thinkFirst)
-                    Text("For questions the thinker answers, it reasons silently first (adds about 10 to 15 seconds to those turns). Chat and simple actions are never slowed down.")
+                    Text("The thinker reasons silently before answering: about 10 to 15 s more on those turns. Chat and simple actions are not slowed.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Show thinking", isOn: $prefs.showThinking)
-                    Text("A panel on the Talk screen shows \(AssistantName.current)'s reasoning and what she did; it's also saved, collapsed, in the session note.")
+                    Text("A Talk panel shows \(AssistantName.current)'s reasoning and what she did; also saved, collapsed, in the session note.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(20)
@@ -101,16 +101,17 @@ struct BrainMapSettings: View {
             }
             FlowFan(count: 4, lit: [lit.contains("talker"), lit.contains("thinker"), lit.contains("lens"), lit.contains("heavy")])
                 .frame(height: 22)
-            HStack(alignment: .top, spacing: 10) {
-                roleNode(.talker, title: "Talker", subtitle: "chat, quick actions", symbol: "bubble.left.and.text.bubble.right",
-                         value: $talker, lit: lit.contains("talker"))
-                roleNode(.thinker, title: "Thinker", subtitle: "deep answers, research, plans", symbol: "brain",
-                         value: $thinker, lit: lit.contains("thinker"))
-                FlowNode(title: "Specialist lens", subtitle: "uses the Thinker", model: JunoModels.model(thinker)?.name ?? "Talker",
-                         symbol: "eyeglasses", lit: lit.contains("lens"))
-                    .help("A specialist's view (Lawyer, Mentor...) is answered by the thinker.")
-                roleNode(.heavy, title: "Heavy brain", subtitle: "on demand; asks first", symbol: "bolt.shield",
-                         value: $heavy, lit: lit.contains("heavy"))
+            // Four roles in a row when they fit (~120 pt each), else two rows of two: in the default Settings
+            // window a row of four left each card ~70 pt and the titles collapsed to "T…".
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 10) {
+                    talkerNode.frame(minWidth: 120, idealWidth: 120); thinkerNode.frame(minWidth: 120, idealWidth: 120)
+                    lensNode.frame(minWidth: 120, idealWidth: 120); heavyNode.frame(minWidth: 120, idealWidth: 120)
+                }
+                VStack(spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) { talkerNode; thinkerNode }
+                    HStack(alignment: .top, spacing: 10) { lensNode; heavyNode }
+                }
             }
             if let why = web.lastRouteWhy, !lit.isEmpty {
                 Text("Last request: \(lit.contains("thinker") ? "Thinker" : "Talker")\(lit.contains("lens") ? " with a specialist lens" : "") (\(why))")
@@ -121,6 +122,24 @@ struct BrainMapSettings: View {
             }
         }
         .animation(.easeInOut(duration: 0.35), value: lit)
+    }
+
+    private var talkerNode: some View {
+        roleNode(.talker, title: "Talker", subtitle: "chat, quick actions", symbol: "bubble.left.and.text.bubble.right",
+                 value: $talker, lit: web.lastPath.contains("talker"))
+    }
+    private var thinkerNode: some View {
+        roleNode(.thinker, title: "Thinker", subtitle: "deep answers, research, plans", symbol: "brain",
+                 value: $thinker, lit: web.lastPath.contains("thinker"))
+    }
+    private var lensNode: some View {
+        FlowNode(title: "Specialist lens", subtitle: "uses the Thinker", model: JunoModels.model(thinker)?.name ?? "Talker",
+                 symbol: "eyeglasses", lit: web.lastPath.contains("lens"))
+            .help("A specialist's view (Lawyer, Mentor...) is answered by the thinker.")
+    }
+    private var heavyNode: some View {
+        roleNode(.heavy, title: "Heavy brain", subtitle: "on demand; asks first", symbol: "bolt.shield",
+                 value: $heavy, lit: web.lastPath.contains("heavy"))
     }
 
     private func roleNode(_ role: ModelRole, title: String, subtitle: String, symbol: String,
@@ -247,7 +266,7 @@ struct PresetButton: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout.weight(.semibold))
+                Text(title).font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
             }
             .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
@@ -269,18 +288,17 @@ struct FlowNode: View {
     var droppable = false
     var targeted = false
     var clear: (() -> Void)?
+    private var clearable: Bool { clear != nil && model != nil && !(model ?? "").hasPrefix("None") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: symbol).foregroundStyle(lit ? Color.green : Color.secondary)
-                Text(title).font(.callout.weight(.semibold))
+                // One line: in a narrow Settings window the four role cards are ~115 pt wide each.
+                Text(title).font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
-                if let clear, model != nil, !(model ?? "").hasPrefix("None") {
-                    Button(action: clear) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain).help("Remove")
-                }
             }
+            .padding(.trailing, clearable ? 14 : 0)
             Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             if let model {
                 Text(model).font(.caption.weight(.medium)).lineLimit(1)
@@ -290,6 +308,12 @@ struct FlowNode: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+        .overlay(alignment: .topTrailing) {
+            if clearable, let clear {
+                Button(action: clear) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain).help("Remove").padding(7)
+            }
+        }
         .background(RoundedRectangle(cornerRadius: 11).fill(lit ? Color.green.opacity(0.10) : Color.secondary.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(
             targeted ? Color.accentColor : (lit ? Color.green : Color.secondary.opacity(0.25)),

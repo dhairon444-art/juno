@@ -15,23 +15,17 @@ enum Brain: String, CaseIterable, Identifiable {
     var canThink: Bool { self != .fast }
 }
 
-/// The five best Kokoro voices, by Kokoro's own quality grades (VOICES.md).
+/// Juno's voices (owner's choice, 8 Dec 2026): Breeze TTS 2 (default) and Ming 3.0. Kokoro, Qwen3-TTS, the Mac
+/// voices and the older packs are no longer offered.
 enum Voices {
     static let builtIn: [(id: String, name: String, note: String)] = [
-        ("af_heart", "Heart", "warmest, highest-rated"),
-        ("af_bella", "Bella", "bright, American"),
-        ("af_nicole", "Nicole", "soft, made for headphones"),
-        ("bf_emma", "Emma", "British"),
-        ("af_sarah", "Sarah", "clear, American"),
+        ("breeze:female", "Breeze (woman)", "warm and clear; the default"),
+        ("breeze:male", "Breeze (man)", "warm and clear"),
+        ("ming:US_Emma", "Ming Emma", "American woman"),
+        ("ming:US_James", "Ming James", "American man"),
     ]
-    /// The five built-in voices plus any added from the Marketplace's Voices section.
-    static var all: [(id: String, name: String, note: String)] {
-        builtIn + VoiceCatalog.added.compactMap { id in
-            guard !builtIn.contains(where: { $0.id == id }), let v = VoiceCatalog.voice(id) else { return nil }
-            return (v.id, v.name, v.note)
-        } + VoiceCatalog.extraVoices
-    }
-    static let defaultVoice = "af_heart"
+    static var all: [(id: String, name: String, note: String)] { builtIn }
+    static let defaultVoice = "breeze:female"
     /// Display name for a voice id, including voices from older sessions.
     static func name(_ id: String) -> String {
         if let v = all.first(where: { $0.id == id }) { return v.name }
@@ -154,7 +148,9 @@ final class Prefs: ObservableObject {
     @Published private var edited: [String: String] { didSet { d.set(edited, forKey: "junoPersonalityTexts") } }
 
     init() {
-        voice = Voices.valid(d.string(forKey: "junoVoice"))
+        let savedVoice = Voices.valid(UserDefaults.standard.string(forKey: "junoVoice"))
+        Self.migrateVoice(UserDefaults.standard, to: savedVoice)
+        voice = savedVoice
         brain = Brain(rawValue: d.string(forKey: "junoBrain") ?? "") ?? .fast
         var e = d.dictionary(forKey: "junoPersonalityTexts") as? [String: String] ?? [:]
         // Migrate the single persona text from the previous version into "Custom" if the owner wrote one.
@@ -171,6 +167,16 @@ final class Prefs: ObservableObject {
         // Leftovers from the earlier two-mode app (old mode, voice and persona keys).
         for old in ["junoPersona", "persona", "voice", "mode"] { d.removeObject(forKey: old) }
         AssistantName.current = assistantName
+    }
+
+    /// v0.10.1: an old saved voice (a Kokoro id such as af_heart, a Mac or pack voice) becomes Breeze (woman).
+    /// The cleaned-up id is written first; only then are the old voice keys removed.
+    static func migrateVoice(_ d: UserDefaults, to voice: String) {
+        if d.string(forKey: "junoVoice") != voice {
+            d.set(voice, forKey: "junoVoice")
+        }
+        guard d.string(forKey: "junoVoice") == voice else { return }
+        for old in ["ariaVoice", "junoVoices.added"] where d.object(forKey: old) != nil { d.removeObject(forKey: old) }
     }
 
     func text(for id: String) -> String {
@@ -195,7 +201,7 @@ final class Prefs: ObservableObject {
          "think": thinkFirst, "web": factCheck, "showThinking": showThinking,
          "noise": noiseMode, "factcheck": factCheckPolicy, "maxtabs": maxTabs, "orch": orchestrator,
          "specialists": "", "confirmtabs": confirmTabs, "sens": (interruptSensitivity * 100).rounded() / 100,
-         "temperature": 0.7]
+         "temperature": 0.7, "topics": TopicMapStore.panelShowing]
     }
     /// Changes whenever engineConfig would change (for onChange).
     var engineConfigKey: String {

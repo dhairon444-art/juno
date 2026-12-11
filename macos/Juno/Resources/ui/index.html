@@ -11,7 +11,7 @@
 // playback, the WebSocket to Juno's local server and voice previews, and reports every event to the
 // app through window.webkit.messageHandlers.juno. The app drives it with window.juno*() calls.
 (() => {
-  const cfg = Object.assign({ voice: 'af_heart', persona: '', personality: '', think: false, web: true }, window.junoConfig || {});
+  const cfg = Object.assign({ voice: 'breeze:female', persona: '', personality: '', think: false, web: true }, window.junoConfig || {});
   let ctx = null, ws = null, mic = null, capture = null, player = null, src = null, live = false;
   let lastLevelPost = 0, micLevel = 0, outLevel = 0, previewAudio = null;
   let micMuted = false, voiceMuted = false, paused = false;
@@ -68,7 +68,7 @@
 
   function connect() {
     const q = new URLSearchParams({ voice: cfg.voice || '', persona: cfg.persona || '', personality: cfg.personalityName || '',
-      think: cfg.think ? '1' : '0', web: cfg.web === false ? '0' : '1', showThinking: cfg.showThinking ? '1' : '0',
+      think: cfg.think ? '1' : '0', web: cfg.web === false ? '0' : '1', showThinking: cfg.showThinking ? '1' : '0', topics: cfg.topics === false ? '0' : '1',
       temp: String(cfg.temperature ?? ''), noise: cfg.noise || 'music', sens: String(cfg.sens ?? 0.5), factcheck: cfg.factcheck || 'smart', resume: resumeNote, maxtabs: String(cfg.maxtabs ?? 15), confirmtabs: String(cfg.confirmtabs ?? 10), orch: cfg.orch || 'off', specialists: cfg.specialists || '', mode: startMode });
     ws = new WebSocket(`ws://${location.host}/api/chat?${q}`);
     ws.binaryType = 'arraybuffer';
@@ -119,6 +119,7 @@
     sendJSON({ type: 'voice_muted', on: voiceMuted });
     sentPersona = cfg.persona;
     sentNoise = `${cfg.noise || 'music'}|${cfg.sens ?? 0.5}`;
+    sentVoice = cfg.voice || '';
     post({ type: 'state', state: 'live' });
   }
 
@@ -138,7 +139,7 @@
   }
 
   const sendJSON = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
-  let sentPersona = null, sentNoise = null;
+  let sentPersona = null, sentNoise = null, sentVoice = null;
   window.junoSetConfig = (c) => {
     Object.assign(cfg, c || {});
     sendJSON({ type: 'show_thinking', on: !!cfg.showThinking });
@@ -150,6 +151,9 @@
     const noise = `${cfg.noise || 'music'}|${cfg.sens ?? 0.5}`;
     if (live && sentNoise !== null && noise !== sentNoise) sendJSON({ type: 'noise', mode: cfg.noise || 'music', sensitivity: cfg.sens ?? 0.5 });
     if (live) sentNoise = noise;
+    // v0.10.1: a voice picked mid-conversation goes to the engine at once (it speaks from the next sentence).
+    if (live && !cfg.chat && sentVoice !== null && (cfg.voice || '') !== sentVoice) sendJSON({ type: 'voice', voice: cfg.voice || '' });
+    if (live) sentVoice = cfg.voice || '';
   };
   window.junoMuteMic = (on) => {
     micMuted = !!on;

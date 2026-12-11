@@ -373,7 +373,9 @@ struct MarketDetail: View {
                             Label("Suggested voice: \(Voices.name(item.voice))", systemImage: "waveform").foregroundStyle(.secondary)
                             PreviewButton(voice: item.voice)
                             if prefs.voice != item.voice {
-                                Button("Use This Voice") { prefs.voice = item.voice }.controlSize(.small)
+                                if Voices.all.contains(where: { $0.id == item.voice }) {
+                                    Button("Use This Voice") { prefs.voice = item.voice }.controlSize(.small)
+                                }
                             }
                         }
                     }

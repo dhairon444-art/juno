@@ -32,6 +32,10 @@ final class ModelProcess: ObservableObject {
     @Published private(set) var sessionsChanged = 0
 
     private var process: Process?
+    /// The engine's process, for the RAM meter's breakdown.
+    var enginePID: pid_t? { process?.isRunning == true ? process?.processIdentifier : nil }
+    /// What the engine reports loading ("Qwen3 8B (4-bit) loaded in 3.3s, active=11.91GB"), newest last.
+    @Published private(set) var memoryNotes: [String] = []
     private var stdinPipe: Pipe?
     private var lineBuffer = Data()
     private var logHandle: FileHandle?
@@ -137,7 +141,7 @@ final class ModelProcess: ObservableObject {
         let stages: [(Double, Double, String, Double)] = [
             (0.0, 0.02, "Starting the engine", 0.6), (0.6, 0.06, "Loading speech recognition", 0.9),
             (1.5, 0.14, "Loading the voice", 0.6), (2.1, 0.20, "Loading the language model", 2.4),
-            (4.5, 0.40, "Warming up", 1.0), (5.5, 0.50, "Preparing your personality and memory", 3.2),
+            (4.5, 0.40, "Warming up", 1.0), (5.5, 0.50, "Preparing memory", 3.2),
             (8.7, 1.00, "Ready", 0.1)]
         let stops: [Double] = [0.02, 0.06, 0.14, 0.20, 0.40, 0.50, 1.0]
         for (at, frac, label, est) in stages {
@@ -249,6 +253,8 @@ final class ModelProcess: ObservableObject {
                 progress = Progress(fraction: frac, next: nextStops.first { $0 > frac + 0.001 } ?? 1.0,
                                     label: f[1], since: Date(), estimate: max(1, Double(f[2]) ?? 3))
             }
+        } else if line.hasPrefix("JUNO_MEMORY ") {
+            memoryNotes = Array((memoryNotes + [String(line.dropFirst("JUNO_MEMORY ".count))]).suffix(6))
         } else if line.hasPrefix("JUNO_STATUS ") {
             let s = String(line.dropFirst("JUNO_STATUS ".count))
             if case .starting = state { status = s }

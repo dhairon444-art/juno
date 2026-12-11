@@ -2,113 +2,229 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The Island: a floating status pill at the top centre of the screen, hugging the notch on
-/// notched Macs. It never takes focus (a non-activating panel), shows on every Space and over
-/// full-screen apps, appears when a conversation starts, shrinks to a dot after a quiet spell,
-/// expands on hover with the last captions and quick controls, and drops down tool confirmations.
+/// The Island: Juno inside the notch, like a Dynamic Island. It is pure black and flush with the top of the
+/// screen, so it reads as part of the notch. At rest it is invisible. During a conversation it grows only
+/// SIDEWAYS within the menu bar height (the voice line on the left wing, a status dot on the right),
+/// never covering anything below the menu bar, and lets every click through to the menu bar. It drops down
+/// into the compact panel only when the pointer rests on the notch (including a pending confirmation), and folds back
+/// when the pointer leaves. Notched displays only (the menu bar icon covers the rest); hidden over
+/// full-screen apps.
 @MainActor
 final class IslandController: ObservableObject {
-    enum Mode: Equatable { case hidden, rest, pill, dot, expanded, remark, confirm }
+    enum Mode: Equatable { case hidden, compact, expanded, confirm }
 
     @Published private(set) var mode: Mode = .hidden
-    @Published var hovering = false { didSet { refresh() } }
+    @Published var hovering = false { didSet { if oldValue != hovering { refresh() } } }
     /// The type field in the compact panel has focus: stay open.
     @Published var typing = false { didSet { refresh() } }
-    /// A reply or remark arrived while the main window is away: show it as a caption for a moment.
-    private var remarkUntil = Date.distantPast
+    /// A reply arrived while the window is away: the right wing says so until it's read (hover).
+    @Published private(set) var unread = false
     private var lastCaption = ""
-    /// Juno's main window is on screen (then the Island's tiny orb holds still: the big one is visible).
+    /// Juno's main window is on screen.
     @Published private(set) var mainVisible = false
+    /// Notch geometry of the notched screen (points): width and height of the physical notch.
+    @Published private(set) var notch = CGSize(width: 200, height: 32)
 
     private let web: WebController
     private let prefs: Prefs
     private let open: () -> Void
     private var panel: IslandPanel?
     private var bag = Set<AnyCancellable>()
-    private var lastActivity = Date()
     private var timer: Timer?
+    private var monitors: [Any] = []
+    private var collapseWork: DispatchWorkItem?
+    private var hoverWork: DispatchWorkItem?
     /// -JunoIslandDemo: keep the Island visible without a live session (screenshots).
     var demo = false
 
+    static let wing: CGFloat = 44
+    @Published private(set) var compactWing: CGFloat = 44
     static var enabled: Bool { (UserDefaults.standard.object(forKey: "junoIslandEnabled") == nil || UserDefaults.standard.bool(forKey: "junoIslandEnabled")) }
-    static var dotDelay: Double {
-        let v = UserDefaults.standard.double(forKey: "junoIslandDotDelay")
-        return v > 0 ? v : 60
-    }
-    static var notched: Bool { NSScreen.screens.contains { $0.safeAreaInsets.top > 0 } }
-    static var display: String { UserDefaults.standard.string(forKey: "junoIslandDisplay") ?? "auto" }
+    /// The display with a notch (the island lives only there).
+    static var notchedScreen: NSScreen? { NSScreen.screens.first { $0.safeAreaInsets.top > 0 } }
+    static var notched: Bool { notchedScreen != nil }
 
     init(web: WebController, prefs: Prefs, open: @escaping () -> Void) {
         self.web = web
         self.prefs = prefs
         self.open = open
-        // Anything that counts as activity keeps the pill from shrinking to a dot.
-        web.$state.sink { [weak self] s in
-            if s != .listening { self?.touch() }
-            DispatchQueue.main.async { self?.refresh() }
-        }.store(in: &bag)
+        web.$state.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &bag)
         web.$turns.sink { [weak self] turns in
-            self?.touch()
             guard let self, let t = turns.last, t.speaker == .juno, !t.text.isEmpty, t.text != self.lastCaption else { return }
             self.lastCaption = t.text
-            if !self.mainVisible {   // speaks without taking focus; the caption shows here
-                self.remarkUntil = Date().addingTimeInterval(9)
-                DispatchQueue.main.async { self.refresh() }
-            }
+            if !self.mainVisible { self.unread = true; DispatchQueue.main.async { self.refresh() } }
         }.store(in: &bag)
-        web.meter.$mic.sink { [weak self] l in if l > 0.04 { self?.touch() } }.store(in: &bag)
         web.$confirm.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &bag)
         web.$choice.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &bag)
-        web.$live.sink { [weak self] live in
-            if live { self?.touch() }
-            DispatchQueue.main.async { self?.refresh() }
-        }.store(in: &bag)
+        web.$live.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &bag)
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.refresh() }
-            .store(in: &bag)
+            .receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 let main = NSApp.windows.first { !($0 is NSPanel) && $0.title == "Juno" }
-                defer { self?.refresh() }
                 self?.mainVisible = main?.occlusionState.contains(.visible) ?? false
+                if self?.mainVisible == true { self?.unread = false }
+                self?.refresh()
             }
             .store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-            .sink { [weak self] _ in self?.place(animated: false) }
-            .store(in: &bag)
+            .sink { [weak self] _ in self?.refresh(); self?.place(animated: false) }.store(in: &bag)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+            .receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }.store(in: &bag)
+        // Pointer on the physical notch opens the panel. Watching the pointer needs no permission; the
+        // island itself ignores the mouse while compact, so the menu bar keeps every click.
+        let handler: (NSEvent) -> Void = { [weak self] e in Task { @MainActor in self?.pointerMoved(clicked: e.type == .leftMouseDown) } }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown], handler: handler) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown], handler: { e in handler(e); return e }) { monitors.append(l) }
     }
 
-    private func touch() {
-        lastActivity = Date()
-        if mode == .dot { refresh() }
+    /// The physical notch on screen (bottom-left origin), from the real safe menu-bar areas.
+    private func notchRect(_ s: NSScreen) -> NSRect {
+        let h = s.safeAreaInsets.top
+        let left = s.auxiliaryTopLeftArea?.width ?? (s.frame.width - 200) / 2
+        let right = s.auxiliaryTopRightArea?.width ?? (s.frame.width - 200) / 2
+        let w = max(1, s.frame.width - left - right)
+        return NSRect(x: s.frame.minX + left, y: s.frame.maxY - h, width: w, height: h)
+    }
+
+    /// Opened by a click or the hotkey while another app holds the notch: stays open until the pointer leaves
+    /// the panel (or the hotkey again), since hovering there belongs to the other app.
+    private var openedOnPurpose = false
+    /// The pointer has been over the open panel since it opened.
+    private var visited = false
+
+    /// Control-Option-J: open the panel, or close it.
+    func toggleOpen() {
+        guard Self.enabled, Self.notchedScreen != nil else { open(); return }
+        collapseWork?.cancel(); collapseWork = nil
+        if hovering { openedOnPurpose = false; visited = false; hovering = false } else { openedOnPurpose = true; visited = false; hovering = true }
+    }
+
+    /// Another app keeps a window over the physical notch (Vorssaint and the like): window bounds only,
+    /// no permission needed.
+    private func notchTaken(_ s: NSScreen) -> Bool {
+        let n = notchRect(s)
+        let primaryH = NSScreen.screens.first?.frame.height ?? 0
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) != ProcessInfo.processInfo.processIdentifier,
+                  (w[kCGWindowLayer as String] as? Int ?? 0) >= Int(NSWindow.Level.mainMenu.rawValue),
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            let r = CGRect(x: b["X"] ?? 0, y: primaryH - (b["Y"] ?? 0) - (b["Height"] ?? 0), width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            guard r.width < s.frame.width * 0.75 else { return false }   // not the menu bar's own backing window
+            return r.intersection(n).width > n.width * 0.6
+        }
+    }
+
+    private func pointerMoved(clicked: Bool = false) {
+        guard Self.enabled, let s = Self.notchedScreen else { return }
+        updateHitTesting()
+        let p = NSEvent.mouseLocation
+        let target = notchRect(s)
+        if target.contains(p), !hovering {
+            guard hoverWork == nil, !frontIsFullScreen(s) else { return }
+            if clicked { openedOnPurpose = true; visited = true; hovering = true; return }
+            // The other app owns hover on a shared notch; Juno opens on a click (above it) or the hotkey.
+            if notchTaken(s) { return }
+            let work = DispatchWorkItem { [weak self] in
+                self?.hoverWork = nil
+                guard target.contains(NSEvent.mouseLocation) else { return }
+                self?.hovering = true
+            }
+            hoverWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+        } else if !target.contains(p) {
+            hoverWork?.cancel(); hoverWork = nil
+            if hovering, let f = panel?.frame {
+                if f.contains(p) { visited = true }
+                // Opened by the hotkey away from the notch: it waits for the pointer to visit before folding.
+                else if !openedOnPurpose || visited { pointerLeft() }
+            }
+        }
+    }
+
+    private func updateHitTesting() {
+        guard let panel, let s = Self.notchedScreen else { return }
+        let p = NSEvent.mouseLocation, n = notchRect(s)
+        // Even when open, menu bar items outside the physical notch keep their clicks.
+        panel.ignoresMouseEvents = mode == .compact || (p.y >= n.minY && !n.contains(p))
+    }
+
+    /// The island's own content reports the pointer leaving: fold back after a moment.
+    func pointerLeft() {
+        guard collapseWork == nil else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.collapseWork = nil
+            self.typing = false
+            self.hovering = false
+            self.openedOnPurpose = false
+            self.visited = false
+        }
+        collapseWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
+    }
+    func pointerEntered() { collapseWork?.cancel(); collapseWork = nil }
+
+    /// A full-screen app is in front on that display (its window covers the whole screen): stay out of the way.
+    private func frontIsFullScreen(_ s: NSScreen) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let primaryH = NSScreen.screens.first?.frame.height ?? 0
+        return info.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == front.processIdentifier, (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            let r = NSRect(x: b["X"] ?? 0, y: primaryH - (b["Y"] ?? 0) - (b["Height"] ?? 0), width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            return abs(r.width - s.frame.width) < 2 && abs(r.height - s.frame.height) < 2 && abs(r.minX - s.frame.minX) < 2 && abs(r.minY - s.frame.minY) < 2
+        }
     }
 
     func refresh() {
         let next: Mode
         if demo, let f = UserDefaults.standard.string(forKey: "JunoIslandMode"),
-           let m = ["pill": Mode.pill, "dot": .dot, "expanded": .expanded, "confirm": .confirm][f] {
+           let m = ["idle": Mode.hidden, "compact": Mode.compact, "pill": .compact, "expanded": .expanded, "confirm": .confirm][f] {
             next = m
-        } else if !Self.enabled {
+        } else if !Self.enabled || Self.notchedScreen == nil {
+            next = .hidden   // no notch: the menu bar icon's panel does this job
+        } else if Self.notchedScreen.map(frontIsFullScreen) == true {
             next = .hidden
-        } else if web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) {
-            next = .confirm
         } else if hovering || typing {
-            next = .expanded
-        } else if Date() < remarkUntil && !mainVisible {
-            next = .remark
-        } else if !web.live && !demo {
-            // At rest: a small presence under the notch (notched Macs only; others use the menu bar).
-            next = Self.notched && !mainVisible ? .rest : .hidden
-        } else if !demo && Date().timeIntervalSince(lastActivity) > Self.dotDelay && web.state == .listening {
-            next = .dot
+            next = web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) ? .confirm : .expanded
+        } else if web.live || web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) {
+            next = .compact
         } else {
-            next = .pill
+            next = .hidden   // at rest: just the notch
         }
-        guard next != mode || (next != .hidden && panel?.isVisible != true) else { return }
+        let wingsChanged = next == .compact ? refreshCompactSpace() : false
+        if next == .expanded { unread = false }
+        guard wingsChanged || next != mode || (next != .hidden && panel?.isVisible != true) else { return }
         mode = next
         apply()
+    }
+
+    /// Window bounds are available without asking for Accessibility or Screen Recording access.
+    /// Some menu extras share a screen-wide system window, so this is deliberately best effort.
+    private func refreshCompactSpace() -> Bool {
+        guard let screen = Self.notchedScreen else { return false }
+        let n = notchRect(screen)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let occupied: [CGRect] = windows.compactMap { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) != ProcessInfo.processInfo.processIdentifier,
+                  (w[kCGWindowLayer as String] as? Int ?? 0) >= Int(NSWindow.Level.mainMenu.rawValue),
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            let r = CGRect(x: b["X"] ?? 0, y: primaryHeight - (b["Y"] ?? 0) - (b["Height"] ?? 0),
+                           width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            // The menu bar backing window provides no per-item information.
+            guard r.width < screen.frame.width * 0.75 else { return nil }
+            return r
+        }
+        let width = CompactIslandSpace.wing(notch: n, occupied: occupied, maximum: Self.wing)
+        guard width != compactWing else { return false }
+        compactWing = width
+        return true
     }
 
     private func apply() {
@@ -119,84 +235,80 @@ final class IslandController: ObservableObject {
         }
         if panel == nil { makePanel() }
         if timer == nil {
-            // Cheap: one check a second, only while the Island is up.
+            // Cheap: one check a second while the island is up (full-screen apps, Space changes).
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.refresh() }
             }
         }
+        // Compact: clicks go through to the menu bar. Open: the panel takes the mouse.
         place(animated: panel?.isVisible == true)
+        updateHitTesting()
+        // Open, Juno's panel goes above other notch apps (Vorssaint draws its own hover panel one level up
+        // from ours, which hid Juno's); compact it stays below them, where it already steps aside.
+        let open = mode == .expanded || mode == .confirm
+        panel?.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + (open ? 3 : 1))
         panel?.orderFrontRegardless()
-        // Keyboard (Return / Esc) for a confirmation: the panel takes key focus without activating Juno.
-        if mode == .confirm || typing { panel?.makeKey() }
+        // A text-field click may make this nonactivating panel key; presenting it never does.
+    }
+
+    /// Height of what drops below the notch.
+    private var dropHeight: CGFloat {
+        switch mode {
+        case .expanded: return 128
+        case .confirm: return web.choice != nil && web.confirm == nil ? 76 + CGFloat(min(web.choice?.options.count ?? 0, 6)) * 30 : 132
+        default: return 0
+        }
     }
 
     func size(for m: Mode) -> CGSize {
         switch m {
         case .hidden: return .zero
-        case .rest: return CGSize(width: 92, height: 22)
-        case .dot: return CGSize(width: 44, height: 26)
-        case .pill: return CGSize(width: 250, height: 38)
-        case .remark: return CGSize(width: 420, height: 62)
-        case .expanded: return CGSize(width: 440, height: 172)
-        case .confirm: return CGSize(width: 400, height: web.choice != nil && web.confirm == nil ? 76 + CGFloat(min(web.choice?.options.count ?? 0, 6)) * 30 : 132)
+        case .compact: return CGSize(width: notch.width + 2 * compactWing, height: notch.height)
+        case .expanded: return CGSize(width: max(420, notch.width + 156), height: notch.height + 128)
+        case .confirm: return CGSize(width: max(420, notch.width + 156), height: notch.height + dropHeight)
         }
     }
 
     private func makePanel() {
-        let p = IslandPanel(contentRect: NSRect(origin: .zero, size: size(for: .pill)),
+        let p = IslandPanel(contentRect: NSRect(origin: .zero, size: CGSize(width: 300, height: 32)),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isFloatingPanel = true
-        p.level = .statusBar
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.level = .mainMenu + 1   // above the menu bar, like the notch itself
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
         p.hidesOnDeactivate = false
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
         p.isMovable = false
         p.becomesKeyOnlyIfNeeded = true
-        p.appearance = NSAppearance(named: .darkAqua)   // always a black island with light ink
+        p.appearance = NSAppearance(named: .darkAqua)   // always black with light ink
         let root = IslandView(controller: self, openJuno: open)
             .environmentObject(web).environmentObject(prefs)
-            .junoThemed()
+            // Window-wide AMOLED backgrounds would fill the transparent curved corners.
+            .environment(\.junoTheme, .mono)
+            .tint(.white)
             .environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: root)
+        // The native window owns the animated bounds; content must not impose its expanded minimum.
+        host.sizingOptions = []
         host.wantsLayer = true
         host.layer?.backgroundColor = .clear
         p.contentView = host
         panel = p
     }
 
-    /// The display to use: the one with the active window (auto), the main display, or the built-in one.
-    private func screen() -> NSScreen? {
-        switch Self.display {
-        case "builtin": return NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first
-        case "main": return NSScreen.screens.first
-        default:
-            if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-               let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-               let w = info.first(where: { ($0[kCGWindowOwnerPID as String] as? pid_t) == front && ($0[kCGWindowLayer as String] as? Int) == 0 }),
-               let b = w[kCGWindowBounds as String] as? [String: CGFloat] {
-                let primaryH = NSScreen.screens.first?.frame.height ?? 0
-                let center = CGPoint(x: (b["X"] ?? 0) + (b["Width"] ?? 0) / 2, y: primaryH - ((b["Y"] ?? 0) + (b["Height"] ?? 0) / 2))
-                if let s = NSScreen.screens.first(where: { $0.frame.contains(center) }) { return s }
-            }
-            return NSScreen.main ?? NSScreen.screens.first
-        }
-    }
-
     func place(animated: Bool) {
-        guard let panel, let s = screen(), mode != .hidden else { return }
+        guard let panel, let s = Self.notchedScreen, mode != .hidden else { return }
+        let n = notchRect(s)
+        if notch != n.size { notch = n.size }
         let size = size(for: mode)
-        let notch = s.safeAreaInsets.top
-        // Notched Macs: hug the bottom of the notch. Others: just below the menu bar.
-        let top = notch > 0 ? s.frame.maxY - notch - 4 : s.visibleFrame.maxY - 6
-        let frame = NSRect(x: s.frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height)
+        // Flush with the top of the screen, centred on the notch.
+        let frame = NSRect(x: n.midX - size.width / 2, y: s.frame.maxY - size.height, width: size.width, height: size.height)
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            // Dynamic-Island feel: growing overshoots a touch, shrinking settles without bounce.
             let growing = frame.width * frame.height > panel.frame.width * panel.frame.height
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = growing ? 0.42 : 0.34
-                ctx.timingFunction = growing ? CAMediaTimingFunction(controlPoints: 0.32, 1.28, 0.6, 1)
+                ctx.duration = growing ? 0.45 : 0.35
+                ctx.timingFunction = growing ? CAMediaTimingFunction(controlPoints: 0.32, 1.2, 0.6, 1)
                                              : CAMediaTimingFunction(controlPoints: 0.25, 1.0, 0.35, 1)
                 ctx.allowsImplicitAnimation = true
                 panel.animator().setFrame(frame, display: true)
@@ -243,13 +355,6 @@ struct IslandView: View {
         }
     }
 
-    /// AMOLED: a soft glow in the state colour around the pill.
-    @ViewBuilder private func glow(_ tint: Color) -> some View {
-        if amoled && controller.mode != .dot && !reduceMotion {
-            Capsule().fill(tint.opacity(0.35)).blur(radius: 10).padding(4)
-        }
-    }
-
     private func shortReading(_ s: String) -> String {
         // "Reading 6 pages: a, b, c" -> "Reading 6 pages"
         String(s.split(separator: ":").first ?? Substring(s))
@@ -257,86 +362,58 @@ struct IslandView: View {
 
     var body: some View {
         let l = look
-        VStack(spacing: 0) {
-            Group {
+        Group {
             switch controller.mode {
-            case .dot:
-                Capsule().fill(.black)
-                    .overlay(Circle().fill(Mono.text).frame(width: 7, height: 7))
-                    .onTapGesture { controller.hovering = true }
-            case .rest:
-                Capsule().fill(.black)
-                    .overlay(PresenceView(meter: AudioMeter.still, state: .idle, form: .line, compact: true).padding(.horizontal, 14))
-                    .contentShape(Capsule())
-                    .onTapGesture { controller.hovering = true }
-                    .help("\(AssistantName.current): hover or click for the panel")
-            case .remark:
-                remark
             case .confirm:
-                if web.confirm == nil, let ch = web.choice { choiceCard(ch) } else { confirmCard }
+                dropDown { if web.confirm == nil, let ch = web.choice { choiceCard(ch) } else { confirmCard } }
             case .expanded:
-                expanded(l)
+                dropDown { JunoCompactPanel(openJuno: openJuno) { controller.typing = $0 } }
             default:
-                pill(l)
+                wings(l)
             }
-            }
-            .id(controller.mode)
-            .transition(reduceMotion ? .opacity : .asymmetric(
-                insertion: .modifier(active: IslandMorph(t: 1), identity: IslandMorph(t: 0)).animation(.spring(response: 0.36, dampingFraction: 0.86).delay(0.08)),
-                removal: .modifier(active: IslandMorph(t: 1), identity: IslandMorph(t: 0)).animation(.easeOut(duration: 0.12))))
         }
-        .frame(width: controller.size(for: controller.mode).width, height: controller.size(for: controller.mode).height)
-        .onHover { controller.hovering = $0 }
-        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.8), value: controller.mode)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: web.state)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            GeometryReader { g in
+                NotchShape(radius: min(26, max(18, g.size.height * 0.17))).fill(.black)
+            }
+        }
+        .clipShape(NotchShape(radius: controller.mode == .compact ? 18 : 26))
+        .onHover { inside in if inside { controller.pointerEntered() } else { controller.pointerLeft() } }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: web.state)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(AssistantName.current): \(l.text)")
     }
 
-    private func pill(_ l: (text: String, symbol: String, tint: Color)) -> some View {
-        HStack(spacing: 8) {
-            PresenceView(meter: controller.mainVisible ? AudioMeter.still : web.meter, state: web.paused ? .paused : web.state, compact: true)
-                .frame(width: 56, height: 24)
-                .accessibilityHidden(true)
-            Text(l.text)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .contentTransition(.opacity)
-                .modifier(Shimmer(on: web.state == .thinking && !reduceMotion && !controller.mainVisible))
-            Spacer(minLength: 4)
-            if web.voiceMuted { Image(systemName: "speaker.slash.fill").font(.caption).foregroundStyle(.orange) }
-            IslandEye()
+    /// Compact: black wings either side of the notch, within the menu bar height.
+    private func wings(_ l: (text: String, symbol: String, tint: Color)) -> some View {
+        let n = controller.notch, w = controller.compactWing
+        return HStack(spacing: 0) {
+            if w > 0 {
+                PresenceView(meter: web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle,
+                             form: .line, compact: true)
+                    .frame(width: w - 20, height: min(18, n.height * 0.45))
+                    .frame(width: w, height: n.height)
+            }
+            Color.clear.frame(width: n.width, height: n.height)
+            if w > 0 {
+                // A fixed-size dot cannot truncate or compete with another app's label.
+                Circle().fill(.white.opacity(web.paused ? 0.35 : 0.8))
+                    .frame(width: 4, height: 4)
+                    .frame(width: w, height: n.height)
+            }
         }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Capsule().fill(.black))
-        .overlay(Capsule().strokeBorder(Mono.line, lineWidth: 1))
-        .contentShape(Capsule())
-        .onTapGesture(perform: openJuno)
+        .frame(width: n.width + 2 * w, height: n.height)
+        .accessibilityHidden(true)
     }
 
-    private func expanded(_ l: (text: String, symbol: String, tint: Color)) -> some View {
-        JunoCompactPanel(openJuno: openJuno) { controller.typing = $0 }
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.black))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Mono.line, lineWidth: 1))
-    }
-
-    /// A reply or remark while the window is away: one caption under the notch, no focus taken.
-    private var remark: some View {
-        HStack(spacing: 10) {
-            PresenceView(meter: web.meter, state: web.live ? web.state : .idle, form: .line, compact: true)
-                .frame(width: 64, height: 22)
-            Text(web.turns.last(where: { $0.speaker == .juno })?.text ?? "")
-                .font(.system(size: 12.5)).foregroundStyle(Mono.text).lineLimit(2)
-            Spacer(minLength: 0)
+    /// Open: the black notch shape grows down into a panel.
+    private func dropDown<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: controller.notch.height)
+            content()
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.black))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Mono.line, lineWidth: 1))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: openJuno)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func choiceCard(_ ch: ChoicePrompt) -> some View {
@@ -357,8 +434,6 @@ struct IslandView: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.black))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(theme.accent.opacity(0.7), lineWidth: 1))
     }
 
     private var confirmCard: some View {
@@ -382,8 +457,6 @@ struct IslandView: View {
             .controlSize(.small)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.black))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(theme.accent.opacity(0.7), lineWidth: 1))
         .environment(\.colorScheme, .dark)
     }
 }
@@ -505,28 +578,58 @@ struct IslandButton: View {
 /// Settings › Appearance › Island.
 struct IslandSettingsSection: View {
     @AppStorage("junoIslandEnabled") private var enabled = true
-    @AppStorage("junoIslandDotDelay") private var delay = 60.0
-    @AppStorage("junoIslandDisplay") private var display = "auto"
     var body: some View {
         Section {
-            Toggle("Show the Island", isOn: $enabled)
-            Picker("Shrink to a dot after", selection: $delay) {
-                Text("30 seconds").tag(30.0)
-                Text("1 minute").tag(60.0)
-                Text("2 minutes").tag(120.0)
-                Text("5 minutes").tag(300.0)
-            }
-            .disabled(!enabled)
-            Picker("Display", selection: $display) {
-                Text("The one I'm using").tag("auto")
-                Text("Main display").tag("main")
-                Text("Built-in display").tag("builtin")
-            }
-            .disabled(!enabled)
+            Toggle("Show Juno in the notch", isOn: $enabled)
         } header: {
             Text("Island")
         } footer: {
-            Text("A small presence under the notch. Hover or click it for the panel: the line, the last reply, your day, talk, mute and a type field. Replies and remarks show here while the window is closed, without taking focus. Macs without a notch: click the menu bar icon.")
+            Text("During a conversation the notch widens: the voice line on the left, a status dot on the right. Rest the pointer on the notch (or click it) for the panel. Hidden at rest and over full-screen apps. Without a notch, click the menu bar icon.")
         }
+    }
+}
+
+/// Reserve the same space on each side, leaving six points before another menu extra.
+/// A competing notch overlay leaves no room; keep Juno inside the physical notch in that case.
+struct CompactIslandSpace {
+    static func wing(notch: CGRect, occupied: [CGRect], maximum: CGFloat) -> CGFloat {
+        var available = maximum
+        let band = notch.insetBy(dx: -maximum - 6, dy: 0)
+        for r in occupied where r.intersects(band) {
+            if r.intersects(notch) { return 0 }
+            if r.maxX <= notch.minX { available = min(available, notch.minX - r.maxX - 6) }
+            if r.minX >= notch.maxX { available = min(available, r.minX - notch.maxX - 6) }
+        }
+        // Below this width the line would be cramped by the curved shoulder: hide both wings.
+        return available >= 36 ? available : 0
+    }
+}
+
+/// Inverse fillets at the screen edge and circular bottom corners, one continuous silhouette.
+struct NotchShape: Shape {
+    var radius: CGFloat
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+    func path(in r: CGRect) -> Path {
+        let shoulder: CGFloat = min(12, r.height / 3)
+        let left = r.minX + shoulder, right = r.maxX - shoulder
+        let c = min(radius, max(0, r.height - shoulder), (right - left) / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: right, y: r.minY + shoulder),
+                       control: CGPoint(x: right, y: r.minY))
+        p.addLine(to: CGPoint(x: right, y: r.maxY - c))
+        p.addArc(center: CGPoint(x: right - c, y: r.maxY - c), radius: c,
+                 startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: left + c, y: r.maxY))
+        p.addArc(center: CGPoint(x: left + c, y: r.maxY - c), radius: c,
+                 startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: left, y: r.minY + shoulder))
+        p.addQuadCurve(to: CGPoint(x: r.minX, y: r.minY), control: CGPoint(x: left, y: r.minY))
+        p.closeSubpath()
+        return p
     }
 }

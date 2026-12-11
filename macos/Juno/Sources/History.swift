@@ -53,6 +53,8 @@ struct HistoryEntry: Identifiable, Hashable {
 final class HistoryStore: ObservableObject {
     static let shared = HistoryStore()
     @Published private(set) var entries: [HistoryEntry] = []
+    /// Set by other areas (Calendar's "Chat that day") to open one conversation in History.
+    @Published var focus: URL?
     @Published var pins: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "junoHistoryPins") ?? []) {
         didSet { UserDefaults.standard.set(Array(pins), forKey: "junoHistoryPins") }
     }
@@ -106,6 +108,7 @@ final class HistoryStore: ObservableObject {
 struct HistoryView: View {
     @EnvironmentObject var model: ModelProcess
     @ObservedObject private var store = HistoryStore.shared
+    @ObservedObject private var sizes = PaneSizes.shared
     @AppStorage("junoHistoryLayout") private var layout = "list"
     @State private var selection: URL?
     @State private var query = ""
@@ -161,7 +164,10 @@ struct HistoryView: View {
     private var filtersActive: Bool { range != "all" || personality != "any" || !flags.isEmpty || lengthFilter != "any" || day != nil }
 
     var body: some View {
-        HSplitView {
+        // v0.10.4: the list's width is dragged from its edge and remembered; the detail keeps at least 340 pt.
+        GeometryReader { g in
+        let listW = max(240, min(sizes.width(.historyList), Double(g.size.width) - 340))
+        HStack(spacing: 0) {
             VStack(spacing: 0) {
                 StatsHeader(entries: store.entries)
                 toolbar
@@ -193,19 +199,27 @@ struct HistoryView: View {
                     }
                 }
             }
-            .frame(minWidth: 300, idealWidth: 380, maxWidth: 560)
+            .frame(width: listW)
+            PaneDivider(direction: .columns, current: { listW }, update: { v in
+                sizes.setWidth(.historyList, min(v, Double(g.size.width) - 340))
+            }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.historyList) })
             Group {
                 if let id = selection, let e = store.entries.first(where: { $0.id == id }) {
                     HistoryDetail(entry: e, query: query) { selection = nil }
                 } else {
                     ContentUnavailableView("Pick a conversation", systemImage: "text.bubble",
-                                           description: Text("Each conversation is also a note in your Obsidian vault in Obsidian."))
+                                           description: Text("Each conversation is also a note in your Obsidian vault."))
                 }
             }
-            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .surface(.background)
         }
-        .onAppear { store.reload(); if selection == nil { selection = filtered.first?.id } }
+        }
+        .onAppear {
+            store.reload()
+            if let f = store.focus { selection = f; store.focus = nil } else if selection == nil { selection = filtered.first?.id }
+        }
+        .onChange(of: store.focus) { _, f in if let f { selection = f; store.focus = nil } }
         .onChange(of: model.sessionsChanged) { _, _ in store.reload() }
     }
 
@@ -247,9 +261,13 @@ struct HistoryView: View {
                 Picker("Date", selection: $range) {
                     Text("Any time").tag("all"); Text("Today").tag("today"); Text("Last 7 days").tag("7"); Text("Last 30 days").tag("30")
                 }
-                Picker("Personality", selection: $personality) {
-                    Text("Any personality").tag("any")
-                    ForEach(Array(Set(store.entries.map { $0.note.personality })).sorted(), id: \.self) { Text($0).tag($0) }
+                // Older conversations may carry a personality from before Juno had one assistant.
+                let roles = Array(Set(store.entries.map { $0.note.personality })).sorted()
+                if roles.count > 1 {
+                    Picker("Personality", selection: $personality) {
+                        Text("Any personality").tag("any")
+                        ForEach(roles, id: \.self) { Text($0).tag($0) }
+                    }
                 }
                 Picker("Length", selection: $lengthFilter) {
                     Text("Any length").tag("any"); Text("Under 2 min").tag("short"); Text("2–10 min").tag("medium"); Text("Over 10 min").tag("long")
@@ -464,11 +482,12 @@ struct HistoryDetail: View {
             extra = []
         }
         for raw in body.components(separatedBy: "\n") {
-            if raw.hasPrefix("**["), let close = raw.range(of: "] "), let colon = raw.range(of: ":** ") {
+            if raw.hasPrefix("**["), let close = raw.range(of: "] "), let colon = raw.range(of: ":**") {
                 flush()
+                // v0.11.1: a reply that opens with a table or list has nothing after the label (it starts below).
                 cur = (String(raw[raw.index(raw.startIndex, offsetBy: 3)..<close.lowerBound]), String(raw[close.upperBound..<colon.lowerBound]),
-                       String(raw[colon.upperBound...]))
-            } else if cur != nil, !raw.hasPrefix(">") {
+                       String(raw[colon.upperBound...]).trimmingCharacters(in: .whitespaces))
+            } else if cur != nil, !raw.hasPrefix("> **") {
                 extra.append(raw)
             }
         }
@@ -476,22 +495,11 @@ struct HistoryDetail: View {
         return out
     }
 
+    /// v0.11.1: everything saved under a reply (tables, lists, checklists, callouts, Mermaid, charts, code, links)
+    /// as one Markdown block for the shared renderer, so each format looks as it did in the chat.
     static func blocks(_ s: String) -> [DisplayBlock] {
-        var out: [DisplayBlock] = []
-        var rest = s
-        while let a = rest.range(of: "```") {
-            let after = rest[a.upperBound...]
-            guard let b = after.range(of: "```") else { break }
-            let inner = String(after[..<b.lowerBound])
-            let first = inner.components(separatedBy: "\n").first?.trimmingCharacters(in: .whitespaces) ?? ""
-            out.append(DisplayBlock(kind: first == "mermaid" ? "mermaid" : "code", body: inner.components(separatedBy: "\n").dropFirst().joined(separator: "\n")))
-            rest = String(rest[..<a.lowerBound]) + String(after[b.upperBound...])
-        }
-        let table = rest.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("|") }
-        if table.count >= 2 { out.append(DisplayBlock(kind: "table", body: table.joined(separator: "\n"))) }
-        let md = rest.components(separatedBy: "\n").filter { let t = $0.trimmingCharacters(in: .whitespaces); return t.hasPrefix("- [") || t.hasPrefix("* [") }
-        if !md.isEmpty { out.append(DisplayBlock(kind: "links", body: md.joined(separator: "\n"))) }
-        return out
+        let md = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return md.isEmpty ? [] : [DisplayBlock(kind: "markdown", body: md)]
     }
 
     private var sections: (thinking: [String], sources: [(String, URL)]) {

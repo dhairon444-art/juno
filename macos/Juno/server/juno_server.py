@@ -41,13 +41,18 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+# Keep imports from adding unsigned __pycache__ files inside the signed app bundle.
+sys.dont_write_bytecode = True
+
 from juno_common import SessionRecorder, call_app_tool, caches_dir, emit, ensure_vault, env, support_dir as _support_dir, watch_parent, write_index
 from memory import (Memory, add_review_to_note, add_summary_to_note, build_summary_prompt, merge_profile, parse_json_object,
                     transcript_of)
-from web_tools import Connectivity, WebSession
+from web_tools import Connectivity, WebSession, has_figures
 from vision import Vision
 from research import Researcher, search as web_search_backend
 from vad import FRAME, TurnDetector, use_silero
+from screen_text import ScreenSplitter, format_note, has_format, says_shown, show_nudge, wants_format
+from speech_text import EOS_EARLY_MS, EOS_HESITANT_MS, EOS_MIN_MS, Pacer, gate, paced as _paced, sounds_unfinished, speakable
 import assistant as asst
 # Things worth capturing (only then the extraction step runs; plain chat costs nothing extra).
 CAPTURE = re.compile(r"\b(remind me|reminder|to-?do|need to|have to|got to|gotta|must|don't forget|dont forget|buy|pick up|"
@@ -57,7 +62,9 @@ CAPTURE = re.compile(r"\b(remind me|reminder|to-?do|need to|have to|got to|gotta
 NOT_FILING = re.compile(r"^\W*(please |juno,? |can you |could you )*(open|close|quit|launch|search|look up|google|play|pause|"
                         r"skip|mute|unmute|switch|watch|email|message|text|send|run|read|summari[sz]e|show|stop|"
                         r"speak|talk|new topic|start over)\b", re.I)
-from juno_tools import (parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
+from orchestrator import (classify as orch_classify, TalkerClassifier, override_only, heading_for_call, heading_for_result,
+                          thought_headings, web_ack, web_query, wants_comparison, wants_figures)
+from juno_tools import (net_denial, NET_NUDGE, parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
                         describe, parse_tool_calls, announces_action, claims_action, NUDGE, HONEST,
                         looks_like_tool_text,
                         ACTION_TOOLS)
@@ -121,6 +128,9 @@ def _default_persona() -> str:
 
 DEFAULT_PERSONA = _default_persona()
 # Always appended: the reply is spoken, not read.
+# v0.10.3: end the turn after ~0.35-0.45 s of quiet when what was said sounds finished (JUNO_EOS_ADAPT=0: the fixed wait).
+EOS_ADAPT = os.environ.get("JUNO_EOS_ADAPT", "1") != "0"
+FIRST_INTERVAL = float(os.environ.get("JUNO_FIRST_INTERVAL", "0.25"))
 SPOKEN_STYLE = (
     "VOICE FORMAT: you are heard through a voice interface, not read. Reply in spoken English sentences: no "
     "markdown, no bullet points or numbered lists, no headings, no emojis, no URLs (except inside screen blocks "
@@ -129,14 +139,22 @@ SPOKEN_STYLE = (
     "microphone and on-device speech recognition turn their voice into the text you get, so if they ask whether you "
     "can hear them, say yes (and if their words came through garbled, say which part was unclear). Talk to them as "
     "'you', never 'the user'. Keep it a back-and-forth; your "
-    "personality sets your length and tone."
+    "personality sets your tone. Spoken replies are short by default: lead with the answer in a short first sentence, "
+    "then one or two more (about 50 words in all). When they ask you to explain, go deeper, go into detail or tell them "
+    "more, or the question really needs depth, give the full answer: speak a short summary (three to five short "
+    "sentences) and put the complete, detailed answer on screen in a ```markdown block (### headings, bullets, a "
+    "table where it helps), as long as it needs to be. Put long detail (steps, lists, comparisons, figures) on screen "
+    "in a block and say one line about it, instead of reading it all out. These spoken rules are for your words only: the "
+    "screen blocks below can hold tables, diagrams, charts, checklists and code, and the 'about 50 words' limit "
+    "doesn't apply to them."
 )
 CHAT_STYLE = (
     "CHAT FORMAT: this is typed chat, read on screen. Use whatever format shows the answer best, freely: short "
     "paragraphs, lists, **bold** key terms, ### headings for longer answers, tables for comparisons, - [ ] task lists "
     "for plans, > [!TIP] / > [!WARNING] / > [!SUMMARY] callouts, ```mermaid diagrams for processes, timelines and "
     "concept maps, ```chart for numbers, ```cards for quick facts, $maths$, and ```lang code. Small talk stays plain. "
-    "No emojis."
+    "Everything here renders, tables and diagrams included: when the user asks for a table, chart, diagram, list or "
+    "checklist, give exactly that; never say you can't show one. No emojis."
 )
 DISPLAY_RULES = (
     "SCREEN: the user also sees your reply on screen. When a format expresses the answer or data better than speech, "
@@ -144,7 +162,13 @@ DISPLAY_RULES = (
     "```mermaid (flowchart TD, sequenceDiagram, timeline, mindmap, gantt, pie) for processes, timelines and concepts, "
     "```chart for numbers, ```cards for quick facts, ```links for real links from tools, ```math or ```code. Casual "
     "chat, opinions and single facts stay plain speech. Outside the blocks, speak a one or two sentence summary and say "
-    "it's on screen ('I've put a comparison table on screen: the Pixel wins on battery'). Never read a block aloud."
+    "it's on screen, then write the block itself in the same reply, for example:\n"
+    "The Pixel is the cheapest of the three; the table is on screen.\n```table\n| Phone | Price |\n|---|---|\n"
+    "| Pixel 10 | $999 |\n| iPhone 17 | $1,099 |\n```\nSaying it's on screen without the block shows nothing. "
+    "Never read a block aloud. "
+    "Lists and checklists for the screen go in a ```markdown block. When the user asks for a table, chart, diagram, "
+    "list, checklist or code (typed or spoken, 'in a table', 'tabular format', 'in the chat'), always give it in a "
+    "block, even for a few rows, and even to reformat something you said earlier; never say you can't show it."
 )
 
 # The thinker writes the richer answers: the full format guide lives in its (cached) system prompt.
@@ -173,8 +197,8 @@ ANSWER_FIRST = (
     "it'. Never lecture, moralise or refuse to engage with an ordinary adult topic. Correcting a false "
     "factual claim still comes first when the user states one as fact."
 )
-# The five best Kokoro voices by Kokoro's own quality grades (VOICES.md): A, A-, B-, B-, C+.
-VOICES = ["af_heart", "af_bella", "af_nicole", "bf_emma", "af_sarah"]
+# Juno's four voices (v0.10.1; Kokoro is gone): Breeze TTS 2 woman (default) and man, Ming Emma and James.
+VOICES = ["breeze:female", "breeze:male", "ming:US_Emma", "ming:US_James"]
 
 
 def _catalog_voices() -> set[str]:
@@ -188,7 +212,8 @@ def _catalog_voices() -> set[str]:
     return set()
 
 
-ALL_VOICES = set(VOICES) | _catalog_voices()
+# v0.8: Juno speaks with Breeze TTS 2 or Ming 3.0 only (voice packs); Kokoro is no longer offered or loaded.
+ALL_VOICES: set[str] = set()
 
 
 PACKS_BOX: dict = {"packs": None}   # set in main(): voice packs (MeloTTS, Soprano, clones)
@@ -196,7 +221,7 @@ PACKS_BOX: dict = {"packs": None}   # set in main(): voice packs (MeloTTS, Sopra
 
 def voice_ok(v: str) -> bool:
     return v in ALL_VOICES or bool(PACKS_BOX["packs"] and PACKS_BOX["packs"].valid(v))
-PREVIEW_TEXT = "Hi, I'm Juno. This is how I sound when we talk. Ask me anything, and I'll tell you straight."
+PREVIEW_TEXT = "Hi, I'm Juno. This is how I sound."   # v0.10.1: a short sample
 
 MIC_RATE = 24000
 STT_RATE = 16000
@@ -216,6 +241,9 @@ c'est cest bonjour merci oui non très tres au aux sur dans mais mon ma mes ton 
 êtes sont ai as avons avez ont voudrais veux peux s'il plaît plait comment allez bien très aussi où quand pourquoi""".split())
 _EN = set("""the a an and or of to is are was you i we they it this that with for in on not do does what how
 repeat after me say try again good great now let's lets means word""".split())
+
+
+WEB_SEARCHY = {"web_search", "research", "web_search_and_open", "read_page"}
 
 
 def is_french(text: str) -> bool:
@@ -247,6 +275,9 @@ THINK_OPEN = ("<think>", "<|channel>thought")
 THINK_CLOSE = ("</think>", "<channel|>")
 
 
+# Tools that read the owner's own calendar, reminders, mail, messages or files: after one runs, a reply may state them.
+PRIVATE_READS = {"calendar_events", "reminder_lists", "list_reminders", "search_conversations", "read_conversation",
+                 "find_files", "read_file", "read_browser_tabs", "mail_unread", "messages_unread"}
 DISPLAY_KINDS = ("table", "mermaid", "links", "code", "markdown", "chart", "cards", "kv", "math")
 
 
@@ -291,7 +322,12 @@ def clean_for_speech(s: str) -> str:
     s = re.sub(r"[*_#`>|]+", "", s)
     s = re.sub(r"^\s*[-•]\s+", "", s, flags=re.M)
     s = re.sub(r"\s+", " ", s)
-    return to_ascii_quotes(s).strip()
+    return speakable(to_ascii_quotes(s).strip())
+
+
+def paced(segments, chunk: str, rate: int = TTS_RATE):
+    """One chunk's audio streamed seamlessly, padding cut at the ends, a pause after (speech_text.paced)."""
+    return _paced(segments, chunk, rate)
 
 
 _SENT_END = re.compile(r"([.!?]+[\"')\]]?)(\s+|$)")
@@ -299,7 +335,9 @@ _SENT_END = re.compile(r"([.!?]+[\"')\]]?)(\s+|$)")
 
 def pop_sentence(buf: str, first: bool) -> tuple[str | None, str]:
     """Return (chunk, rest) once `buf` holds a complete sentence worth speaking."""
-    min_len = 4 if first else 40
+    # After the first clause, speak a sentence or two at a time: the voice carries its intonation across
+    # them instead of resetting every few words. Synthesis runs ~20x faster than playback, so this adds no wait.
+    min_len = 4 if first else 90
     if first:
         # Start speaking as early as possible: a clause ending in a comma is enough.
         m = re.search(r"[,;:]\s", buf[8:])
@@ -308,6 +346,9 @@ def pop_sentence(buf: str, first: bool) -> tuple[str | None, str]:
             return buf[:cut].strip(), buf[cut:]
     for m in _SENT_END.finditer(buf):
         if m.end() >= min_len and m.group(2):
+            nxt = buf[m.end():m.end() + 1]
+            if not nxt or nxt.islower():
+                continue   # "e.g. the", "Dr. who": not a sentence end (or the next word hasn't arrived yet)
             return buf[: m.end()].strip(), buf[m.end():]
     # Very long run-on with no full stop yet: break at a comma so speech can start.
     if len(buf) > (90 if first else 160):
@@ -327,9 +368,11 @@ def main() -> None:
     p.add_argument("--stt", default="mlx-community/parakeet-tdt-0.6b-v2")
     p.add_argument("--chat", action="store_true", help="typed Chat mode: no speech recognition, voice only for Read aloud")
     p.add_argument("--tts", default="mlx-community/Kokoro-82M-bf16")
-    p.add_argument("--voice", default="af_heart")
+    p.add_argument("--voice", default="breeze:female")
     p.add_argument("--text-prompt", default="", help="extra role text (empty: the assistant prompt for --name)")
-    p.add_argument("--max-tokens", type=int, default=450)
+    # v0.12.1: 450 -> 1600. At 450 a spoken lead plus a table or a detailed answer was cut off (the owner's replies
+    # stopped at exactly 450 tokens); the prompt still keeps simple answers short, and the cap never delays first words.
+    p.add_argument("--max-tokens", type=int, default=int(os.environ.get("JUNO_MAX_TOKENS") or 1600))
     p.add_argument("--think-budget", type=int, default=256, help="max reasoning tokens when Think first is on")
     p.add_argument("--no-tools", dest="tools", action="store_false", help="conversation only")
     p.add_argument("--draft", default="", help="draft model for speculative decoding, e.g. mlx-community/Qwen3-0.6B-4bit")
@@ -372,7 +415,7 @@ def main() -> None:
         return snapshot_download(repo, local_files_only=True)
 
     try:
-        for k in ("stt", "tts", "llm"):  # presence check only; loaders resolve repo ids offline
+        for k in ("stt", "llm"):  # presence check only; loaders resolve repo ids offline (no Kokoro any more)
             cached(getattr(args, k))
     except Exception as exc:
         emit("ERROR", f"Juno's models are missing from the local cache: {exc}")
@@ -381,7 +424,16 @@ def main() -> None:
     t0 = time.time()
     emit("PROGRESS", "0.06|Loading speech recognition|4")
     emit("STATUS", "Loading speech recognition (Parakeet)")
-    from mlx_audio.stt.utils import load as load_stt
+    from mlx_audio.stt.utils import load as _load_stt
+
+    def load_stt(repo: str):
+        """Parakeet ships in fp32; bf16 halves it (2.5 -> 1.2 GB) with the same word error rate on Juno's
+        68 voice samples (3.7% vs 4.0%, 8 Dec 2026). JUNO_STT_FP32=1 keeps fp32."""
+        m_ = _load_stt(repo)
+        if env("STT_FP32") != "1":
+            m_.set_dtype(mx.bfloat16)
+            mx.eval(m_.parameters())
+        return m_
     # Chat mode keeps RAM for a bigger brain: no speech recognition, and the voice loads only for Read aloud.
     speech = {"stt": None if args.chat else load_stt(args.stt), "id": "" if args.chat else args.stt}
     if not args.chat:
@@ -392,11 +444,7 @@ def main() -> None:
         emit("STATUS", "Speech detector: " + ("Silero VAD (CPU)" if use_silero(str(_vad_model)) else "built-in (numpy)"))
     emit("PROGRESS", "0.14|Loading the voice|2")
     from mlx_audio.tts.utils import load_model as load_tts
-    if args.chat:
-        tts = None
-    else:
-        emit("STATUS", "Loading voice (Kokoro)")
-        tts = load_tts(args.tts)
+    tts = None   # Kokoro is not loaded any more: the chosen Breeze or Ming voice loads after the brain (prime)
     emit("PROGRESS", f"0.20|Loading the language model|{8 if 'Instruct-2507' in args.llm else 14}")
     emit("STATUS", f"Loading language model ({args.llm.split('/')[-1]})")
     from mlx_lm import load as load_lm, stream_generate
@@ -440,14 +488,17 @@ def main() -> None:
         for secs in (1.0, 2.5, 4.0):  # realistic shapes so real turns don't pay kernel compile
             speech["stt"].generate(mx.array((rng.standard_normal(int(STT_RATE * secs)) * 0.05).astype(np.float32)))
         emit("STATUS", f"Warm-up: speech recognition {time.time() - tw:.1f}s")
-        tw = time.time()
-        for _ in tts.generate("Hello there.", voice=args.voice, lang_code=args.voice[0]):
-            pass
-        emit("STATUS", f"Warm-up: voice {time.time() - tw:.1f}s")
+        # The voice (Breeze or Ming) loads and warms itself after the brain; Kokoro isn't used any more.
     tw = time.time()
     for _ in stream_generate(lm, tokenizer, "Hello", max_tokens=2):
         pass
     emit("STATUS", f"Warm-up: language model {time.time() - tw:.1f}s")
+    # MLX keeps freed GPU buffers for reuse; uncapped, that held ~1.4 GB extra on a 24 GB Mac (v0.8).
+    # JUNO_MLX_CACHE_GB changes the cap (0 frees buffers at once).
+    try:
+        mx.set_cache_limit(int(float(env("MLX_CACHE_GB") or 0.5) * 1e9))
+    except Exception as exc:
+        emit("STATUS", f"MLX cache cap not set: {exc}")
     mx.clear_cache()
     emit("STATUS", f"Models loaded in {time.time() - t0:.0f}s")
     emit("MEMORY", f"active={mx.get_active_memory() / 1e9:.2f}GB peak={mx.get_peak_memory() / 1e9:.2f}GB")
@@ -471,15 +522,62 @@ def main() -> None:
     from day import Day, feeling as feeling_in
     day_box = Day(support_dir, vault, ASSISTANT_NAME["v"])
     # Speech speed (0.5-2x), set by voice ("speak faster", "speed 1.5"); remembered between launches.
-    from voice_packs import PackVoices, pack_of
+    from voice_packs import PACK_GB, PackVoices, available_gb, pack_of, swap_used_gb
+    FALLBACK_VOICE = "ming:US_Emma"   # when Breeze can't load or memory is tight (owner, 8 Dec)
     packs = PackVoices(_support_dir(), emit)
+    pacer = Pacer()   # learns each voice's speed; a slow voice waits between sentences, not inside them
     PACKS_BOX["packs"] = packs
+    if not args.chat and pack_of(args.voice):
+        # The voice loads with the brain at startup (no Kokoro any more), so the first reply doesn't wait for it.
+        emit("STATUS", f"Loading voice ({args.voice})")
+        try:
+            packs.ensure(args.voice if packs.valid(args.voice) else "breeze:female")
+        except Exception as exc:
+            emit("ERROR", f"voice {args.voice} didn't load ({exc}); trying Ming Emma")
+            try:
+                packs.ensure("ming:US_Emma")
+            except Exception as exc2:
+                emit("ERROR", f"Ming Emma didn't load either: {exc2}")
+
+    # v0.9.2: keep the talker, speech recognition and the voice resident. mlx_lm wires memory only while
+    # it generates, so between turns macOS could compress or swap the weights out; on 8 Dec 2026 (22 of
+    # 23.5 GB swap in use) the first reply after a quiet spell ran at 1.4 tokens/s with 4.6 s of speech
+    # recognition. The limit covers what is loaded now (not the thinker, which comes and goes) and is
+    # capped at 45% of the Mac's memory. JUNO_WIRED_GB sets it; 0 turns it off.
+    wired_box = {"gb": 0.0}
+
+    def keep_resident() -> None:
+        try:
+            want = env("WIRED_GB")
+            gb = float(want) if want not in (None, "") else mx.get_active_memory() / 1e9 + 0.5
+            info = mx.device_info()
+            gb = max(0.0, min(gb, 0.45 * info["memory_size"] / 1e9, info["max_recommended_working_set_size"] / 1e9))
+            mx.set_wired_limit(int(gb * 1e9))
+            wired_box["gb"] = gb
+            emit("MEMORY", f"kept resident: {gb:.1f} GB (talker, speech recognition, voice)" if gb else "memory wiring off")
+        except Exception as exc:
+            emit("STATUS", f"memory wiring not set: {exc}")
+
+    if not args.chat:
+        keep_resident()
 
     def tts_pcm(text_: str, v_: str, speed_: float = 1.0):
-        """Float32 audio at 24 kHz for one sentence, from Kokoro or a voice pack (GPU thread)."""
+        """Float32 audio at 24 kHz for one sentence from the voice pack (GPU thread). Breeze failing mid-reply falls
+        back to Ming Emma for that sentence, so Juno doesn't go silent."""
+        if not pack_of(v_):   # an old Kokoro voice id: Kokoro is never loaded any more
+            v_ = FALLBACK_VOICE
         if pack_of(v_):
-            yield from packs.generate(v_, text_, speed_)
-            return
+            try:
+                yield from packs.generate(v_, text_, speed_)
+                return
+            except Exception as exc:
+                if v_ == FALLBACK_VOICE:
+                    emit("ERROR", f"voice {v_} failed ({exc}); this sentence as captions only")
+                    return
+                emit("ERROR", f"voice pack {v_} failed ({exc}); this sentence in {FALLBACK_VOICE}")
+                packs.fallbacks += 1
+                yield from tts_pcm(text_, FALLBACK_VOICE, speed_)
+                return
         for r_ in ensure_tts().generate(text_, voice=v_, lang_code=v_[0], speed=speed_):
             yield np.array(r_.audio).reshape(-1)
 
@@ -601,15 +699,18 @@ def main() -> None:
             n += 1
         return n
 
-    def pc_load(sys_tokens: list, have: int, box: dict | None = None, key: str = "") -> bool:
+    def pc_load(sys_tokens: list, have: int, box: dict | None = None, key: str = "", whole: bool = False) -> bool:
         """Swap in the best saved cache if it shares more of the prompt than what's in memory.
-        box/key: another brain's cache (the thinker), else the talker's."""
+        box/key: another brain's cache (the thinker), else the talker's. whole: only a file whose tokens are
+        all a prefix of this prompt (a cache that can't be trimmed back, e.g. Qwen3.5, is useless otherwise)."""
         box, key = (box if box is not None else shared), (key or pc_key)
         try:
             best, best_n = None, have
-            for side in sorted(pc_dir.glob(f"{key}-*.json"), key=lambda p_: p_.stat().st_mtime, reverse=True)[:6]:
+            for side in sorted(pc_dir.glob(f"{key}-*.json"), key=lambda p_: p_.stat().st_mtime, reverse=True)[:8]:
                 toks = json.loads(side.read_text())["tokens"]
                 n = _common(toks, sys_tokens)
+                if whole and n < len(toks):
+                    continue
                 if n > best_n + 256:
                     best, best_n = (side, toks), n
             if best is None:
@@ -683,7 +784,7 @@ def main() -> None:
         rate = 250.0
     msgs0 = build_messages(last_persona["text"])
     n_tok = len(tokenizer.apply_chat_template(msgs0, tools=tpl_tools(), tokenize=True))
-    emit("PROGRESS", f"0.50|Preparing your personality and memory|{n_tok / max(rate, 1):.0f}")
+    emit("PROGRESS", f"0.50|Preparing memory|{n_tok / max(rate, 1):.0f}")
     prime(msgs0, disk=True)
     dt_prime = time.time() - t_prime
     try:
@@ -699,14 +800,31 @@ def main() -> None:
     # One thread owns all GPU (MLX) work; VAD runs on the CPU stream next to it.
     gpu_jobs: queue.Queue = queue.Queue()
     idle_jobs: list = []   # generators stepped only while no job waits (GPU thread)
+    # The thinker leaves memory after THINKER_IDLE_S without a thinker turn and comes back for the next one
+    # (load ~3 s + its prompt cache from disk ~1 s, measured on the M4 Air). 0 keeps it loaded.
+    THINKER_IDLE_S = float(env("THINKER_IDLE_S") or 300)
+    # v0.10.2: a thinker turn must start answering within THINKER_FIRST_S of starting its prompt, or the talker
+    # answers instead (the part already read stays in the thinker's cache and the rest is read in the background).
+    # Its view of the conversation is capped at THINKER_HISTORY_CHARS (older turns become a one-line summary).
+    THINKER_FIRST_S = float(env("THINKER_FIRST_S") or 12)   # v0.12.1: 8 -> 12 s, deep questions stay with the thinker
+    # v0.12.1: an unloaded thinker reloads within the turn when its last load took at most this long.
+    THINKER_RELOAD_S = float(env("THINKER_RELOAD_S") or 12)
+    THINKER_HISTORY_CHARS = int(env("THINKER_HISTORY_CHARS") or 6000)
+    thinker_ctl: dict = {"unloaded": False, "last": time.monotonic(), "tick": None}
 
     def gpu_worker_main():
         # MLX streams are per thread: this thread gets its own GPU stream.
         with mx.stream(mx.new_stream(mx.gpu)):
             while True:
                 try:
-                    fn = gpu_jobs.get(timeout=0.05 if idle_jobs else None)
+                    fn = gpu_jobs.get(timeout=0.05 if idle_jobs else (30 if thinker_ctl["tick"] else None))
                 except queue.Empty:
+                    if not idle_jobs:
+                        try:
+                            thinker_ctl["tick"]()   # nothing running on the GPU: maybe unload an idle thinker
+                        except Exception as exc:
+                            emit("ERROR", f"idle check failed: {exc!r}")
+                        continue
                     # Nothing waiting: one small step of background work (e.g. priming the thinker),
                     # so a turn that arrives meanwhile waits at most one step.
                     try:
@@ -802,14 +920,17 @@ def main() -> None:
         sys_ = "\n\n".join(m_["content"] for m_ in msgs[:n_sys]) + "\n\n" + ASSISTANT_DEEP + "\n\n" + FORMAT_GUIDE
         if not args.chat:
             # The thinker answers out loud: give the substance in a few spoken sentences (cached with the system).
-            sys_ += ("\n\nTHINKER, SPOKEN: you are answering out loud for a harder question. Give the useful substance in "
-                     "at most five short spoken sentences unless the user asked for detail; put any long comparison in a table "
-                     "block on screen instead of reading it out.")
+            sys_ += ("\n\nTHINKER, SPOKEN: you are answering out loud for a harder question. Speak the useful substance in "
+                     "at most five short spoken sentences, then give the full, detailed answer on screen in a ```markdown "
+                     "block (### headings, bullets, a ```table block for comparisons), as deep and long as the question "
+                     "needs; don't hold back depth because the spoken part is short. In this spoken mode, everything that isn't said aloud "
+                     "(tables, lists, checklists, diagrams, charts, code) goes in ``` blocks on screen; never read their "
+                     "rows or steps aloud.")
         if inline_tools and sys_.startswith(inline_tools):
             sys_ = sys_[len(inline_tools):].lstrip("\n")
         if b["inline"]:
             sys_ = b["inline"] + "\n\n" + sys_
-        return [{"role": "system", "content": sys_}] + msgs[n_sys:], tools_
+        return [{"role": "system", "content": sys_}] + compact_history(b, msgs[n_sys:]), tools_
 
     def system_tokens(tok_, bm: list, tools_) -> list:
         """Tokens of the system part alone. Templates that refuse a system-only conversation get a
@@ -844,14 +965,23 @@ def main() -> None:
             split_ = max(0, _common(pre_, sys_tokens) - 4)
         key_ = "think-" + re.sub(r"[^A-Za-z0-9]+", "_", b["id"].split("/")[-1])
         b["sys_tokens"], b["split"] = sys_tokens, split_   # where a turn snapshots the system part (see generate)
+        from mlx_lm.models.cache import can_trim_prompt_cache
+        trimmable = can_trim_prompt_cache(b["cache"])
+        # A cache that can't be trimmed also keeps a checkpoint (in memory and on disk) where the parts that
+        # change start - the date, then the memory's recent conversations - so a new day, a finished session
+        # or a reload after the idle unload processes only that tail (~1.5k tokens) instead of all ~8k.
+        stable_ = 0
+        if not trimmable:
+            vars_ = [i_ for i_ in (content_.find("\n\nToday is "), content_.find("Memory from earlier conversations")) if i_ > 0]
+            if vars_:
+                pre_ = system_tokens(b["tok"], [{"role": "system", "content": content_[:min(vars_)]}], bt)
+                stable_ = max(0, _common(pre_, sys_tokens) - 4)
         common = _common(b["tokens"], sys_tokens)
-        if common < len(sys_tokens) - 256 and pc_load(sys_tokens, common, box=b, key=key_):
+        if common < len(sys_tokens) - 256 and pc_load(sys_tokens, common, box=b, key=key_, whole=not trimmable):
             b["snaps"] = []
             common = _common(b["tokens"], sys_tokens)
         common = brain_reset_to(b, common)
         todo_ = len(sys_tokens) - common
-        from mlx_lm.models.cache import can_trim_prompt_cache
-        trimmable = can_trim_prompt_cache(b["cache"])
         while True:
             common = _common(b["tokens"], sys_tokens)
             if common >= len(sys_tokens):
@@ -859,15 +989,18 @@ def main() -> None:
             if len(b["tokens"]) > common:      # a thinker turn ran meanwhile with another prompt
                 common = brain_reset_to(b, common)
             end_ = min(len(sys_tokens), common + chunk)
-            if common < split_ < end_:
-                end_ = split_
+            for cut_at in (split_, stable_):
+                if common < cut_at < end_:
+                    end_ = cut_at
             for _ in stream_generate(b["lm"], b["tok"], sys_tokens[common:end_], max_tokens=1, draft_model=b["draft"],
                                      prompt_cache=b["cache"]):
                 pass
             b["tokens"] = sys_tokens[:end_]
-            if not trimmable and end_ in (split_, len(sys_tokens)):
+            if not trimmable and end_ in (split_, stable_, len(sys_tokens)):
                 snaps_ = [x_ for x_ in b.get("snaps", []) if b["tokens"][:len(x_[0])] == x_[0] and len(x_[0]) < end_]
                 b["snaps"] = (snaps_ + [(list(b["tokens"]), cache_snapshot(b["cache"]))])[-2:]
+                if end_ == stable_ and stable_ > 512:
+                    pc_save(box=b, key=key_, model=b["id"])   # skipped when this checkpoint is already on disk
             yield
         if not trimmable and b["tokens"] == sys_tokens and not any(x_[0] == sys_tokens for x_ in b.get("snaps", [])):
             b["snaps"] = (b.get("snaps", []) + [(list(b["tokens"]), cache_snapshot(b["cache"]))])[-2:]
@@ -878,7 +1011,8 @@ def main() -> None:
     def prime_brain_later(b: dict, msgs: list) -> None:
         """Queue a background prime of this brain (the latest one replaces any not yet finished)."""
         idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] is not b]
-        idle_jobs.append((b, prime_brain_steps(b, [dict(m_) for m_ in msgs if m_["role"] == "system"])))
+        # 96-token steps: a talker turn that arrives meanwhile waits at most ~0.4 s for the step to end.
+        idle_jobs.append((b, prime_brain_steps(b, [dict(m_) for m_ in msgs if m_["role"] == "system"], chunk=96)))
         gpu_jobs.put(lambda: None)   # wake the GPU thread if it's waiting with nothing queued
 
     brains: dict = {"thinker": None, "heavy": None}
@@ -892,7 +1026,7 @@ def main() -> None:
     if heavy_cloud:
         emit("STATUS", f"heavy brain: {cloud_name} {heavy_cloud[1]} (cloud; asks before each use)")
 
-    def cloud_answer(messages: list, say, send_text, speak, cancelled, persona_: str, trace) -> bool:
+    def cloud_answer(messages: list, say, send_text, speak, cancelled, persona_: str, trace, show=None) -> bool:
         """Answer this turn with the cloud heavy brain. False: not possible (offline, error); answer locally."""
         if not net.online:
             say("I'm offline, so I'll answer here on the Mac.")
@@ -909,11 +1043,16 @@ def main() -> None:
         trace("cloud", f"Asking {cloud_name} ({heavy_cloud[1]}); sent {len(hist)} turns"
                        + (" with your profile" if args.cloud_context else ", no profile or notes"))
         full_, buf_ = "", ""
+        split_ = None if args.chat or show is None else ScreenSplitter(take_fences=True)   # v0.11.1: on screen, not spoken
         try:
             for piece in cb.stream(system_, hist):
                 if cancelled():
                     break
                 full_ += piece
+                if split_ is not None:
+                    piece, scr_ = split_.feed(piece)
+                    for k_, b_ in scr_:
+                        show(b_ if k_ == "fence" else k_ + "\n" + b_)
                 buf_ += piece
                 if args.chat:
                     cut = buf_.rfind("\n") + 1
@@ -930,6 +1069,11 @@ def main() -> None:
             if not full_:
                 say(f"I couldn't reach {cloud_name}, so I'll answer here on the Mac.")
                 return False
+        if split_ is not None and not cancelled():
+            rest_, scr_ = split_.feed("", final=True)
+            for k_, b_ in scr_:
+                show(b_ if k_ == "fence" else k_ + "\n" + b_)
+            buf_ += rest_
         if buf_.strip() and not cancelled():
             (send_text if args.chat else speak)(buf_)
         messages.append({"role": "assistant", "content": full_.strip() or "..."})
@@ -937,12 +1081,197 @@ def main() -> None:
         emit("CLOUD", note_)
         trace("cloud", note_)
         return True
-    if args.thinker:
+    if args.thinker and env("THINKER_EAGER") == "1":
         try:
             brains["thinker"] = load_brain(args.thinker, args.thinker_draft)
             prime_brain_later(brains["thinker"], build_messages(last_persona["text"]))
         except Exception as exc:
             emit("ERROR", f"thinker not loaded: {exc}")
+    elif args.thinker:
+        # v0.10: the thinker is not loaded at startup. It loads for the first turn the orchestrator sends it
+        # (~4.5 s plus its prompt cache from disk) and leaves again after THINKER_IDLE_S; simple turns never
+        # load it, wake it or share the GPU with its priming.
+        thinker_ctl["unloaded"] = True
+        emit("STATUS", f"Thinker {model_name(args.thinker)}: loads for the first turn that needs it")
+
+    def thinker_on() -> bool:
+        """A thinker is configured and usable: loaded, or unloaded while idle (it comes back when needed)."""
+        return brains["thinker"] is not None or thinker_ctl["unloaded"]
+
+    def thinker_idle_tick() -> None:
+        """GPU thread, nothing running: unload the thinker after THINKER_IDLE_S without a thinker turn."""
+        b_ = brains["thinker"]
+        if b_ is None or any(j_[0] is b_ for j_ in idle_jobs):   # still priming counts as in use
+            return
+        idle_ = time.monotonic() - thinker_ctl["last"]
+        if idle_ < THINKER_IDLE_S:
+            return
+        b_ = None   # drop this reference too, or the memory is only freed after the check returns
+        unload_brain(brains, "thinker")
+        thinker_ctl["unloaded"] = True
+        emit("STATUS", f"Thinker unloaded after {idle_ / 60:.0f} min without a thinker turn; it reloads for the next one")
+
+    def thinker_ready(msgs: list) -> dict | None:
+        """The thinker for this turn (GPU thread), reloading it if it was unloaded while idle. None: use the talker."""
+        thinker_ctl["last"] = time.monotonic()
+        if brains["thinker"] is None and thinker_ctl["unloaded"]:
+            t_ = time.time()
+            try:
+                b_ = load_brain(args.thinker, args.thinker_draft)
+                for _ in prime_brain_steps(b_, [dict(m_) for m_ in msgs if m_["role"] == "system"]):
+                    pass
+            except Exception as exc:
+                emit("ERROR", f"thinker reload failed, the talker answers: {exc!r}")
+                return None
+            brains["thinker"], thinker_ctl["unloaded"] = b_, False
+            thinker_ctl["wake_s"] = time.time() - t_
+            emit("STATUS", f"Thinker reloaded in {time.time() - t_:.1f}s")
+        thinker_ctl["last"] = time.monotonic()
+        return brains["thinker"]
+
+    if args.thinker and THINKER_IDLE_S > 0:
+        thinker_ctl["tick"] = thinker_idle_tick
+
+    def wake_thinker(msgs: list) -> None:
+        """v0.10.2: the thinker was unloaded while idle. Reload it in the background (the GPU thread's idle steps,
+        after the current turn) instead of making this turn wait ~30 s; this turn is answered by the talker."""
+        if brains["thinker"] is not None or not thinker_ctl["unloaded"] or any(j_[0] == "wake" for j_ in idle_jobs):
+            return
+        sys_msgs = [dict(m_) for m_ in msgs if m_["role"] == "system"]
+
+        def steps():
+            t_ = time.time()
+            b_ = load_brain(args.thinker, args.thinker_draft)
+            yield
+            for _ in prime_brain_steps(b_, sys_msgs, chunk=96):
+                yield
+            brains["thinker"], thinker_ctl["unloaded"] = b_, False
+            thinker_ctl["last"] = time.monotonic()
+            thinker_ctl["wake_s"] = time.time() - t_
+            emit("STATUS", f"Thinker woke in the background in {time.time() - t_:.1f}s")
+        idle_jobs.append(("wake", steps()))
+        gpu_jobs.put(lambda: None)
+
+    def prefill_later(b: dict, toks: list) -> None:
+        """Read the rest of a prompt into this brain's cache in the background (256-token idle steps), so the
+        next thinker turn finds it warm."""
+        def steps():
+            from mlx_lm.models.cache import can_trim_prompt_cache
+            while True:
+                c_ = _common(b["tokens"], toks)
+                if c_ >= len(toks):
+                    if not can_trim_prompt_cache(b["cache"]) and b.get("sys_tokens"):
+                        keep_ = [x_ for x_ in b.get("snaps", []) if b["tokens"][:len(x_[0])] == x_[0]]
+                        base_ = [x_ for x_ in keep_ if len(x_[0]) <= len(b["sys_tokens"])][-2:]
+                        b["snaps"] = base_ + [(list(b["tokens"]), cache_snapshot(b["cache"]))]
+                    emit("STATUS", f"thinker cache warm again ({len(toks)} tokens)")
+                    return
+                if len(b["tokens"]) > c_:
+                    c_ = brain_reset_to(b, c_)
+                end_ = min(len(toks), c_ + 256)
+                b["lm"](mx.array([toks[c_:end_]]), cache=b["cache"])
+                eval_cache(b["cache"])
+                b["tokens"] = toks[:end_]
+                yield
+        idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] is not b]
+        idle_jobs.append((b, steps()))
+        gpu_jobs.put(lambda: None)
+
+    def eval_cache(cache) -> None:
+        arrs_ = []
+        for c_ in cache:
+            st_ = c_.state
+            for a_ in (st_ if isinstance(st_, (list, tuple)) else [st_]):
+                if isinstance(a_, mx.array):
+                    arrs_.append(a_)
+        mx.eval(arrs_)
+
+    class ThinkerSlow(Exception):
+        pass
+
+    def compact_history(b: dict, conv: list) -> list:
+        """The thinker's view of the conversation: the latest turns in full, older ones as a one-line summary of
+        what the user said. The cut moves in big steps (to half the budget), so the prefix stays the same for
+        several turns and its cache is reused."""
+        def size(m_):
+            return len(str(m_.get("content") or "")) + 120 * len(m_.get("tool_calls") or [])
+
+        def key(i_):
+            return (i_, str(conv[i_].get("content") or "")[:80]) if i_ < len(conv) else (i_, "")
+        cut = b.get("hist_cut", 0)
+        if not (0 <= cut < len(conv)) or b.get("hist_key") != key(cut):
+            cut = 0
+        if sum(size(m_) for m_ in conv[cut:]) > THINKER_HISTORY_CHARS:
+            users = [i_ for i_, m_ in enumerate(conv) if m_["role"] == "user" and i_ >= cut]
+            new_ = users[-1] if users else cut
+            for i_ in users:
+                if sum(size(m_) for m_ in conv[i_:]) <= THINKER_HISTORY_CHARS // 2:
+                    new_ = i_
+                    break
+            cut = new_
+        b["hist_cut"], b["hist_key"] = cut, key(cut)
+        if cut == 0:
+            return conv
+        said_ = []
+        for m_ in conv[:cut]:
+            c_ = str(m_.get("content") or "").split("\n\n(")[0].strip()
+            if m_["role"] == "user" and c_ and not c_.startswith("("):
+                said_.append("User: " + c_[:110])
+            elif m_["role"] == "assistant" and c_:
+                said_.append("You: " + c_[:160])
+            elif m_["role"] == "assistant" and m_.get("tool_calls"):
+                f_ = m_["tool_calls"][0].get("function", {})
+                said_.append(f"(you called {f_.get('name')} {json.dumps(f_.get('arguments'), ensure_ascii=False)[:80]})")
+        note_ = "(Earlier in this conversation, in short: " + " | ".join(said_[-12:]) + ")"
+        first_ = dict(conv[cut])
+        first_["content"] = note_ + "\n\n" + str(first_.get("content") or "")
+        return [first_] + conv[cut + 1:]
+
+    def thinker_compact_stream(question: str, context: str, result: dict, first_s: float):
+        """v0.10.2: the thinker weighs search results on its own small prompt (the question, the last few things
+        the user said and the compact results; no system prompt, no history), so it answers in seconds. Raises
+        ThinkerSlow when it can't start within first_s. GPU thread only."""
+        B_ = brains["thinker"]
+        if B_ is None:
+            raise ThinkerSlow("asleep")
+        thinker_ctl["last"] = time.monotonic()
+        sys_ = (f"You are {args.name}, a voice assistant, answering out loud. Today is {time.strftime('%A %d %B %Y')}. "
+                "Answer the question from the search results only: compare the options that matter, give a clear pick "
+                "with the reason, and name the sites you used (for example 'according to Canstar and Kogan'). At most "
+                "four short spoken sentences, plain words, no lists, no Markdown, no links. If the results don't settle "
+                "it, say what is missing in one sentence.")
+        user_ = (("Recent conversation (the user): " + context + "\n\n" if context else "") + "Question: " + question
+                 + "\n\nSearch results:\n" + json.dumps(result.get("sources") or result, ensure_ascii=False)[:3500])
+        msgs_ = [{"role": "system", "content": sys_}, {"role": "user", "content": user_}]
+        try:
+            prompt_ = list(B_["tok"].apply_chat_template(msgs_, add_generation_prompt=True, tokenize=True, enable_thinking=False))
+        except TypeError:
+            prompt_ = list(B_["tok"].apply_chat_template(msgs_, add_generation_prompt=True, tokenize=True))
+        cache_ = make_prompt_cache(B_["lm"])
+        t0_ = time.monotonic()
+        done_ = 0
+        while done_ < len(prompt_) - 1:
+            end_ = min(len(prompt_) - 1, done_ + 256)
+            B_["lm"](mx.array([prompt_[done_:end_]]), cache=cache_)
+            eval_cache(cache_)
+            done_ = end_
+            el_ = time.monotonic() - t0_
+            if el_ + (len(prompt_) - done_) * el_ / done_ > first_s:
+                raise ThinkerSlow(f"{len(prompt_)} tokens would take {el_ * len(prompt_) / done_:.1f}s")
+        in_think_ = False
+        for r_ in stream_generate(B_["lm"], B_["tok"], prompt_[done_:], max_tokens=280,
+                                  sampler=make_sampler(temp=0.4, top_p=0.9), prompt_cache=cache_):
+            t_ = r_.text
+            if "<think>" in t_:
+                in_think_ = True
+            if in_think_:
+                if "</think>" in t_:
+                    in_think_ = False
+                    t_ = t_.split("</think>", 1)[1]
+                else:
+                    continue
+            yield t_
+        thinker_ctl["last"] = time.monotonic()
     vision = Vision(emit, gpu_jobs)
 
     def side_llm(msgs: list, max_tokens: int) -> str:
@@ -950,6 +1279,21 @@ def main() -> None:
         chat = tokenizer.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False, enable_thinking=False)
         return "".join(r.text for r in stream_generate(lm, tokenizer, chat, max_tokens=max_tokens,
                                                        sampler=make_sampler(temp=0.3)))
+
+    def _safe_warm(j_) -> None:
+        try:
+            j_.warm()
+        except Exception as e_:
+            emit("STATUS", f"Route classifier warm-up failed: {e_}")
+
+    # v0.10 orchestrator: unclear requests get one forward pass of the talker (cached prefix, ~20-40 new tokens).
+    from mlx_lm.models.cache import can_trim_prompt_cache as _can_trim
+    talker_judge = TalkerClassifier(lm, tokenizer, make_prompt_cache, trim_prompt_cache, _can_trim)
+    # v0.12 topic map: the talker's small update after each spoken reply (its own cache, idle steps only).
+    from topic_map import TopicJob, TopicMap, small_talk as topic_small_talk
+    topic_job = TopicJob(lm, tokenizer, make_prompt_cache, trim_prompt_cache, _can_trim)
+    if args.thinker:
+        gpu_jobs.put(lambda: _safe_warm(talker_judge))
 
     async def handle_chat(request: web.Request):
         ws = web.WebSocketResponse(max_msg_size=0)
@@ -996,6 +1340,15 @@ def main() -> None:
         allowed = [x for x in (request.query.get("specialists") or "").split(",") if x in specialists]
         if allowed and orch_mode != "off" and set(allowed) != set(router.ids):
             router.set_specialists([specialists[x] for x in allowed])
+        if not assistant_mode:
+            # The owner's own rules (How Juno works: edited on screen or with update_how_i_work), every session.
+            try:
+                how = json.loads((support_dir / "how-juno-works.json").read_text())
+                rules = "\n".join(f"- {h['title']}: {h['text']}" for h in how if str(h.get("text", "")).strip())
+                if rules:
+                    persona += "\n\nHOW YOU WORK (the owner's own rules; follow them):\n" + rules
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         memory.reload()  # pick up edits the owner made to Profile.md in Obsidian
         last_persona["text"] = persona
         recorder = SessionRecorder(vault, voice, persona, mode="Assistant" if assistant_mode else ("Chat" if args.chat else "Juno"),
@@ -1023,6 +1376,10 @@ def main() -> None:
                     emit("STATUS", f"continuing {note_.name} ({len(prev_)} earlier turns)")
             except Exception as exc:
                 emit("STATUS", f"couldn't continue {resume_q}: {exc}")
+        # v0.12: the topic map of this talk (a continued talk picks up its map from the note).
+        topics = TopicMap.from_note(recorder.prior or "") or TopicMap()
+        topics_on = {"on": request.query.get("topics", "1") != "0", "pending": []}
+        recorder.topic_map = topics
         st = {
             "gen": 0,                 # bumped to cancel the reply being generated
             "play_until": 0.0,        # monotonic time when queued audio finishes playing
@@ -1057,14 +1414,72 @@ def main() -> None:
 
         show = {"on": request.query.get("showThinking") == "1"}
 
+        def short_args(a: dict) -> dict:
+            """v0.11: a tool's arguments for the app's task list and transcript rows (short values only)."""
+            out_ = {}
+            for k_, v_ in list(a.items())[:6]:
+                out_[k_] = v_ if isinstance(v_, (int, float, bool)) else str(v_)[:160]
+            return out_
+
         def trace(kind: str, text_: str) -> None:
-            """Activity trace for the Show thinking panel; kept in the note only when the panel is on."""
+            """Activity trace: a few words on screen while Juno works; the whole trace is kept in the session
+            note (a folded Thinking section, linked from the day's journal), not on screen."""
             event(t="trace", kind=kind, text=str(text_)[:600])
-            if show["on"]:
-                recorder.thinking.append((time.strftime("%H:%M:%S"), kind, str(text_)[:1500]))
+            recorder.thinking.append((time.strftime("%H:%M:%S"), kind, str(text_)[:1500]))
+
+        def heading(text_: str) -> None:
+            """v0.10: the one short line under the voice line saying what Juno is doing now ("Reading your
+            calendar"). Built from the route, the tool calls and the thinker's own section headers, never
+            from an extra model call; a new line replaces the last (the app cross-fades them)."""
+            text_ = str(text_ or "").strip()
+            if text_ and text_ != st.get("heading"):
+                st["heading"] = text_
+                event(t="heading", text=text_)
 
         def set_state(s: str) -> None:
             send(7, s.encode())
+
+        # ---------------- v0.12 topic map ----------------
+        def topic_quiet() -> bool:
+            """Juno silent and you not speaking: only then does the map update take a GPU step."""
+            return not (st["busy"] or time.monotonic() < st["play_until"] + 0.3 or turn["speaking"] or utter)
+
+        def topic_later() -> None:
+            """Queue the map update as an idle job (GPU thread). A newer turn replaces an unfinished update and
+            the next one covers both turns."""
+            turns_ = list(topics_on["pending"])
+            stats_: dict = {}
+
+            def alive() -> bool:
+                return not st["closed"] and topics_on["on"]
+
+            def done(text_: str) -> None:
+                topics.apply(text_, user=" / ".join(u_ for u_, _ in turns_))
+                topics_on["pending"] = topics_on["pending"][len(turns_):] if topics_on["pending"][:len(turns_)] == turns_ else topics_on["pending"]
+                topics.last_ms = stats_.get("busy_ms", 0.0)
+                event(**topics.event())
+                emit("TOPICS", f"turn {topics.turn}: {stats_.get('prompt', 0)} new prompt tokens (fixed prefix "
+                               f"{stats_.get('prefix', 0)}, cached={stats_.get('cached')}), {stats_.get('out', 0)} out, "
+                               f"gpu {stats_.get('busy_ms', 0):.0f} ms, wall {stats_.get('wall_ms', 0):.0f} ms, "
+                               f"{len(topics.nodes)} topics, style {topics.style()}: {stats_.get('text', '')[:300]!r}")
+            idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] != ("topics", id(topics))]
+            idle_jobs.append((("topics", id(topics)), topic_job.steps(topics, turns_, topic_quiet, alive, done, stats_)))
+            gpu_jobs.put(lambda: None)   # wake the GPU thread
+
+        CARRY_S = 150.0   # how long unanswered words wait for the next turn
+
+        def carry_keep(t_: str) -> None:
+            """v0.10.2: words a newer turn cut off before they were answered; the next turn answers them too."""
+            if st["closed"] or not t_.strip():
+                return
+            prev_ = st.get("carry")
+            if prev_ and time.monotonic() - prev_[1] < CARRY_S and prev_[0] not in t_:
+                t_ = f"{prev_[0]} {t_}"
+            st["carry"] = (t_.strip()[-600:], time.monotonic())
+
+        def carry_take() -> str:
+            c_ = st.pop("carry", None)
+            return c_[0] if c_ and time.monotonic() - c_[1] < CARRY_S else ""
 
         # ---------------- VAD (CPU stream, its own thread) ----------------
         mic_q: queue.Queue = queue.Queue()
@@ -1080,28 +1495,70 @@ def main() -> None:
             st["play_until"] = 0.0
             send(6)
 
-        def end_turn(manual: bool = False):
+        spec = {"id": 0, "on": False, "done": False, "text": None, "ms": 0.0}   # v0.10.3 early transcription
+
+        def turn_audio(trail_ms: float) -> np.ndarray:
+            """The turn so far at 16 kHz, with all but ~150 ms of the trailing pause dropped."""
             audio24 = np.concatenate(utter) if utter else np.zeros(0, np.float32)
-            utter.clear()
-            # resample the whole turn once (per-chunk resampling leaves clicks that hurt STT)
-            if not manual and audio24.size:
-                # drop most of the trailing pause we waited through; keep ~150 ms
-                keep = audio24.shape[0] - int(24000 * max(0.0, args.silence_ms / 1000.0 - 0.15))
+            if trail_ms and audio24.size:
+                keep = audio24.shape[0] - int(24000 * max(0.0, trail_ms / 1000.0 - 0.15))
                 audio24 = audio24[: max(keep, 1)]
-            audio = resample_poly(audio24, 2, 3).astype(np.float32) if audio24.size else audio24
+            # resample the whole turn once (per-chunk resampling leaves clicks that hurt STT)
+            return resample_poly(audio24, 2, 3).astype(np.float32) if audio24.size else audio24
+
+        def spec_start() -> None:
+            """After a short pause, transcribe the turn so far on the GPU thread (Parakeet, ~0.1 s). The VAD
+            loop then ends the turn at once when it sounds finished, and the reply reuses this text."""
+            audio = turn_audio(turn["silence_ms"])
+            spec["id"] += 1
+            spec.update(on=True, done=False, text=None)
+            sid = spec["id"]
+            if audio.shape[0] < STT_RATE * 0.25:
+                spec.update(done=True, text="")
+                return
+
+            def job():
+                if spec["id"] != sid:
+                    return
+                t_ = time.monotonic()
+                try:
+                    txt = transcribe(audio)
+                except Exception:
+                    txt = None
+                if spec["id"] == sid:
+                    spec.update(done=True, text=txt, ms=(time.monotonic() - t_) * 1000)
+            gpu_jobs.put(job)
+
+        def spec_drop() -> None:
+            if spec["on"]:
+                spec["id"] += 1
+                spec.update(on=False, done=False, text=None)
+
+        def end_turn(manual: bool = False):
+            trail = 0.0 if manual else turn["silence_ms"]
+            audio = turn_audio(trail)
+            utter.clear()
             turn["speaking"] = False
             turn["speech_ms"] = 0.0
-            emit("TURN", f"end of turn: {audio.shape[0] / STT_RATE:.2f}s of audio{' (manual)' if manual else ''}")
+            sid = spec["id"] if spec["on"] and not manual else -1
+            spec["on"] = False
+            early = sid >= 0 and spec["done"] and spec["text"] is not None
+            emit("TURN", f"end of turn: {audio.shape[0] / STT_RATE:.2f}s of audio after {trail / 1000:.2f}s of quiet"
+                         f"{' (manual)' if manual else ''}{' (early: heard %r)' % spec['text'][:60] if early else ''}")
             if audio.shape[0] < STT_RATE * 0.25:
                 set_state("listening")
                 return
             # end of speech = now minus the trailing silence we waited for
-            t_end = time.monotonic() - (0 if manual else args.silence_ms / 1000.0)
+            t_end = time.monotonic() - trail / 1000.0
+
+            def heard() -> str | None:
+                # The early transcription ran before this reply on the same queue: reuse it when it was of this turn.
+                return spec["text"] if sid >= 0 and spec["id"] == sid and spec["done"] and spec["text"] else None
             gen_id = st["gen"] + 1
             st["gen"] = gen_id
             st["busy"] = True
             set_state("thinking")
-            gpu_jobs.put(lambda: reply(audio, t_end, gen_id))
+            gpu_jobs.put(lambda: reply(audio, t_end, gen_id, heard=heard))
 
         def make_detector(mode: str, sens: float):
             return TurnDetector(mode, sens, margin_db=args.vad_margin_db, floor_db=args.vad_floor_db)
@@ -1126,6 +1583,7 @@ def main() -> None:
                 except queue.Empty:
                     continue
                 if isinstance(item, str) and item == "MUTE":  # mic muted: drop whatever was being heard
+                    spec_drop()
                     utter.clear()
                     pre.clear()
                     turn.update(speaking=False, speech_ms=0.0, silence_ms=0.0)
@@ -1165,6 +1623,7 @@ def main() -> None:
                     if speech:
                         turn["speech_ms"] += 20
                         turn["silence_ms"] = 0
+                        spec_drop()   # still talking: the early transcription is out of date
                         if not turn["speaking"] and turn["speech_ms"] >= det.onset_ms(assistant_audible()):
                             turn["speaking"] = True
                             utter[:0] = pre[:]
@@ -1174,7 +1633,14 @@ def main() -> None:
                             set_state("hearing")
                     elif turn["speaking"]:
                         turn["silence_ms"] += 20
-                        if turn["silence_ms"] >= args.silence_ms:
+                        sm_ = turn["silence_ms"]
+                        if EOS_ADAPT and not spec["on"] and sm_ >= EOS_EARLY_MS:
+                            spec_start()
+                        if EOS_ADAPT and spec["on"] and spec["done"] and spec["text"] is not None:
+                            # Finished-sounding: end now. "Remind me to, um": wait longer for the rest.
+                            if sm_ >= (EOS_HESITANT_MS if sounds_unfinished(spec["text"] or "") else EOS_MIN_MS):
+                                end_turn()
+                        elif sm_ >= args.silence_ms:
                             end_turn()
                     else:
                         turn["speech_ms"] = max(0.0, turn["speech_ms"] - 20)
@@ -1189,7 +1655,8 @@ def main() -> None:
             t = time.strftime("%H:%M:%S")
             set_state("checking" if name in ("web_search", "research", "read_page", "extract_page", "web_search_and_open",
                                              "get_video_transcript", "transcribe_video_audio") else "working")
-            event(t="tool", phase="start", name=name)
+            event(t="tool", phase="start", name=name, args=short_args(clean))
+            heading(heading_for_call(name, clean))
             if name in VISION_TOOLS:
                 result = look(name, clean)
             elif name in WEB_TOOLS:
@@ -1206,6 +1673,13 @@ def main() -> None:
                         def progress(step: str, text_: str) -> None:
                             event(t="research", step=step, text=text_)
                             trace("research", text_)
+                            if step != "done":   # "Searching: a; b" -> "Searching the web: a"; "Reading 4 pages: ..." -> "Reading 4 pages"
+                                h_ = str(text_)
+                                if step == "search":
+                                    h_ = "Searching the web: " + h_.split(":", 1)[-1].split(";")[0].strip()[:34]
+                                elif ":" in h_:
+                                    h_ = h_.split(":", 1)[0]
+                                heading(h_)
 
                         deep = str(clean.get("deep", "")).lower() in ("true", "1", "yes")
                         result = Researcher(web, side_llm, progress,
@@ -1221,6 +1695,19 @@ def main() -> None:
                         result = getattr(web, name)(arg)
                         if name == "web_search" and result.get("ok"):
                             st["checked"].append(topic_words(arg))   # follow-ups on this topic skip the check
+                            if st.get("want_figures") and sum(has_figures(x_.get("text", "")) for x_ in result.get("sources", [])) < 2:
+                                # v0.10.3: a price question and fewer than two snippets have figures: read the top pages
+                                # (in parallel, ~3.5 s at most) instead of telling the owner to check the sites.
+                                heading("Reading the top results for prices")
+                                t_f = time.monotonic()
+                                pages_ = web.read_figures(arg)
+                                emit("WEB", f"snippets had few figures: read {len(pages_)} page(s) in {time.monotonic() - t_f:.1f}s"
+                                            f" ({', '.join(p_['site'] for p_ in pages_) or 'none usable'})")
+                                if pages_:
+                                    result["pages"] = pages_
+                                    result["note"] = (result.get("note", "") + " The snippets had few prices, so the top pages "
+                                                      "were read: 'pages' has their figures. Give the actual prices from them "
+                                                      "and say which site each is from.")
                 except Exception as exc:
                     result = {"ok": False, "error": f"{name} failed: {exc}"}
             elif name == "watch_screen":
@@ -1241,6 +1728,13 @@ def main() -> None:
                                           "is on screen, answer it now from on_screen_now."
                                           + (f" If '{st['watch_for']}' is not visible yet, you'll be told when it seems true."
                                              if st["watch_for"] else ""))
+            elif name == "set_voice":
+                # "Switch to Ming male": the app finds the voice and remembers it; it speaks from the next sentence.
+                result = call_app_tool(name, clean, timeout=10)
+                if result.get("ok") and result.get("voice"):
+                    got = use_voice(result["voice"])   # tool calls already run on the GPU thread
+                    if got != result["voice"]:
+                        result = {"ok": False, "error": f"{result.get('name', 'That voice')} couldn't load right now, so I'm using Ming Emma."}
             elif name == "switch_personality":
                 result = call_app_tool(name, clean, timeout=10)
                 if result.get("ok") and result.get("persona"):
@@ -1269,12 +1763,14 @@ def main() -> None:
                                       "result": ("ok: " if result.get("ok") else "failed: ") + str(summary)})
             emit("TOOLCALL", f"{name} {json.dumps(clean)} -> {str(summary)[:200]}")
             trace("result", f"{name}: {str(summary)[:300]}")
-            event(t="tool", phase="end", name=name, ok=bool(result.get("ok")), summary=str(summary)[:160])
+            event(t="tool", phase="end", name=name, ok=bool(result.get("ok")), summary=str(summary)[:160], args=short_args(clean))
             if name in WEB_TOOLS and result.get("ok") and web.last_sources:
                 trace("sources", ", ".join(urlparse(s_["url"]).hostname or s_["url"] for s_ in web.last_sources[:10]))
                 event(t="sources", items=[{"title": s_["title"], "url": s_["url"]} for s_ in web.last_sources[:6]])
             if name == "save_as" and result.get("ok") and result.get("path"):
                 event(t="file", path=result["path"])
+            if (h_ := heading_for_result(name, result)):
+                heading(h_)
             set_state("thinking")
             return result
 
@@ -1508,14 +2004,15 @@ def main() -> None:
             notes = "\n".join(f"- {h['date']}: {h['summary']}" for h in hits)
             return f"{text_}\n\n(Memory that may be relevant, from earlier conversations:\n{notes})" + (f"\n{hint}" if hint else "")
 
-        def reply(audio, t_end: float, gen_id: int, typed: str | None = None, image: str | None = None):
+        def reply(audio, t_end: float, gen_id: int, typed: str | None = None, image: str | None = None, heard=None):
             def cancelled() -> bool:
                 return gen_id != st["gen"] or st["closed"]
 
             spoken: list[str] = []
             first_audio = None
             marks: dict = {}
-            perf = {"tts_s": 0.0, "audio_s": 0.0, "tokens": 0, "llm_s": 0.0, "new_tokens": 0}
+            perf = {"tts_s": 0.0, "audio_s": 0.0, "tokens": 0, "llm_s": 0.0, "new_tokens": 0,
+                    "speech_s": 0.0, "gap_s": 0.0, "gaps": 0, "tts_first": None}
 
             def send_text(seg: str) -> None:
                 """Chat: raw Markdown to the screen (no speech clean-up)."""
@@ -1523,7 +2020,8 @@ def main() -> None:
                 if first_audio is None:
                     first_audio = time.monotonic()
                     marks.setdefault("chunk1", first_audio)
-                spoken.append(seg.strip())
+                # v0.11.1: kept with its line breaks, so tables and lists reach the session note (and History) intact.
+                spoken.append(seg if seg.strip() else "\n")
                 send(2, seg.encode())
 
             def speak(chunk: str) -> bool:
@@ -1547,17 +2045,42 @@ def main() -> None:
                     send(2, (chunk + " ").encode())
                     spoken.append(chunk)
                     return not cancelled()
-                v_ = FRENCH_VOICE if lang["code"] == "fr" and is_french(chunk) else voice
-                for pcm in tts_pcm(chunk, v_, speed_box["v"]):
+                if st.get("want_voice"):
+                    # v0.10.1: a voice picked mid-conversation applies from the next sentence.
+                    w_ = st.pop("want_voice", None)
+                    if w_:
+                        use_voice(w_)
+                v_ = voice
+                # v0.10.3: a short first clause streams in smaller pieces, so its first audio comes sooner (they cost more
+                # GPU per second of speech, so only there, and the pacer doesn't learn the speed from it).
+                packs.interval = FIRST_INTERVAL if first_audio is None and len(chunk) <= 48 else 0.5
+                ahead = max(0.0, st["play_until"] - time.monotonic()) if first_audio is not None else 0.0
+                said_s = 0.0
+                # v0.10.3: per sentence, where the time goes (JUNO_SPEECH): the wait since the last sentence's audio
+                # was made (talker decoding), how far ahead of the speaker it starts, its first audio and speed.
+                row_ = {"c": len(chunk), "dec": round(t_tts - perf.get("tts_end", t_tts), 2), "ahead": round(ahead, 2)}
+                perf.setdefault("rows", []).append(row_)
+                for pcm in gate(paced(tts_pcm(chunk, v_, speed_box["v"]), chunk), pacer.need_s(v_, chunk, ahead), TTS_RATE):
                     if st.get("mute_voice"):
                         break  # muted mid-sentence: stop the audio, keep the caption
                     if cancelled():
                         return False
                     pcm16 = (np.clip(pcm, -1, 1) * 32767).astype("<i2").tobytes()
                     now = time.monotonic()
+                    if "first" not in row_:
+                        row_["first"] = round(now - t_tts, 2)
+                        if first_audio is not None and now > st["play_until"] and not st.get("paused_at"):
+                            row_["gap"] = round(now - st["play_until"], 2)
                     if first_audio is None:
                         first_audio = now
+                        perf["tts_first"] = now - t_tts
                         set_state("speaking")
+                    elif not st.get("paused_at") and now > st["play_until"]:
+                        # The speaker ran dry before this audio arrived: a gap the listener hears.
+                        perf["gap_s"] += now - st["play_until"]
+                        perf["gaps"] += now - st["play_until"] > 0.15
+                    said_s += np.count_nonzero(pcm) / TTS_RATE   # Juno's own pauses are exact zeros
+                    perf["speech_s"] += np.count_nonzero(pcm) / TTS_RATE
                     # Paused: the page holds the audio, so the playback clock is frozen at the pause.
                     clock = st["paused_at"] if st.get("paused_at") else now
                     st["play_until"] = max(st["play_until"], clock) + pcm.shape[0] / TTS_RATE
@@ -1565,7 +2088,15 @@ def main() -> None:
                     send(1, pcm16)
                 send(2, (chunk + " ").encode())
                 spoken.append(chunk)
+                if packs.last:
+                    # Which engine and speaker really made this sentence (tools/voice_switch_test.py checks it).
+                    event(t="spoke", **packs.last)
+                    perf["spoke"] = f"{packs.last['voice']}/{packs.last['engine']}"
                 perf["tts_s"] += time.monotonic() - t_tts
+                perf["tts_end"] = time.monotonic()
+                row_.update(tts=round(time.monotonic() - t_tts, 2), sp=round(said_s, 2))
+                if packs.interval >= 0.5:
+                    pacer.observe(v_, time.monotonic() - t_tts, said_s, len(chunk))
                 return True
 
             guard = {"hit": False}
@@ -1593,7 +2124,8 @@ def main() -> None:
                 rows = [ln for ln in body.splitlines() if ln.strip().startswith("|") and not re.fullmatch(r"[|:\-\s]+", ln.strip())]
                 if kind == "mermaid":
                     body = fix_mermaid(body)
-                if (kind == "table" and len(rows) < 3) or (kind == "mermaid" and len(re.findall(r"--|==|->>|-->>", body)) < 2
+                # v0.11.1: a table the owner asked for is kept even when it is small (a header and one row).
+                if (kind == "table" and len(rows) < (2 if st.get("want_format") else 3)) or (kind == "mermaid" and len(re.findall(r"--|==|->>|-->>", body)) < 2
                                                            and not re.match(r"\s*(timeline|mindmap|pie|gantt|quadrantChart)", body)):
                     emit("DISPLAY", f"dropped a trivial {kind}")
                     return
@@ -1615,6 +2147,40 @@ def main() -> None:
                         break
                 if rest_.strip() and not cancelled():
                     speak(rest_)
+
+            def thinker_compact(question_: str, result_: dict) -> str | None:
+                """Speak the thinker's comparison of the search results (its own small prompt). None: it couldn't
+                start within THINKER_FIRST_S (or failed), so the talker answers as usual."""
+                heading("Weighing the options")
+                out_: list[str] = []
+                buf_ = ""
+                t0_ = time.monotonic()
+                try:
+                    for piece_ in thinker_compact_stream(question_, " | ".join(x_[:160] for x_ in recent_user_texts()),
+                                                         result_, min(THINKER_FIRST_S, 3.0)):
+                        marks.setdefault("thinker_tok1", time.monotonic())
+                        if cancelled():
+                            break
+                        buf_ += piece_
+                        while True:
+                            chunk_, buf_ = pop_sentence(buf_, first=len(spoken) == marks.get("hold", -1))
+                            if chunk_ is None:
+                                break
+                            if not speak(chunk_):
+                                return " ".join(out_) or None
+                            out_.append(chunk_)
+                except ThinkerSlow as exc_:
+                    emit("ROUTE", f"thinker comparison skipped ({exc_}); the talker answers")
+                    return None
+                except Exception as exc_:
+                    emit("ERROR", f"thinker comparison failed: {exc_!r}")
+                    return " ".join(out_) or None
+                if buf_.strip() and not cancelled():
+                    speak(buf_)
+                    out_.append(buf_.strip())
+                emit("ROUTE", f"thinker compared the results: first token {marks.get('thinker_tok1', t0_) - t0_:.2f}s, "
+                              f"done in {time.monotonic() - t0_:.1f}s")
+                return " ".join(out_).strip() or None
 
             def day_turn(text_: str) -> bool:
                 """Habits ('track my workout', 'did my workout') and feelings shared in passing. True when handled."""
@@ -1651,6 +2217,13 @@ def main() -> None:
 
                 def finish(line: str) -> bool:
                     say_line(line)
+                    if first_audio is not None:
+                        # v0.10.3: the filing path times itself too (it returns before the normal LATENCY line).
+                        emit("LATENCY", f"end-of-speech to first audio {first_audio - t_end:.2f}s (filing"
+                                        f"{', answer after tools at %.2fs' % (marks['answer_start'] - t_end) if 'answer_start' in marks else ''})")
+                        emit("TIMING", f"route=assistant/filing first_audio_after_speech={first_audio - t_end:.2f}s "
+                                       f"speech_rtf={perf['tts_s'] / max(perf['speech_s'], 1e-6):.2f} speech={perf['speech_s']:.1f}s "
+                                       f"gaps={perf['gap_s']:.2f}s/{perf['gaps']} voice={voice} swap_used={swap_used_gb():.1f}GB")
                     recorder.add_text(line, "Juno", new_line=True)
                     messages.append({"role": "user", "content": text_})
                     messages.append({"role": "assistant", "content": line})
@@ -1716,6 +2289,10 @@ def main() -> None:
                     return finish(line_)
                 if asst.looks_like_question(text_) or NOT_FILING.search(text_) or not CAPTURE.search(text_):
                     return False   # a question, a command, or nothing to capture: the normal reply handles it
+                if not spoken and not args.chat:
+                    # v0.10.3: working out what to file takes the talker ~3-4 s: say so at once instead of silence.
+                    say_line("Got it.")
+                    marks["hold"] = len(spoken)
                 items_ = asst.extract(side_llm, text_, lists_, folders_, asst_mem.rules)
                 if not items_:
                     return False
@@ -1746,13 +2323,28 @@ def main() -> None:
                 line_ = (f"Added: {line_}." if ok_ else "") + ((" Couldn't file " + ", ".join(it_["text"] for it_, _ in bad_) + ".") if bad_ else "")
                 return finish(line_.strip())
 
-            def generate(live: bool = True, check_claims: bool = False, check_sources: bool = False) -> tuple[str, list[dict]]:
+            def generate(live: bool = True, check_claims: bool = False, check_sources: bool = False,
+                         cap: int | None = None) -> tuple[str, list[dict]]:
                 """Stream one assistant message; speak it sentence by sentence.
                 Returns (text, tool_calls). Text after a <tool_call> tag is not spoken."""
                 B = st.get("use")   # None: the talker; else the thinker or heavy brain for this turn
+                if (B == "thinker" and brains["thinker"] is None
+                        and thinker_ctl.get("wake_s", float("inf")) > THINKER_RELOAD_S):
+                    # v0.10.2: never wait ~30 s for an unloaded thinker: the talker answers, the thinker wakes later.
+                    wake_thinker(messages)
+                    trace("route", "The thinker is asleep: the talker answers now and the thinker wakes in the background")
+                    st["use"] = B = None
+                if B == "thinker":
+                    # Only the name stays in st: a session holding the brain itself would keep it in memory.
+                    B = thinker_ready(messages)
+                    if B is None:
+                        st["use"] = None
                 if B is None:
                     lm_, tok_, draft_, cache_, tool_start_ = lm, tokenizer, draft, st["cache"], TOOL_START
-                    msgs_, tools_, think_ = messages, tpl_tools(), think
+                    # v0.10: a turn routed to the talker answers straight away (no reasoning first); Think first
+                    # still applies to the talker when no thinker is set.
+                    quick_ = bool(st.get("route") and st["route"]["route"] == "talker" and thinker_on())
+                    msgs_, tools_, think_ = messages, tpl_tools(), think and not quick_
                 else:
                     lm_, tok_, draft_, cache_, tool_start_ = B["lm"], B["tok"], B["draft"], B["cache"], B["tool_start"]
                     (msgs_, tools_), think_ = brain_messages(B, messages), st.get("think_req", False) and B["can_think"]
@@ -1788,6 +2380,40 @@ def main() -> None:
                             B["tokens"] = prompt[:common]
                             B["snaps"] = ([x_ for x_ in B.get("snaps", []) if len(x_[0]) < common
                                            and B["tokens"][:len(x_[0])] == x_[0]] + [(list(B["tokens"]), cache_snapshot(cache_))])[-2:]
+                if B is not None and B["draft"] is None and len(prompt) - 1 - common > 384:
+                    from mlx_lm.models.cache import can_trim_prompt_cache
+                    # v0.10.2: read a long prompt in 384-token steps, so a newer turn can cut in and a prompt that
+                    # would keep the listener waiting past THINKER_FIRST_S goes to the talker instead. What was
+                    # read stays cached and the rest is read in the background (warm for the next thinker turn).
+                    t_pf = time.monotonic()
+                    n_pf = len(prompt) - 1 - common
+                    while common < len(prompt) - 1 and not cancelled():
+                        end_ = min(len(prompt) - 1, common + 384)
+                        lm_(mx.array([prompt[common:end_]]), cache=cache_)
+                        eval_cache(cache_)
+                        common = end_
+                        B["tokens"] = prompt[:common]
+                        el_ = time.monotonic() - t_pf
+                        done_ = n_pf - (len(prompt) - 1 - common)
+                        if common < len(prompt) - 1 and el_ + (len(prompt) - 1 - common) * el_ / done_ > THINKER_FIRST_S:
+                            est_ = el_ * n_pf / done_
+                            emit("ROUTE", f"thinker too slow: {n_pf} new prompt tokens would take ~{est_:.0f}s "
+                                          f"(limit {THINKER_FIRST_S:g}s); the talker answers")
+                            trace("route", f"The thinker would need ~{est_:.0f} s to read this; the talker answers now")
+                            perf["new_tokens"] += done_
+                            prefill_later(B, prompt[:-1])
+                            st["use"] = None
+                            return generate(live, check_claims, check_sources, cap)
+                    if cancelled():
+                        return "", []
+                    if not can_trim_prompt_cache(cache_) and B.get("sys_tokens"):
+                        # Keep the state at the end of this prompt (see below): the next round shares it exactly.
+                        keep_ = [x_ for x_ in B.get("snaps", []) if B["tokens"][:len(x_[0])] == x_[0]]
+                        base_ = [x_ for x_ in keep_ if len(x_[0]) <= len(B["sys_tokens"])][-2:]
+                        B["snaps"] = base_ + [(list(B["tokens"]), cache_snapshot(cache_))]
+                if B is not None and B.get("sys_tokens"):
+                    from mlx_lm.models.cache import can_trim_prompt_cache
+                    sys_ = B["sys_tokens"]
                     if not can_trim_prompt_cache(cache_) and len(prompt) - common > 64:
                         # Also keep the state at the end of this prompt: the next turn (or the next tool
                         # round) shares it exactly, so only the new messages are processed then.
@@ -1804,19 +2430,37 @@ def main() -> None:
                 sampler = make_sampler(temp=st.get("temp", args.temp), top_p=0.9)
                 full = ""
                 buf = ""
+                # v0.11.1: a bare Markdown table or checklist in a spoken reply goes to the screen, never the voice.
+                screen_ = None if args.chat else ScreenSplitter()
+
+                def priv_(s_: str) -> bool:
+                    # Stating the calendar, reminders or files is fine once a tool that reads them ran this turn.
+                    return claims_private(s_) and not st.get("private_ran")
+
+                def to_screen(pairs_: list) -> None:
+                    for k_, b_ in pairs_:
+                        if check_sources and priv_(b_):
+                            guard["source"] = "private"
+                            continue
+                        show_block(k_ + "\n" + b_)
                 in_think = False
                 in_tool = False
                 t0 = time.monotonic()
                 tts_before = perf["tts_s"]
                 segments = [feed]
                 think_tokens = 0
+                # A quick turn that starts reasoning anyway (Gemma can) is cut short: ~2 s, not ~10 s.
+                budget_ = args.think_budget if (B is not None or think_) else 48
+                think_line = [""]
+                drafting = [False]
                 think_buf: list[str] = []
                 think_flush = [time.monotonic()]
                 while segments:
                     seg = segments.pop(0)
-                    for resp in stream_generate(lm_, tok_, seg, max_tokens=args.max_tokens, draft_model=draft_,
+                    for resp in stream_generate(lm_, tok_, seg, max_tokens=cap or args.max_tokens, draft_model=draft_,
                                                 sampler=sampler, prompt_cache=cache_):
                         perf["tokens"] += 1
+                        marks.setdefault("tok1", time.monotonic())
                         if "tool_end" in marks and "r2_tok1" not in marks:
                             marks["r2_tok1"] = time.monotonic()
                             marks["r2_prompt"] = len(seg)
@@ -1828,7 +2472,7 @@ def main() -> None:
                         piece = resp.text
                         if in_think and not any(c in piece for c in THINK_CLOSE):
                             think_tokens += 1
-                            if think_tokens >= args.think_budget:
+                            if think_tokens >= budget_:
                                 # Thinking budget used up: close the reasoning and make it answer.
                                 close = ("\n\nThat's enough thinking; answer now.\n"
                                          + ("<channel|>" if "<|channel>" in full else "</think>\n\n"))
@@ -1852,6 +2496,11 @@ def main() -> None:
                             for o_ in THINK_OPEN:
                                 thought = thought.replace(o_, "")
                             think_buf.append(thought)
+                            think_line[0] += thought
+                            while "\n" in think_line[0]:
+                                line_, think_line[0] = think_line[0].split("\n", 1)
+                                for h_ in thought_headings(line_):
+                                    heading(h_)
                             if closer or time.monotonic() - think_flush[0] > 0.15:
                                 event(t="thought", text="".join(think_buf))
                                 think_text.append("".join(think_buf))
@@ -1862,7 +2511,13 @@ def main() -> None:
                                 piece = piece.split(closer, 1)[1]
                             else:
                                 continue
+                        if screen_ is not None and live:
+                            piece, scr_ = screen_.feed(piece)
+                            to_screen(scr_)
                         buf += piece
+                        if not drafting[0] and piece.strip() and (B is not None or "tool_end" in marks) and tool_start_ not in buf + piece:
+                            drafting[0] = True
+                            heading("Drafting the reply")
                         if tool_start_ in buf:
                             buf, _ = buf.split(tool_start_, 1)
                             in_tool = True
@@ -1875,7 +2530,7 @@ def main() -> None:
                                 disp.update(on=True, text="")
                             if "```" in buf:
                                 inner, buf = buf.split("```", 1)
-                                if check_sources and claims_private(disp["text"] + inner):
+                                if check_sources and priv_(disp["text"] + inner):
                                     guard["source"] = "private"   # a made-up calendar/mail record: never show it
                                     live = False
                                     disp["on"] = False
@@ -1903,14 +2558,17 @@ def main() -> None:
                                     guard["plan"] = True
                                     live = False
                                     continue
-                                if check_sources and (claims_source(seg) or claims_private(seg)):
-                                    guard["source"] = "private" if claims_private(seg) else True
+                                if check_sources and (claims_source(seg) or priv_(seg)):
+                                    guard["source"] = "private" if priv_(seg) else True
                                     live = False
                                     continue
                                 send_text(seg)
                             continue
                         while True:
-                            chunk, buf = pop_sentence(buf, first=not spoken or len(spoken) == marks.get("hold", -1))
+                            # v0.10.3: when the speaker has under ~1.2 s left to play, the next clause goes out as soon
+                            # as it ends (a comma is enough), instead of waiting for a long sentence to finish.
+                            low_ = bool(spoken) and st["play_until"] - time.monotonic() < 1.2
+                            chunk, buf = pop_sentence(buf, first=not spoken or len(spoken) == marks.get("hold", -1) or low_)
                             if chunk is None:
                                 break
                             if args.tools and looks_like_tool_text(chunk):
@@ -1926,9 +2584,9 @@ def main() -> None:
                                 guard["hit"] = True
                                 live = False
                                 break
-                            if check_sources and (claims_source(chunk) or claims_private(chunk)):
+                            if check_sources and (claims_source(chunk) or priv_(chunk)):
                                 # Would cite a search or reading, or the user's calendar/files, that no tool gave: stop here.
-                                guard["source"] = "private" if claims_private(chunk) else True
+                                guard["source"] = "private" if priv_(chunk) else True
                                 live = False
                                 break
                             if not speak(chunk):
@@ -1937,6 +2595,23 @@ def main() -> None:
                             break
                     if cancelled():
                         break
+                if live and disp["on"] and not cancelled():
+                    # v0.12.1: the reply ran out of tokens inside a ``` block (a spoken lead, then a long table): it
+                    # used to be dropped, so nothing showed. Show what was written; a cut table keeps its whole rows.
+                    part_ = (disp["text"] + buf).rstrip("`")
+                    buf = ""
+                    disp["on"] = False
+                    lines_ = part_.rstrip().split("\n")
+                    if len(lines_) > 2 and lines_[-1].lstrip().startswith("|") and not lines_[-1].rstrip().endswith("|"):
+                        lines_ = lines_[:-1]
+                    if not (check_sources and priv_(part_)):
+                        emit("FORMAT", f"block cut off at the token limit: shown anyway ({len(part_)} characters)")
+                        show_block("\n".join(lines_))
+                if screen_ is not None and live and not cancelled():
+                    rest_, scr_ = screen_.feed("", final=True)
+                    to_screen(scr_)
+                    if not in_tool:
+                        buf += rest_
                 if live and args.chat and not cancelled() and buf.strip():
                     if not (args.tools and looks_like_tool_text(buf)) and not (check_claims and act_req["on"] and announces_plan(buf)):
                         send_text(buf)
@@ -1946,8 +2621,8 @@ def main() -> None:
                         pass
                     elif check_claims and claims_action(buf):
                         guard["hit"] = True
-                    elif check_sources and (claims_source(buf) or claims_private(buf)):
-                        guard["source"] = "private" if claims_private(buf) else True
+                    elif check_sources and (claims_source(buf) or priv_(buf)):
+                        guard["source"] = "private" if priv_(buf) else True
                     else:
                         speak(buf)
                 perf["llm_s"] += (time.monotonic() - t0) - (perf["tts_s"] - tts_before)
@@ -1965,7 +2640,7 @@ def main() -> None:
                 if think_buf:
                     event(t="thought", text="".join(think_buf))
                     think_text.append("".join(think_buf))
-                if think_text and show["on"]:
+                if think_text:
                     recorder.thinking.append((time.strftime("%H:%M:%S"), "reasoning", "".join(think_text).strip()[:4000]))
                 think_text.clear()
                 if env("DEBUG_GEN") == "1":
@@ -1982,13 +2657,23 @@ def main() -> None:
 
             try:
                 t_stt = time.monotonic()
-                text = typed if typed is not None else transcribe(audio)
+                early_ = heard() if heard is not None and typed is None else None
+                text = typed if typed is not None else (early_ or transcribe(audio))
                 stt_ms = (time.monotonic() - t_stt) * 1000
                 marks["stt_done"] = time.monotonic()
+                if text and cancelled() and typed is None:
+                    # v0.10.2: a newer turn (often a fragment, "uh", "hello?") started before this one was answered.
+                    # Keep what was said: the newer turn answers both instead of dropping this request.
+                    carry_keep(text)
+                    emit("TURN", f"carried forward (a newer turn started): text={text!r}")
+                    return
                 if not text or cancelled():
                     emit("TURN", f"skipped: text={text!r} cancelled={cancelled()}")
                     set_state("listening")
                     return
+                if (carried_ := carry_take()):
+                    emit("TURN", f"joined with the unanswered earlier words: {carried_!r} + {text!r}")
+                    text = f"{carried_} {text}"
                 if re.search(r"^\W*(let'?s )?(start )?(a )?(new (topic|conversation|chat)|start (over|fresh)|fresh start)\W*$", text, re.I):
                     # The app ends this conversation and starts a fresh one (a new note).
                     recorder.add_text(text, "You", new_line=True)
@@ -2042,12 +2727,25 @@ def main() -> None:
 
                 if not internal and day_turn(text):
                     return
+                # v0.11.1: "in a table", "tabular format", "draw a flowchart": say so in the turn, so the model shows it
+                # (it used to answer "I can't present a tabular format in this chat") and speaks one line about it.
+                st["want_format"] = None if internal or text.startswith("(") else wants_format(text)
+                if st["want_format"]:
+                    extra_ctx += format_note(st["want_format"], bool(args.chat))
+                    trace("route", f"You asked for a {st['want_format']}: shown on screen")
+                    emit("FORMAT", f"asked for a {st['want_format']}: {text[:100]!r}")
                 if not internal and "?" not in text and len(text.split()) <= 25 and feeling_in(text):
                     # Just sharing a feeling: no lookups, no facts; a short, warm reply in its own words.
                     extra_ctx += ("\n\n(They're telling you how they feel. Reply warmly in one or two sentences, "
                                   "in your own words. Don't search, look anything up or give facts.)")
                 if not internal and assistant_turn(text):
                     return
+                # v0.10: "think harder" on its own re-asks the last question, this time with the thinker.
+                if not internal and override_only(text) and st.get("last_q"):
+                    trace("route", f"Thinking harder about: {st['last_q'][:120]}")
+                    text = f"Think it through carefully and answer my last question again: {st['last_q']}"
+                elif not internal and not text.startswith("("):
+                    st["last_q"] = text
                 asked = st.pop("pending_choice", None)
                 if asked is not None:
                     opts = asked["options"]
@@ -2065,7 +2763,7 @@ def main() -> None:
                             correct = idx is not None and idx + 1 == asked["correct"]
                             res_["correct"] = correct
                             res_["right_answer"] = opts[asked["correct"] - 1] if 0 < asked["correct"] <= len(opts) else None
-                        event(t="choice_done", index=idx if idx is not None else -1, correct=correct,
+                        event(t="choice_done", index=idx if idx is not None else -1, correct=correct, chosen=str(chosen)[:200],
                               explanation=str(asked.get("explanation") or "")[:300])
                         recorder.choices.append((asked["question"], opts, chosen, correct))
                         trace("result", f"choice: {chosen}" + ("" if correct is None else (" (correct)" if correct else " (wrong)")))
@@ -2111,34 +2809,64 @@ def main() -> None:
                 t_llm = time.monotonic()
                 said_parts: list[str] = []
                 used_tool = False
+                st["private_ran"] = False
                 nudged = False
                 src_nudged = False
                 plan_nudged = False
+                shown_nudged = False
+                net_nudged = False
                 act_req["on"] = bool(args.tools and ACT_ASK.search(text or ""))
                 acted = confirmed_ok
                 st["use"] = None
-                if brains["thinker"] is None:
+                st["route"] = None
+                st["heading"] = None
+                if not thinker_on():
                     st.pop("lens_on", None)
-                if brains["thinker"] is not None and not internal:
-                    who_, why_ = ("thinker", "forced") if args.route == "thinker" else ("talker", "forced") \
-                        if args.route == "talker" else route_brain(text, act_req["on"])
+                if not internal:
+                    # v0.10 orchestrator: classify first (rules, then one talker pass when unclear), then route.
+                    # Simple facts, chit-chat, quick actions, Reminders and Calendar: the talker alone; the
+                    # thinker is not loaded or woken. Reasoning, research, planning, long writing: the thinker.
+                    if args.route in ("talker", "thinker"):
+                        route_ = {"route": args.route, "kind": "setting", "why": "forced in Settings", "by": "setting", "ms": 0.0, "p": None}
+                    else:
+                        route_ = orch_classify(text, act_req["on"], talker_judge if thinker_on() else None)
                     lens_ = st.pop("lens_on", None)
-                    if lens_ and who_ == "talker" and not act_req["on"] and args.route == "auto":
-                        who_, why_ = "thinker", f"the {lens_} lens"
-                    emit("ROUTE", f"{who_} ({why_}): {text[:100]!r}")
-                    if who_ == "talker":
-                        event(t="brain", who="talker", why=why_)
-                    if who_ == "thinker":
-                        st["use"] = brains["thinker"]
-                        trace("brain", f"Thinker ({model_name(brains['thinker']['id'])}): {why_}")
-                        event(t="brain", who="thinker", why=why_)
+                    if lens_ and route_["route"] == "talker" and not act_req["on"] and args.route == "auto":
+                        route_.update(route="thinker", why=f"the {lens_} lens")
+                    who_ = route_["route"] if thinker_on() else "talker"
+                    why_ = route_["why"] if thinker_on() else route_["why"] + " (no thinker set)"
+                    st["route"] = dict(route_, route=who_)
+                    emit("ROUTE", f"{who_} kind={route_['kind']} by={route_['by']} ms={route_['ms']:.0f}"
+                                  f"{' p_think=%.2f' % route_['p'] if route_['p'] is not None else ''} ({why_}): {text[:100]!r}")
+                    trace("route", f"{'Thinker' if who_ == 'thinker' else 'Talker'}: {route_['kind']}, {why_} "
+                                   f"({route_['ms']:.0f} ms{', by the talker' if route_['by'] == 'talker' else ''})")
+                    event(t="brain", who=who_, why=why_, kind=route_["kind"], ms=route_["ms"])
+                    if (who_ == "thinker" and brains["thinker"] is None and thinker_ctl["unloaded"]
+                            and thinker_ctl.get("wake_s", 99.0) <= THINKER_RELOAD_S and not act_req["on"]):
+                        # v0.12.1: unloaded after idle, but it came back quickly last time (~5 s from the disk cache):
+                        # a question that needs depth waits for it (the spoken "Let me think" line covers the wait)
+                        # instead of getting the small talker's short answer.
+                        st["use"] = "thinker"
+                        heading("Thinking it through")
+                        trace("route", f"The thinker reloads for this (~{thinker_ctl['wake_s']:.0f} s last time)")
+                        emit("ROUTE", f"thinker unloaded: reloading for this turn (last wake {thinker_ctl['wake_s']:.1f}s)")
+                    elif who_ == "thinker" and brains["thinker"] is None:
+                        # v0.10.2: asleep (unloaded after 5 min idle): waking it takes ~30 s, so the talker answers
+                        # this turn and the thinker wakes in the background for the next one.
+                        wake_thinker(messages)
+                        st["route"]["why"] = why_ + "; the thinker is asleep, so the talker answers and it wakes"
+                        trace("route", "The thinker is asleep: the talker answers now and the thinker wakes in the background")
+                        emit("ROUTE", "thinker asleep: the talker answers this turn; waking the thinker in the background")
+                    elif who_ == "thinker":
+                        st["use"] = "thinker"
+                        heading("Thinking it through")
                 ask_cloud = ""
                 if heavy_cloud is not None and not internal:
                     hv_, named_ = wants_heavy(text) if not (cloud_go or local_go) else (False, False)
                     if cloud_go or (hv_ and named_):
                         st["use"] = "cloud"
                     elif local_go:
-                        st["use"] = brains["thinker"]
+                        st["use"] = "thinker" if thinker_on() else None
                     elif hv_ and not act_req["on"]:
                         ask_cloud = cloud_name
 
@@ -2156,6 +2884,40 @@ def main() -> None:
                         speak(rest)
                     said_parts.extend(spoken[before_:])
 
+                def recent_user_texts(n_: int = 3) -> list[str]:
+                    out_ = []
+                    for m_ in reversed(messages[:-1]):
+                        c_ = m_.get("content")
+                        if m_["role"] == "user" and isinstance(c_, str) and not c_.startswith("("):
+                            out_.append(c_.split("\n\n(")[0].strip())
+                            if len(out_) >= n_:
+                                break
+                    return list(reversed(out_))
+
+                # v0.10.2: a request for current or outside information (prices, deals, news, "check online") is a
+                # web turn: a short "checking" line at once, then a real web_search (the talker writes the query
+                # from the conversation; if it doesn't, the query is built from the request), then the answer from
+                # the results. Web access is always allowed: no "should I connect?".
+                web_turn = bool(not internal and args.tools and net.online and st["use"] is None and not ask_cloud
+                                and (st.get("route") or {}).get("kind") == "web")
+                st["want_figures"] = bool(args.tools and wants_figures(text))
+                webstat = {"calls": 0, "forced": "", "synth": "talker", "sources": 0}
+                if web_turn:
+                    if messages and messages[-1]["role"] == "user":
+                        messages[-1]["content"] += (
+                            "\n\n(Web request: call web_search NOW with a short search query built from this request and "
+                            "the conversation so far (the product, place and constraints that matter). Write nothing before "
+                            "the call. Never ask whether to connect or search: web access is always allowed. After the "
+                            "results, answer in a few spoken sentences with the concrete names, prices and figures the "
+                            "results give, and name one or two sites by their plain name (Finder, not finder.com.au). Don't "
+                            "tell the user to go and check the sites themselves unless the results have no figures at all.)")
+                        if st.get("want_format"):
+                            messages[-1]["content"] += (" (They asked for a " + st["want_format"] + ": after the spoken "
+                                                        "line, put the names and figures in it on screen, as asked above.)")
+                    heading("Searching the web")
+                    say(web_ack(text))
+                    marks["ack"] = time.monotonic()
+                    marks["hold"] = len(spoken)
                 if (switched := st.pop("announce", None)):
                     say(f"Switched to {switched}.")
                 if st["use"] is not None and not args.chat and not act_req["on"] and not ask_cloud:
@@ -2174,10 +2936,10 @@ def main() -> None:
                     messages.append({"role": "assistant", "content": q_})
                     rounds = 0
                 elif st["use"] == "cloud":
-                    if cloud_answer(messages, say, send_text, speak, cancelled, persona, trace):
+                    if cloud_answer(messages, say, send_text, speak, cancelled, persona, trace, show_block):
                         rounds = 0
                     else:
-                        st["use"] = brains["thinker"]
+                        st["use"] = "thinker" if thinker_on() else None
                 queued: list[dict] = []   # further tool calls from the same reply, run in order
                 if args.tools and (read_ := read_url_request(text)):
                     # "Read/summarise <link>": read it first instead of answering from memory.
@@ -2194,9 +2956,20 @@ def main() -> None:
                     before = len(spoken)
                     if queued:
                         reply_text, calls = "", [queued.pop(0)]
+                    elif web_turn and not webstat["calls"] and _round == 0:
+                        # The talker only writes the search call here (nothing is spoken; the "checking" line was).
+                        reply_text, calls = generate(False, cap=96)
+                        calls = merge_calls(calls) if len(calls) > 1 else calls
+                        if not any(c_["name"] in WEB_SEARCHY for c_ in calls):
+                            q_ = web_query(text, recent_user_texts())
+                            webstat["forced"] = "no call from the talker"
+                            emit("TOOLCALL", f"web turn: the talker wrote no search ({reply_text[:100]!r}); searching for {q_!r}")
+                            reply_text, calls = "", [{"name": "web_search", "arguments": {"query": q_}}]
+                        if len(calls) > 1:
+                            queued = calls[1:]
                     else:
                         reply_text, calls = generate(True, check_claims=bool(args.tools and not acted),
-                                                     check_sources=bool(args.tools and not used_tool and not src_nudged))
+                                                     check_sources=bool(args.tools and not webstat["calls"]))
                         if len(calls) > 1:
                             calls = merge_calls(calls)
                             queued = calls[1:]
@@ -2218,12 +2991,40 @@ def main() -> None:
                         messages.append({"role": "assistant", "content": line_})
                         break
                     else:
+                        if guard["source"] and src_nudged:
+                            # v0.10.2: a second claim of a search or source with no web tool: search for real.
+                            if guard["source"] != "private" and args.tools and net.online and not webstat["forced"]:
+                                q_ = web_query(text, recent_user_texts())
+                                webstat["forced"] = "claimed a source twice without a tool"
+                                emit("TOOLCALL", f"cited a source again without a tool: searching for real ({q_!r})")
+                                queued.append({"name": "web_search", "arguments": {"query": q_}})
+                                continue
+                            emit("TOOLCALL", "still claimed a source without a tool: said so honestly")
+                            say("I haven't actually checked that, so I can't point to a source.")
+                            break
                         if guard["source"] and not src_nudged:
                             src_nudged = True
                             private = guard["source"] == "private"
                             emit("TOOLCALL", f"nudge: {'stated private data' if private else 'cited a source'} without a tool: {reply_text[:120]!r}")
                             messages.append({"role": "assistant", "content": reply_text})
                             messages.append({"role": "user", "content": PRIVATE_NUDGE if private else SOURCE_NUDGE})
+                            continue
+                        # "I can't access the internet" while online and before any search: search instead.
+                        if args.tools and net.online and not net_nudged and not used_tool and net_denial(reply_text):
+                            net_nudged = True
+                            emit("TOOLCALL", f"nudge: said there is no internet while online: {reply_text[:120]!r}")
+                            messages.append({"role": "assistant", "content": reply_text})
+                            messages.append({"role": "user", "content": NET_NUDGE})
+                            continue
+                        # v0.11.1: "I've put a table on screen" and nothing else (the small talker stops after the line):
+                        # ask once for the block itself; it goes to the screen, and nothing more is spoken.
+                        if (not shown_nudged and not shown and not has_format(reply_text) and not acted
+                                and (st.get("want_format") or (says_shown(reply_text) and not args.chat))):
+                            shown_nudged = True
+                            emit("FORMAT", f"nudge: said it's shown but wrote no block: {reply_text[:120]!r}")
+                            trace("act", "Said it was on screen but wrote nothing: asked for the block itself")
+                            messages.append({"role": "assistant", "content": reply_text})
+                            messages.append({"role": "user", "content": show_nudge(st.get("want_format"), bool(args.chat))})
                             continue
                         # A clear action request answered with a plan, or with a short line and no tool
                         # ("Pause the music."), gets one nudge to act; questions and refusals don't.
@@ -2288,11 +3089,16 @@ def main() -> None:
                         opts = opts[:6]
                         if len(opts) >= 2:
                             q = str(targs.get("question") or "").strip()
+                            try:   # v0.11: Juno's recommended option (1-based); without one, the first is her pick
+                                rec_ = int(targs.get("recommended") or 0) - 1
+                            except (TypeError, ValueError):
+                                rec_ = -1
+                            rec_ = rec_ if 0 <= rec_ < len(opts) else (-1 if targs.get("quiz") else 0)
                             st["pending_choice"] = {"question": q, "options": opts, "quiz": bool(targs.get("quiz")),
                                                     "correct": targs.get("correct"), "explanation": targs.get("explanation"),
                                                     "allow_other": bool(targs.get("allow_other"))}
                             event(t="choice", question=q, options=opts, quiz=bool(targs.get("quiz")),
-                                  allow_other=bool(targs.get("allow_other")))
+                                  allow_other=bool(targs.get("allow_other")), recommended=rec_)
                             say(spoken_choice(q, opts))
                             emit("TOOLCALL", f"ask_choice {json.dumps(targs)[:200]} awaiting an answer")
                             break
@@ -2321,22 +3127,58 @@ def main() -> None:
                         marks["hold"] = len(spoken)  # the answer proper starts after this
                     marks.setdefault("r1_end", time.monotonic())
                     result = run_tool(name, targs, "not needed (read-only or navigation)")
+                    if name in PRIVATE_READS and result.get("ok"):
+                        st["private_ran"] = True
                     last_result["r"] = result
                     marks.setdefault("tool_end", time.monotonic())
                     if name in ACTION_TOOLS and result.get("ok"):
                         acted = True
                     messages.append(tool_message(result))
+                    if name in WEB_SEARCHY:
+                        webstat["calls"] += 1
+                        if result.get("ok"):
+                            webstat["sources"] = max(webstat["sources"], len(web.last_sources or []))
+                    if (web_turn and name in WEB_SEARCHY and result.get("ok") and webstat["synth"] == "talker"
+                            and not st.get("want_format")   # the compact thinker answers in speech only, no table
+                            and not queued and not args.chat and wants_comparison(text) and brains["thinker"] is not None):
+                        # Weighing several options: the thinker, on the compact results only (not the history).
+                        said_t = thinker_compact(text, result)
+                        if said_t:
+                            webstat["synth"] = "thinker"
+                            messages.append({"role": "assistant", "content": said_t})
+                            break
+                        webstat["synth"] = "talker (thinker too slow)"
 
-                said = " ".join(said_parts).strip()
+                said = (" ".join(said_parts) if not args.chat else
+                        "".join(p_ if p_.endswith("\n") else p_ + "\n" for p_ in said_parts)).strip()
                 if (rp := refusal_phrase(said)):
                     emit("REFUSAL", f"{rp!r} in reply to {text[:120]!r}: {said[:240]!r}")
                 interrupted = cancelled() and not st["closed"]
+                answered_ = len(spoken) > marks.get("hold", 0) or bool(shown)
+                if interrupted and not answered_ and not internal and not text.startswith("("):
+                    # Cut off before any answer (only the "checking" line, if that): the next turn answers this too.
+                    carry_keep(text)
+                    emit("TURN", f"carried forward (cut off before the answer): {text[:120]!r}")
                 if said or shown:
                     md = ""
                     for kind_, body_ in shown:
                         md += ("\n\n" + body_) if kind_ in ("table", "links", "markdown") else f"\n\n```{'' if kind_ == 'code' else kind_}\n{body_}\n```"
                     recorder.add_segment((first_audio or time.monotonic()) - recorder.start_mono, "Juno",
                                          said + (" [interrupted]" if interrupted else "") + md)
+                    # v0.12: the topic map updates after this reply has been spoken (never during it).
+                    if topics_on["on"] and not interrupted and text and not text.startswith("(") \
+                            and not topic_small_talk(text):
+                        topics_on["pending"] = (topics_on["pending"] + [(text[:400], (said + md)[:1200])])[-3:]
+                if web_turn or webstat["calls"]:
+                    hosts_ = [(urlparse(s_.get("url", "")).hostname or "").removeprefix("www.") for s_ in (web.last_sources or [])]
+                    names_ = {h_.split(".")[0] for h_ in hosts_ if h_} | {"wikipedia", "according to", "based on"}
+                    cited_ = any(n_ in said.lower() for n_ in names_ if len(n_) > 2)
+                    emit("WEB", f"web_turn={web_turn} searches={webstat['calls']} forced={webstat['forced'] or '-'} "
+                                f"sources={webstat['sources']} cited={cited_} answer_by={webstat['synth']} "
+                                f"ack={marks['ack'] - t_end if 'ack' in marks else -1:.2f}s "
+                                f"first_audio={(first_audio - t_end) if first_audio else -1:.2f}s "
+                                f"answer_start={marks['answer_start'] - t_end if 'answer_start' in marks else -1:.2f}s "
+                                f"total={time.monotonic() - t_end:.2f}s{' interrupted' if interrupted else ''}: {text[:100]!r}")
                 if interrupted and messages and messages[-1]["role"] == "user":
                     messages.append({"role": "assistant", "content": (said + " ...") if said else "..."})
                 if first_audio is not None:
@@ -2355,11 +3197,29 @@ def main() -> None:
                                     f"{' [tool call decided %.2fs, tool done %.2fs, first answer token %.2fs after %d new prompt tokens]' % (marks['r1_end'] - t_end, marks['tool_end'] - t_end, marks['r2_tok1'] - t_end, marks['r2_prompt']) if 'r2_tok1' in marks else ''}"
                                     f", net={'online' if net.online else 'offline'})"
                                     f"{' interrupted' if interrupted else ''}")
+                    if perf.get("rows"):
+                        emit("SPEECH", " | ".join(
+                            f"{r_['c']}c dec {r_['dec']:.2f} ahead {r_['ahead']:.2f} first {r_.get('first', -1):.2f} "
+                            f"gap {r_.get('gap', 0):.2f} tts {r_.get('tts', 0):.2f}/{r_.get('sp', 0):.2f}s" for r_ in perf["rows"]))
+                    # v0.9.2: one line per turn with each stage of the voice path (tools/voice_pipeline_test.py
+                    # measures the same things offline).
+                    r_ = st.get("route") or {}
+                    emit("TIMING", f"route={r_.get('route', 'talker')}/{r_.get('kind', '-')} route_ms={r_.get('ms', 0):.0f} "
+                                   f"first_audio_after_speech={lat:.2f}s stt={stt_ms / 1000:.2f}s talker_first_token="
+                                   f"{marks['tok1'] - t_llm if 'tok1' in marks else -1:.2f}s first_clause="
+                                   f"{marks.get('chunk1', first_audio) - t_llm:.2f}s tts_first_audio="
+                                   f"{perf['tts_first'] if perf['tts_first'] is not None else -1:.2f}s "
+                                   f"first_audio_after_talker_start={first_audio - t_llm:.2f}s speech_rtf="
+                                   f"{perf['tts_s'] / max(perf['speech_s'], 1e-6):.2f} speech={perf['speech_s']:.1f}s "
+                                   f"gaps={perf['gap_s']:.2f}s/{perf['gaps']} voice={voice} spoke={perf.get('spoke', '-')}{packs.fallback_note()} "
+                                   f"wired={wired_box['gb']:.1f}GB swap_used={swap_used_gb():.1f}GB")
             finally:
                 if gen_id == st["gen"]:
                     st["busy"] = False
                     if not st["closed"]:
                         set_state("listening")
+                        if topics_on["pending"]:
+                            topic_later()
 
         # ---------------- websocket plumbing ----------------
         async def sender():
@@ -2383,12 +3243,38 @@ def main() -> None:
 
         lang = {"code": persona_language(persona)}
 
+        def use_voice(v_: str) -> str:
+            """Load a voice pack if needed; Ming Emma instead when it can't load or memory is tight. Returns the
+            voice actually in use (and tells the app when it fell back)."""
+            nonlocal voice
+            p_ = pack_of(v_)
+            reason = ""
+            if p_ and p_ not in packs.models:
+                need = PACK_GB.get(p_, 1.0)
+                # One voice pack at a time: the one loaded now is dropped first, so its memory counts as free.
+                free = available_gb() + sum(PACK_GB.get(o_, 0.0) for o_ in packs.models if o_ != p_)
+                if need and free < need + 1.0:
+                    reason = f"only {free:.1f} GB free"
+                else:
+                    try:
+                        packs.ensure(v_)     # load the chosen voice pack before the first reply
+                        keep_resident()
+                    except Exception as exc:
+                        reason = f"it didn't load ({str(exc)[:80]})"
+            if reason and v_ != FALLBACK_VOICE:
+                emit("ERROR", f"voice {v_}: {reason}; using {FALLBACK_VOICE}")
+                event(t="voice_fallback", voice=v_, reason=reason)
+                v_ = FALLBACK_VOICE
+                try:
+                    packs.ensure(v_)
+                except Exception as exc:
+                    emit("ERROR", f"fallback voice {v_} didn't load either: {exc}")
+            voice = v_
+            return v_
+
         def prime_session():
             if pack_of(voice):
-                try:
-                    packs.ensure(voice)     # load the chosen voice pack before the first reply
-                except Exception as exc:
-                    emit("ERROR", f"voice pack {voice}: {exc}")
+                use_voice(voice)
             if lang["code"] != "en":
                 use_stt(MULTILINGUAL_STT)
             prime(messages)
@@ -2402,6 +3288,7 @@ def main() -> None:
         await ws.send_bytes(b"\x00")
         event(t="note", path=str(recorder.path), resumed=recorder.prior is not None)
         event(t="day", **day_box.snapshot())   # habits and today's filed items for the Day panel
+        event(**topics.event()) if not topics.empty() else event(t="topicmap", reset=True)
         set_state("listening")
         send_task = asyncio.create_task(sender())
         save_task = asyncio.create_task(autosave())
@@ -2420,6 +3307,35 @@ def main() -> None:
                         mic_q.put("END")
                     elif data.get("type") == "stop_speaking":
                         barge_in()
+                    elif data.get("type") == "topic_style":
+                        # v0.12: a style picked by hand pins it for this talk; "auto" lets Juno pick again.
+                        topics.set_style(str(data.get("style") or ""))
+                        if not topics.empty():
+                            event(**topics.event())
+                    elif data.get("type") == "topics":
+                        topics_on["on"] = bool(data.get("on"))
+                        if topics_on["on"] and topics_on["pending"] and not st["busy"]:
+                            gpu_jobs.put(topic_later)
+                    elif data.get("type") == "voice":
+                        # v0.10.1: Settings > Voice (or the menu bar) picked a voice mid-conversation. It applies
+                        # from the next sentence; when Juno is quiet, it loads now so the next reply doesn't wait.
+                        v_new = str(data.get("voice") or "")
+                        if not voice_ok(v_new):
+                            emit("ERROR", f"unknown voice {v_new!r}; staying with {voice}")
+                            event(t="voice", voice=voice, ok=False, requested=v_new)
+                        elif v_new != voice or st.get("want_voice"):
+                            st["want_voice"] = v_new
+
+                            def switch_voice(v_new=v_new):
+                                w_ = st.pop("want_voice", None)
+                                got = use_voice(w_) if w_ else voice
+                                emit("STATUS", f"voice now {got}")
+                                event(t="voice", voice=got, ok=got == v_new, requested=v_new)
+
+                            gpu_jobs.put(switch_voice)
+                            trace("voice", f"Voice: {v_new}")
+                        else:
+                            event(t="voice", voice=voice, ok=True, requested=v_new)
                     elif data.get("type") == "noise":
                         # Settings > Voice: background noise handling and interrupt sensitivity, live.
                         try:
@@ -2533,9 +3449,15 @@ def main() -> None:
                     elif data.get("type") == "choice" and st.get("pending_choice"):
                         # A clicked or keyed option: answer it like a spoken turn.
                         try:
-                            st["pending_choice"]["clicked"] = int(data.get("index"))
+                            i_ = int(data.get("index"))
                         except (TypeError, ValueError):
-                            pass
+                            i_ = -1
+                        if 0 <= i_ < len(st["pending_choice"].get("options") or []):
+                            st["pending_choice"]["clicked"] = i_
+                        else:
+                            # v0.11: an answer in the owner's own words (the box under the options) is an answer,
+                            # not a new request (index -1 used to pick the last option).
+                            st["pending_choice"]["allow_other"] = True
                         typed = str(data.get("text") or "")[:200] or "(chose an option)"
                         if assistant_audible():
                             barge_in()
@@ -2576,6 +3498,10 @@ def main() -> None:
             done = threading.Event()
             gpu_jobs.put(done.set)
             await asyncio.to_thread(done.wait, 10)
+            def drop_topics() -> None:   # GPU thread: the map's own cache (~0.1 GB) leaves with the talk
+                idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] != ("topics", id(topics))]
+                topic_job.cache = None
+            gpu_jobs.put(drop_topics)
             path = recorder.finish()
             if path is not None:
                 emit("SESSION_SAVED", str(path))
@@ -2653,6 +3579,18 @@ def main() -> None:
         v = request.query.get("voice", "")
         if not voice_ok(v):
             return web.Response(status=404)
+        if v not in previews:
+            # v0.10.1: a short sample made by the same engine and speaker, shipped with the app, so a preview
+            # never swaps voice models (one at a time) and works mid-conversation.
+            from voice_packs import VOICE_DIRS
+            for d_ in VOICE_DIRS:
+                f_ = d_ / f"preview-{v.replace(':', '-')}.wav"
+                if f_.exists():
+                    previews[v] = f_.read_bytes()
+                    break
+        if v not in previews and pack_of(v) not in packs.models and lock.locked():
+            # Making it live would unload the conversation's voice for a few seconds: not mid-conversation.
+            return web.Response(status=409, text="Preview this voice when the conversation is over.")
         if v not in previews:
             loop = asyncio.get_running_loop()
             fut = loop.create_future()
@@ -2763,7 +3701,8 @@ def main() -> None:
             import io
             import wave as wavemod
             try:
-                parts = list(tts_pcm(clean_for_speech(text), voice_, speed_box["v"]))
+                said = clean_for_speech(text)
+                parts = list(paced(tts_pcm(said, voice_, speed_box["v"]), said))
                 pcm = (np.clip(np.concatenate(parts) if parts else np.zeros(1), -1, 1) * 32767).astype("<i2")
                 buf = io.BytesIO()
                 with wavemod.open(buf, "wb") as w:
