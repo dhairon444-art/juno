@@ -466,6 +466,8 @@ class SessionRecorder:
                 return   # nothing new yet: leave the note exactly as it was
             lines = self.prior.splitlines()
             last = max((i for i, l in enumerate(lines) if re.match(r"^\*\*\[\d+:\d\d\] ", l)), default=len(lines) - 1)
+            while last + 1 < len(lines) and re.match(r"^\^t\d+[a-z]?$", lines[last + 1].strip()):
+                last += 1   # v0.13: the Recap's block id stays with its transcript line
             marker = f"*Continued {self.resumed_at:%a %d %b %Y, %H:%M}*"
             text = "\n".join(lines[:last + 1] + ["", marker, ""] + [l + "\n" for l in new] + lines[last + 1:]) + "\n"
             # v0.12: the continued talk's topic map replaces the old one (the only part of the note rewritten).

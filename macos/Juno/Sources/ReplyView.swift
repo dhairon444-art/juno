@@ -9,10 +9,12 @@ import WebKit
 struct ReplyView: View {
     let markdown: String
     var final = true
+    /// v0.13: links with the juno: scheme (History's transcript times) go here instead of the browser.
+    var onLink: ((String) -> Void)? = nil
     @State private var height: CGFloat = 24
 
     var body: some View {
-        ReplyWebView(markdown: markdown, final: final, height: $height)
+        ReplyWebView(markdown: markdown, final: final, height: $height, onLink: onLink)
             .frame(height: height)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -33,6 +35,7 @@ struct ReplyWebView: NSViewRepresentable {
     let markdown: String
     let final: Bool
     @Binding var height: CGFloat
+    var onLink: ((String) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
 
@@ -43,6 +46,7 @@ struct ReplyWebView: NSViewRepresentable {
         v.setValue(false, forKey: "drawsBackground")
         v.navigationDelegate = context.coordinator
         context.coordinator.view = v
+        context.coordinator.onLink = onLink
         if let page = Bundle.main.url(forResource: "reply", withExtension: "html", subdirectory: "ui/vendor") {
             v.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())   // local files only
         }
@@ -50,11 +54,15 @@ struct ReplyWebView: NSViewRepresentable {
         return v
     }
 
-    func updateNSView(_ v: WKWebView, context: Context) { context.coordinator.set(markdown, final) }
+    func updateNSView(_ v: WKWebView, context: Context) {
+        context.coordinator.onLink = onLink
+        context.coordinator.set(markdown, final)
+    }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         @Binding var height: CGFloat
         weak var view: WKWebView?
+        var onLink: ((String) -> Void)?
         private var ready = false
         private var shown: (String, Bool)?
         private var want: (String, Bool) = ("", true)
@@ -83,7 +91,9 @@ struct ReplyWebView: NSViewRepresentable {
                     DispatchQueue.main.async { self.height = max(20, CGFloat(h)) }
                 }
             case "open":
-                if let s = m["url"] as? String, let u = URL(string: s), ["http", "https", "mailto"].contains(u.scheme ?? "") {
+                if let s = m["url"] as? String, s.hasPrefix("juno:"), let onLink {
+                    DispatchQueue.main.async { onLink(String(s.dropFirst(5))) }
+                } else if let s = m["url"] as? String, let u = URL(string: s), ["http", "https", "mailto"].contains(u.scheme ?? "") {
                     NSWorkspace.shared.open(u)
                 }
             case "copy":

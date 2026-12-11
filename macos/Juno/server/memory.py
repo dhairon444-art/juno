@@ -247,7 +247,7 @@ SUMMARY_PROMPT = """You maintain long-term memory for a voice assistant called J
 Read the conversation and return JSON only, no prose, with this shape:
 {{"summary": "2-3 sentences: what was discussed, decided or left open",
  "about": [], "goals": [], "preferences": [], "decisions": [], "corrections": [],
- "open_threads": [], "resolved_threads": [], "french_progress": [], "review": ""}}
+ "open_threads": [], "resolved_threads": [], "french_progress": []}}
 Rules:
 - Facts must be about the USER's own life, work, goals, preferences and plans, stated or clearly implied by the user. Never record what Juno said, world facts or answers to questions (e.g. facts about places or products) as facts about the user. If the conversation was only questions and answers or one-off tasks, return empty lists.
 - "goals": lasting goals the user said they have (e.g. "Run a half marathon under two hours"), not individual requests made in this conversation ("save this table").
@@ -258,9 +258,6 @@ Rules:
 - "french_progress": only if this conversation was a French lesson: the user's current level ("Level: A2"), new words
   or phrases the user practised ("Word: la gare = the station"), and mistakes the user made ("Mistake: says 'je suis 20 ans'
   instead of 'j'ai 20 ans'"). Use [] for any other conversation.
-- "review": optional Markdown for later review, ONLY if the conversation had substance worth structuring (a
-  comparison, a plan, steps, a decision with options, research findings): 3-6 bullet key points, or a small Markdown
-  table, or a ```mermaid diagram. Use "" for casual or short conversations. Never invent anything not said.
 - Short, specific, one fact per string, written in third person ("Prefers metric units").
 - Skip anything already in the existing profile. Use [] when there is nothing new. Do not invent.
 

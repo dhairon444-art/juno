@@ -47,6 +47,7 @@ sys.dont_write_bytecode = True
 from juno_common import SessionRecorder, call_app_tool, caches_dir, emit, ensure_vault, env, support_dir as _support_dir, watch_parent, write_index
 from memory import (Memory, add_review_to_note, add_summary_to_note, build_summary_prompt, merge_profile, parse_json_object,
                     transcript_of)
+from recap import build_recap_prompt, write_recap
 from web_tools import Connectivity, WebSession, has_figures
 from vision import Vision
 from research import Researcher, search as web_search_backend
@@ -3509,6 +3510,8 @@ def main() -> None:
                     gpu_jobs.put(lambda p=path: remember(p))
             while deferred_notes:   # summaries put off while this conversation ran
                 gpu_jobs.put(lambda p=deferred_notes.pop(0): remember(p))
+            while deferred_recaps:  # v0.13: recaps put off while this conversation ran
+                gpu_jobs.put(lambda p=deferred_recaps.pop(0): recap(p))
             if speech["id"] != args.stt:
                 gpu_jobs.put(lambda: use_stt(args.stt))
             lats = st["latencies"]
@@ -3554,6 +3557,8 @@ def main() -> None:
             memory.reload()
             emit("MEMORY", f"saved summary and {n} profile updates in {time.time() - t0:.1f}s")
             emit("SESSION_SAVED", str(note))
+            if not recap(note, summary):
+                return   # a new conversation started: the recap runs after it
         except Exception as exc:
             emit("ERROR", f"memory update failed: {exc!r}")
         try:
@@ -3562,6 +3567,41 @@ def main() -> None:
             emit("STATUS", f"re-primed for next session in {time.time() - t1:.1f}s")
         except Exception as exc:
             emit("ERROR", f"re-prime failed: {exc!r}")
+
+    def recap(note: Path, summary: str = "") -> bool:
+        """v0.13: the Recap section (History option B): one call after the summary call, never during a talk.
+        Returns False when a new conversation started and the recap was put off until it ends."""
+        t0 = time.time()
+        try:
+            text_ = note.read_text(encoding="utf-8")
+            if not summary:
+                m_ = re.search(r'^summary: (".*")$', text_, re.M)
+                summary = json.loads(m_.group(1)) if m_ else ""
+            prompt = build_recap_prompt(text_, summary)
+            if not prompt:
+                return True
+            chat = tokenizer.apply_chat_template([{"role": "user", "content": prompt}],
+                                                 add_generation_prompt=True, tokenize=False,
+                                                 enable_thinking=False)
+            parts, n_tok = [], 0
+            for r in stream_generate(lm, tokenizer, chat, max_tokens=1000, sampler=make_sampler(temp=0.2)):
+                if lock.locked():
+                    deferred_recaps.append(note)
+                    emit("MEMORY", f"recap deferred after {time.time() - t0:.1f}s: a new conversation started")
+                    return False
+                parts.append(r.text)
+                n_tok += 1
+            k_ = write_recap(note, "".join(parts))
+            if k_ < 0:
+                emit("MEMORY", f"recap skipped (nothing to review) after {time.time() - t0:.1f}s")
+            else:
+                emit("MEMORY", f"recap written in {time.time() - t0:.1f}s ({n_tok} tokens, {k_} key moments linked)")
+                emit("SESSION_SAVED", str(note))
+        except Exception as exc:
+            emit("ERROR", f"recap failed: {exc!r}")
+        return True
+
+    deferred_recaps: list[Path] = []
 
     async def handle_root(_):
         resp = web.FileResponse(ui_dir / "index.html")

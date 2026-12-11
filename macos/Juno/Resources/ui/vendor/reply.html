@@ -259,7 +259,38 @@
     }
   }
 
+  // v0.13: prices are not maths. A single $ only opens inline maths when a non-space follows it, and only a $
+  // after a non-space that is not followed by a digit closes it (pandoc's rule), so "$45 a week, a $2,500 bike"
+  // stays text while "$x^2$" is still maths. Other dollars are hidden from KaTeX and put back after it runs.
+  const CUR = "\uE000";
+  function textNodes(root) {
+    const out = [], w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) =>
+      n.parentElement && n.parentElement.closest("pre, code, script, style") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    while (w.nextNode()) out.push(w.currentNode);
+    return out;
+  }
+  function guardDollars(s) {
+    if (s.indexOf("$") < 0 || s.indexOf("$$") >= 0) return s;
+    const c = s.split("");
+    let i = 0;
+    while (i < c.length) {
+      if (c[i] !== "$" || (i > 0 && c[i - 1] === "\\")) { i++; continue; }
+      let close = -1;
+      if (i + 1 < c.length && !/\s/.test(c[i + 1])) {
+        for (let j = i + 2; j < c.length; j++) {
+          if (c[j] === "$" && !/\s/.test(c[j - 1]) && !(j + 1 < c.length && /\d/.test(c[j + 1]))) { close = j; break; }
+        }
+      }
+      if (close < 0) { c[i] = CUR; i++; } else { i = close + 1; }
+    }
+    return c.join("");
+  }
   function math(root) {
+    for (const n of textNodes(root)) { const g = guardDollars(n.nodeValue); if (g !== n.nodeValue) n.nodeValue = g; }
+    mathRender(root);
+    for (const n of textNodes(root)) if (n.nodeValue.indexOf(CUR) >= 0) n.nodeValue = n.nodeValue.split(CUR).join("$");
+  }
+  function mathRender(root) {
     try { renderMathInElement(root, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "\\[", right: "\\]", display: true },
           { left: "\\(", right: "\\)", display: false }, { left: "$", right: "$", display: false }], throwOnError: false,
           ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"] }); } catch (_) {}

@@ -464,8 +464,13 @@ struct HistoryDetail: View {
     @State private var newTitle = ""
     @State private var confirmDelete = false
     @State private var error: String?
+    /// v0.13: Note (topic map + Recap) or the raw Transcript.
+    @State private var tab: Tab?
+    @State private var flash: Int?
 
-    struct Line: Identifiable { let id = UUID(); let time: String; let speaker: String; let text: String; let blocks: [DisplayBlock] }
+    enum Tab: String, CaseIterable { case note = "Note", transcript = "Transcript" }
+
+    struct Line: Identifiable { let id: Int; let time: String; let speaker: String; let text: String; let blocks: [DisplayBlock] }
 
     /// Transcript lines with the tables, diagrams and links saved after each reply.
     private var lines: [Line] {
@@ -478,7 +483,7 @@ struct HistoryDetail: View {
         var extra: [String] = []
         func flush() {
             guard let c = cur else { return }
-            out.append(Line(time: c.0, speaker: c.1, text: c.2, blocks: Self.blocks(extra.joined(separator: "\n"))))
+            out.append(Line(id: out.count, time: c.0, speaker: c.1, text: c.2, blocks: Self.blocks(extra.joined(separator: "\n"))))
             extra = []
         }
         for raw in body.components(separatedBy: "\n") {
@@ -487,7 +492,7 @@ struct HistoryDetail: View {
                 // v0.11.1: a reply that opens with a table or list has nothing after the label (it starts below).
                 cur = (String(raw[raw.index(raw.startIndex, offsetBy: 3)..<close.lowerBound]), String(raw[close.upperBound..<colon.lowerBound]),
                        String(raw[colon.upperBound...]).trimmingCharacters(in: .whitespaces))
-            } else if cur != nil, !raw.hasPrefix("> **") {
+            } else if cur != nil, !raw.hasPrefix("> **"), !Self.isBlockID(raw) {
                 extra.append(raw)
             }
         }
@@ -500,6 +505,61 @@ struct HistoryDetail: View {
     static func blocks(_ s: String) -> [DisplayBlock] {
         let md = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return md.isEmpty ? [] : [DisplayBlock(kind: "markdown", body: md)]
+    }
+
+    /// v0.13: the ^t0240 lines the Recap adds after transcript lines, so Obsidian links reach them.
+    static func isBlockID(_ raw: String) -> Bool {
+        raw.trimmingCharacters(in: .whitespaces).range(of: #"^\^t\d+[a-z]?$"#, options: .regularExpression) != nil
+    }
+
+    /// The parts of the note History shows above the transcript: the saved topic map, the Recap, or (older notes)
+    /// the Key points section.
+    struct NoteParts {
+        var map: String?
+        var talked = ""
+        var open = ""
+        var recap: String?
+        var keyPoints: String?
+        var hasStructure: Bool { map != nil || recap != nil || keyPoints != nil }
+    }
+
+    static func between(_ text: String, _ a: String, _ b: String) -> String? {
+        guard let r1 = text.range(of: a), let r2 = text.range(of: b, range: r1.upperBound..<text.endIndex) else { return nil }
+        return String(text[r1.upperBound..<r2.lowerBound])
+    }
+
+    static func parts(_ text: String) -> NoteParts {
+        var p = NoteParts()
+        if let sec = between(text, "%% topic-map start %%", "%% topic-map end %%") {
+            if let src = between(sec, "```mermaid\n", "\n```") { p.map = src }
+            for l in sec.components(separatedBy: "\n") {
+                if l.hasPrefix("**Talked about:** ") { p.talked = String(l.dropFirst(18)) }
+                if l.hasPrefix("**Still to explore:** ") { p.open = String(l.dropFirst(22)) }
+            }
+        }
+        if var r = between(text, "%% recap start %%", "%% recap end %%") {
+            r = r.replacingOccurrences(of: "## Recap", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !r.isEmpty { p.recap = r }
+        }
+        if p.recap == nil, let r = text.range(of: "\n## Key points\n") {
+            var k = String(text[r.upperBound...])
+            if let e = k.range(of: "\n## ") { k = String(k[..<e.lowerBound]) }
+            if let e = k.range(of: "\n%% ") { k = String(k[..<e.lowerBound]) }
+            k = k.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !k.isEmpty { p.keyPoints = k }
+        }
+        return p
+    }
+
+    /// The Recap for the shared renderer: Obsidian block links ([[#^t0240|02:40]]) and heading times become
+    /// juno: links that jump to the transcript line.
+    static func recapForApp(_ md: String) -> String {
+        var s = md.replacingOccurrences(of: #"\[\[#\^t\d+[a-z]?\|(\d+:\d\d)\]\]"#, with: "[$1](juno:$1)", options: .regularExpression)
+        s = s.components(separatedBy: "\n").map { l in
+            guard l.hasPrefix("#") else { return l }
+            return l.replacingOccurrences(of: #"\((\d+:\d\d)\)\s*$"#, with: "· [$1](juno:$1)", options: .regularExpression)
+        }.joined(separator: "\n")
+        return s
     }
 
     private var sections: (thinking: [String], sources: [(String, URL)]) {
@@ -519,6 +579,11 @@ struct HistoryDetail: View {
 
     var body: some View {
         let (thinking, sources) = sections
+        let noteText = (try? String(contentsOf: entry.note.url, encoding: .utf8)) ?? ""
+        let parts = Self.parts(noteText)
+        let all = lines
+        let shown = parts.hasStructure ? (tab ?? .note) : .transcript
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top) {
@@ -543,8 +608,18 @@ struct HistoryDetail: View {
                     Text(entry.note.summary).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                         .panelBackground(in: RoundedRectangle(cornerRadius: 10))
                 }
+                if parts.hasStructure {
+                    Picker("", selection: Binding(get: { shown }, set: { tab = $0 })) {
+                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .accessibilityLabel("Show the note or the transcript")
+                }
+                if shown == .note {
+                    noteView(parts, lineCount: all.count) { t in jump(to: t, in: all, proxy: proxy) }
+                } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(lines) { l in
+                    ForEach(all) { l in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(l.time).font(.caption.monospacedDigit()).foregroundStyle(.tertiary).frame(width: 40, alignment: .leading)
@@ -554,7 +629,11 @@ struct HistoryDetail: View {
                             }
                             ForEach(l.blocks) { DisplayBlockView(block: $0).padding(.leading, 96) }
                         }
+                        .padding(4)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(flash == l.id ? 0.14 : 0)))
+                        .id(l.id)
                     }
+                }
                 }
                 if !sources.isEmpty {
                     GroupBox("Sources") {
@@ -576,11 +655,68 @@ struct HistoryDetail: View {
             }
             .padding(20)
         }
+        }
+        .onChange(of: entry) { _, _ in tab = nil; flash = nil }
         .confirmationDialog("Move this conversation to the vault's trash?", isPresented: $confirmDelete) {
             Button("Move to Trash", role: .destructive) {
                 do { try store.trash(entry); onDeleted() } catch { self.error = error.localizedDescription }
             }
         } message: { Text("It moves to the .trash folder in your Obsidian vault (Obsidian can restore it). Nothing is deleted for good.") }
+    }
+
+    /// v0.13 (owner's pick B): the saved topic map, then the Recap Juno wrote after the talk; older notes show
+    /// their map and Key points. Every time jumps to its line in the transcript.
+    @ViewBuilder
+    private func noteView(_ p: NoteParts, lineCount: Int, jump: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let map = p.map {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("Topic map").font(.callout.weight(.semibold))
+                        Spacer()
+                        Text("\(Self.count(p.talked)) talked · \(Self.count(p.open)) open").font(.caption).foregroundStyle(.secondary)
+                    }
+                    MermaidBlock(source: map)
+                    if !p.open.isEmpty {
+                        Text("Still to explore: \(p.open)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+                .padding(10)
+                .panelBackground(in: RoundedRectangle(cornerRadius: 10))
+            }
+            if let r = p.recap {
+                ReplyView(markdown: Self.recapForApp(r), onLink: jump)
+            } else if let k = p.keyPoints {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Key points").font(.callout.weight(.semibold))
+                    ReplyView(markdown: k)
+                }
+            } else {
+                Text("No recap was written for this conversation. The transcript has every line.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Divider()
+            Button { tab = .transcript } label: {
+                Label("Full transcript · \(lineCount) lines", systemImage: "text.alignleft")
+            }
+            .buttonStyle(.borderless).foregroundStyle(.secondary)
+        }
+    }
+
+    static func count(_ list: String) -> Int {
+        let l = list.trimmingCharacters(in: .whitespaces)
+        if l.isEmpty || l == "nothing yet" || l == "nothing open" { return 0 }
+        return l.components(separatedBy: ", ").count
+    }
+
+    private func jump(to time: String, in all: [Line], proxy: ScrollViewProxy) {
+        guard let l = all.first(where: { $0.time == time }) else { tab = .transcript; return }
+        tab = .transcript
+        flash = l.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            withAnimation { proxy.scrollTo(l.id, anchor: .top) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if flash == l.id { withAnimation { flash = nil } } }
     }
 
     private var actions: some View {
