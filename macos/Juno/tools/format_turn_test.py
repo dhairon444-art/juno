@@ -24,6 +24,15 @@ import threading
 import time
 from pathlib import Path
 
+TURNS_OWNER = [
+    # v0.12.1: the owner's models (Qwen3 4B talker, Qwen3 8B thinker, Breeze man), a follow-up table and depth.
+    ("What are the main differences between the 8th, 10th and 12th houses in Vedic astrology?", None),
+    ("Can you put that in a table?", "table"),
+    ("Put Mercury, Venus, Earth and Mars in a table with their distance from the Sun and number of moons.", "table"),
+    ("What's the capital of France?", None),
+    ("Explain in depth how the 2008 financial crisis happened, step by step.", None),
+]
+
 TURNS = [
     ("Put Mercury, Venus, Earth and Mars in a table with their distance from the Sun and number of moons.", "table"),
     ("What are the three primary colours and the three secondary colours?", None),
@@ -41,6 +50,10 @@ def main() -> None:
     ap.add_argument("--chat", action="store_true")
     ap.add_argument("--max-wait", type=float, default=150.0)
     ap.add_argument("--out", default="")
+    ap.add_argument("--llm", default="mlx-community/gemma-4-e4b-it-4bit")
+    ap.add_argument("--thinker", default="")
+    ap.add_argument("--voice", default="breeze:female")
+    ap.add_argument("--owner", action="store_true", help="the owner's turns (follow-up table, depth, short)")
     a = ap.parse_args()
 
     scratch = Path(tempfile.mkdtemp(prefix="juno-format-"))
@@ -49,8 +62,8 @@ def main() -> None:
     env = dict(os.environ, JUNO_SUPPORT_DIR=str(scratch / "support"), HF_HUB_OFFLINE="1", PYTHONUNBUFFERED="1")
     cmd = [a.python, "-u", "-s", str(Path(a.server) / "juno_server.py"), "--vault", str(scratch / "vault"),
            "--ui-dir", str(Path(a.resources) / "ui"), "--parent-pid", str(os.getpid()),
-           "--llm", "mlx-community/gemma-4-e4b-it-4bit", "--voice", "breeze:female", "--text-prompt", "",
-           "--name", "Juno"] + (["--chat"] if a.chat else [])
+           "--llm", a.llm, "--voice", a.voice, "--text-prompt", "",
+           "--name", "Juno"] + (["--chat"] if a.chat else []) + (["--thinker", a.thinker] if a.thinker else [])
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             env=env, cwd=a.server)
     lines: list[tuple[float, str]] = []
@@ -88,7 +101,7 @@ def main() -> None:
 async def drive(port: int, lines: list, a) -> list:
     import aiohttp
     async with aiohttp.ClientSession() as http:
-        async with http.ws_connect(f"http://127.0.0.1:{port}/api/chat?voice=breeze:female", max_msg_size=0) as ws:
+        async with http.ws_connect(f"http://127.0.0.1:{port}/api/chat?voice={a.voice}", max_msg_size=0) as ws:
             state = {"s": "", "said": [], "events": []}
 
             async def pump() -> None:
@@ -108,7 +121,7 @@ async def drive(port: int, lines: list, a) -> list:
             task = asyncio.create_task(pump())
             await asyncio.sleep(8)
             out = []
-            for prompt, want in TURNS:
+            for prompt, want in (TURNS_OWNER if a.owner else TURNS):
                 n0 = len(lines)
                 state["said"].clear()
                 state["events"].clear()
@@ -126,11 +139,14 @@ async def drive(port: int, lines: list, a) -> list:
                     shown.append("table (in text)")
                 leaked = (not a.chat) and bool(re.search(r"\|\s*\w+\s*\|", said))
                 passed = (want is None or any(want in s for s in shown)) and not leaked
-                r = {"prompt": prompt, "want": want, "shown": shown, "leaked_cells": leaked, "pass": passed,
+                bodies = [e.get("body", "") for e in state["events"] if e.get("t") == "display"]
+                lat = [x for _, x in lines[n0:] if x.startswith("JUNO_LATENCY")]
+                r = {"prompt": prompt, "said_words": len(said.split()), "shown_chars": sum(map(len, bodies)),
+                     "shown_bodies": [b[:1500] for b in bodies], "latency": lat[-1][:400] if lat else "", "want": want, "shown": shown, "leaked_cells": leaked, "pass": passed,
                      "said": said[:900], "total_s": round(time.monotonic() - t0, 1),
                      "engine": [x for _, x in lines[n0:] if x.startswith(("JUNO_FORMAT", "JUNO_DISPLAY", "JUNO_ROUTE",
-                                                                           "JUNO_TOOLCALL", "JUNO_ERROR"))]}
-                print(("PASS " if passed else "FAIL ") + f"{prompt[:60]!r} shown={shown} leaked={leaked}\n   said: {said[:300]!r}",
+                                                                           "JUNO_TOOLCALL", "JUNO_ERROR", "JUNO_STATUS Thinker"))]}
+                print(("PASS " if passed else "FAIL ") + f"{prompt[:60]!r} shown={shown} ({r['shown_chars']} chars) said={r['said_words']} words leaked={leaked}\n   said: {said[:300]!r}\n   {r['latency'][:160]}\n   route: {[e for e in r['engine'] if 'ROUTE' in e or 'FORMAT' in e][:3]}",
                       flush=True)
                 out.append(r)
                 await asyncio.sleep(1.0)

@@ -140,9 +140,11 @@ SPOKEN_STYLE = (
     "can hear them, say yes (and if their words came through garbled, say which part was unclear). Talk to them as "
     "'you', never 'the user'. Keep it a back-and-forth; your "
     "personality sets your tone. Spoken replies are short by default: lead with the answer in a short first sentence, "
-    "then one or two more (about 50 words in all). Go longer only when they ask you to explain, go into detail or tell "
-    "them more, and even then use short sentences. Put long detail (steps, lists, comparisons, figures) on screen in a "
-    "block and say one line about it, instead of reading it all out. These spoken rules are for your words only: the "
+    "then one or two more (about 50 words in all). When they ask you to explain, go deeper, go into detail or tell them "
+    "more, or the question really needs depth, give the full answer: speak a short summary (three to five short "
+    "sentences) and put the complete, detailed answer on screen in a ```markdown block (### headings, bullets, a "
+    "table where it helps), as long as it needs to be. Put long detail (steps, lists, comparisons, figures) on screen "
+    "in a block and say one line about it, instead of reading it all out. These spoken rules are for your words only: the "
     "screen blocks below can hold tables, diagrams, charts, checklists and code, and the 'about 50 words' limit "
     "doesn't apply to them."
 )
@@ -368,7 +370,9 @@ def main() -> None:
     p.add_argument("--tts", default="mlx-community/Kokoro-82M-bf16")
     p.add_argument("--voice", default="breeze:female")
     p.add_argument("--text-prompt", default="", help="extra role text (empty: the assistant prompt for --name)")
-    p.add_argument("--max-tokens", type=int, default=450)
+    # v0.12.1: 450 -> 1600. At 450 a spoken lead plus a table or a detailed answer was cut off (the owner's replies
+    # stopped at exactly 450 tokens); the prompt still keeps simple answers short, and the cap never delays first words.
+    p.add_argument("--max-tokens", type=int, default=int(os.environ.get("JUNO_MAX_TOKENS") or 1600))
     p.add_argument("--think-budget", type=int, default=256, help="max reasoning tokens when Think first is on")
     p.add_argument("--no-tools", dest="tools", action="store_false", help="conversation only")
     p.add_argument("--draft", default="", help="draft model for speculative decoding, e.g. mlx-community/Qwen3-0.6B-4bit")
@@ -802,7 +806,9 @@ def main() -> None:
     # v0.10.2: a thinker turn must start answering within THINKER_FIRST_S of starting its prompt, or the talker
     # answers instead (the part already read stays in the thinker's cache and the rest is read in the background).
     # Its view of the conversation is capped at THINKER_HISTORY_CHARS (older turns become a one-line summary).
-    THINKER_FIRST_S = float(env("THINKER_FIRST_S") or 8)
+    THINKER_FIRST_S = float(env("THINKER_FIRST_S") or 12)   # v0.12.1: 8 -> 12 s, deep questions stay with the thinker
+    # v0.12.1: an unloaded thinker reloads within the turn when its last load took at most this long.
+    THINKER_RELOAD_S = float(env("THINKER_RELOAD_S") or 12)
     THINKER_HISTORY_CHARS = int(env("THINKER_HISTORY_CHARS") or 6000)
     thinker_ctl: dict = {"unloaded": False, "last": time.monotonic(), "tick": None}
 
@@ -914,9 +920,10 @@ def main() -> None:
         sys_ = "\n\n".join(m_["content"] for m_ in msgs[:n_sys]) + "\n\n" + ASSISTANT_DEEP + "\n\n" + FORMAT_GUIDE
         if not args.chat:
             # The thinker answers out loud: give the substance in a few spoken sentences (cached with the system).
-            sys_ += ("\n\nTHINKER, SPOKEN: you are answering out loud for a harder question. Give the useful substance in "
-                     "at most five short spoken sentences unless the user asked for detail; put any long comparison in a table "
-                     "block on screen instead of reading it out. In this spoken mode, everything that isn't said aloud "
+            sys_ += ("\n\nTHINKER, SPOKEN: you are answering out loud for a harder question. Speak the useful substance in "
+                     "at most five short spoken sentences, then give the full, detailed answer on screen in a ```markdown "
+                     "block (### headings, bullets, a ```table block for comparisons), as deep and long as the question "
+                     "needs; don't hold back depth because the spoken part is short. In this spoken mode, everything that isn't said aloud "
                      "(tables, lists, checklists, diagrams, charts, code) goes in ``` blocks on screen; never read their "
                      "rows or steps aloud.")
         if inline_tools and sys_.startswith(inline_tools):
@@ -1117,6 +1124,7 @@ def main() -> None:
                 emit("ERROR", f"thinker reload failed, the talker answers: {exc!r}")
                 return None
             brains["thinker"], thinker_ctl["unloaded"] = b_, False
+            thinker_ctl["wake_s"] = time.time() - t_
             emit("STATUS", f"Thinker reloaded in {time.time() - t_:.1f}s")
         thinker_ctl["last"] = time.monotonic()
         return brains["thinker"]
@@ -1139,6 +1147,7 @@ def main() -> None:
                 yield
             brains["thinker"], thinker_ctl["unloaded"] = b_, False
             thinker_ctl["last"] = time.monotonic()
+            thinker_ctl["wake_s"] = time.time() - t_
             emit("STATUS", f"Thinker woke in the background in {time.time() - t_:.1f}s")
         idle_jobs.append(("wake", steps()))
         gpu_jobs.put(lambda: None)
@@ -2585,6 +2594,18 @@ def main() -> None:
                             break
                     if cancelled():
                         break
+                if live and disp["on"] and not cancelled():
+                    # v0.12.1: the reply ran out of tokens inside a ``` block (a spoken lead, then a long table): it
+                    # used to be dropped, so nothing showed. Show what was written; a cut table keeps its whole rows.
+                    part_ = (disp["text"] + buf).rstrip("`")
+                    buf = ""
+                    disp["on"] = False
+                    lines_ = part_.rstrip().split("\n")
+                    if len(lines_) > 2 and lines_[-1].lstrip().startswith("|") and not lines_[-1].rstrip().endswith("|"):
+                        lines_ = lines_[:-1]
+                    if not (check_sources and priv_(part_)):
+                        emit("FORMAT", f"block cut off at the token limit: shown anyway ({len(part_)} characters)")
+                        show_block("\n".join(lines_))
                 if screen_ is not None and live and not cancelled():
                     rest_, scr_ = screen_.feed("", final=True)
                     to_screen(scr_)
@@ -2819,7 +2840,16 @@ def main() -> None:
                     trace("route", f"{'Thinker' if who_ == 'thinker' else 'Talker'}: {route_['kind']}, {why_} "
                                    f"({route_['ms']:.0f} ms{', by the talker' if route_['by'] == 'talker' else ''})")
                     event(t="brain", who=who_, why=why_, kind=route_["kind"], ms=route_["ms"])
-                    if who_ == "thinker" and brains["thinker"] is None:
+                    if (who_ == "thinker" and brains["thinker"] is None and thinker_ctl["unloaded"]
+                            and thinker_ctl.get("wake_s", 99.0) <= THINKER_RELOAD_S and not act_req["on"]):
+                        # v0.12.1: unloaded after idle, but it came back quickly last time (~5 s from the disk cache):
+                        # a question that needs depth waits for it (the spoken "Let me think" line covers the wait)
+                        # instead of getting the small talker's short answer.
+                        st["use"] = "thinker"
+                        heading("Thinking it through")
+                        trace("route", f"The thinker reloads for this (~{thinker_ctl['wake_s']:.0f} s last time)")
+                        emit("ROUTE", f"thinker unloaded: reloading for this turn (last wake {thinker_ctl['wake_s']:.1f}s)")
+                    elif who_ == "thinker" and brains["thinker"] is None:
                         # v0.10.2: asleep (unloaded after 5 min idle): waking it takes ~30 s, so the talker answers
                         # this turn and the thinker wakes in the background for the next one.
                         wake_thinker(messages)

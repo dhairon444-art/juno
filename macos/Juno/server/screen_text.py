@@ -140,7 +140,8 @@ _W = r"(\w+ ){0,2}"   # up to two words between: "a quick comparison table"
 _FORMATS = [
     ("table", rf"\b(tabular|tabulate|spreadsheet|side[- ]by[- ]side)\b|\b(in|into|as) (a |the |one )?{_W}tables?\b|"
               rf"\b(make|give|show|draw|create|build|do|put|want|need) (me |us |it |them |this |that )?(in )?(a |the )?{_W}tables?\b|"
-              r"\btable (format|form|view|layout)\b"),
+              r"\btable (format|form|view|layout)\b|"
+              r"^\W*(a |as a |in a )?tables?( (it|that|this|them))?( please)?\W*$|\btable (it|that|this|them)\b"),
     ("diagram", rf"\b(mermaid|mermic|diagrams?|flow ?charts?|mind ?maps?|gantt|sequence diagram|org chart)\b|"
                 rf"\b(a|as|in|into|draw|make|show) (a |the |me a )?{_W}timeline\b"),
     ("chart", rf"\b(bar|pie|line|column) (chart|graph)s?\b|\b(a|as|in|into|on) (a |the )?{_W}(chart|graph)\b|"
@@ -159,6 +160,8 @@ def wants_format(text: str) -> str | None:
     """The format the user asked for in this turn, or None. Words alone ('the table is wobbly') aren't a request:
     a verb or preposition of asking must come with them."""
     t = text or ""
+    if re.fullmatch(r"\W*(a |as a |in a )?tables?( (it|that|this|them))?( please)?\W*", t, re.I):
+        return "table"   # v0.12.1: "Table please." / "Table it."
     if not _ASKING.search(t) or re.search(r"\b(book|reserve|reservation|restaurant)\b", t, re.I):
         return None
     for kind, pat in _FORMATS:

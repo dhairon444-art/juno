@@ -787,7 +787,6 @@ struct TranscriptTurn: View {
     let turn: Turn
     var streaming = false
     @EnvironmentObject var web: WebController
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
         if turn.speaker == .you {
             VStack(alignment: .leading, spacing: 6) {
@@ -808,14 +807,9 @@ struct TranscriptTurn: View {
                 if let lens = turn.lens { Text("\(lens) lens").font(.system(size: 10.5)).foregroundStyle(Mono.muted) }
                 // The same Markdown renderer as Chat (tables, lists, code, diagrams), so replies look alike in both.
                 if !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !turn.blocks.isEmpty {
-                    if scheme == .dark {
-                        ReplyView(markdown: ReplyView.document(turn.text, turn.blocks), final: !streaming)
-                    } else {
-                        // The reply renderer is dark-only for now: in light mode, plain text with inline Markdown.
-                        Text((try? AttributedString(markdown: ReplyView.document(turn.text, turn.blocks),
-                                                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(turn.text))
-                            .font(.system(size: 13.5)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    }
+                    // v0.12.1: the renderer follows light and dark (reply.html, 0.11.1), so tables, lists and
+                    // diagrams render in both; light mode used to show a table as raw "| a | b |" text.
+                    ReplyView(markdown: ReplyView.document(turn.text, turn.blocks), final: !streaming)
                 }
                 if turn.interrupted { Text("Interrupted").font(.system(size: 10.5)).foregroundStyle(Mono.faint) }
                 if web.doItText != nil, turn.id == web.turns.last?.id {
