@@ -246,6 +246,23 @@ def write_index(vault: Path) -> None:
     os.replace(tmp, vault / f"{INDEX_NAME}.md")
 
 
+def transcript_span(lines):
+    start = next((i for i, line in enumerate(lines)
+                  if re.match(r"^\*\*\[\d+:\d\d\] ", line)), None)
+    end = len(lines)
+    fenced = False
+    if start is not None:
+        for i in range(start, len(lines)):
+            line = lines[i]
+            if line.lstrip().startswith("```"):
+                fenced = not fenced
+            if not fenced and (line in {"## Tool calls", "## Choices", "## Choices and quiz", "## Screen",
+                                        "## Sources and web activity", "> [!abstract]- Thinking"}
+                               or line.startswith(("## Research: ", "## Deep research: "))):
+                end = i
+                break
+    return start, end
+
 class SessionRecorder:
     """Collects both sides of a conversation and keeps a Markdown note up to date.
 
@@ -272,7 +289,8 @@ class SessionRecorder:
         self.choices: list[tuple] = []   # (question, options, chosen, correct or None)
         self.watched: list[tuple] = []   # (app, window) seen by Live Screen; only these names are kept
         self.research: list[dict] = []   # research briefs (question, sources with quotes)
-        self.thinking: list[tuple] = []  # (time, kind, text), only when Show thinking is on
+        self.thinking: list[tuple] = []  # (time, kind, text): the whole thinking trace, folded in the note
+        self.topic_map = None            # v0.12: the talk's topic map (topic_map.TopicMap), saved above the transcript
         self.last_mono: dict[str, float] = {}
         self.lock = threading.Lock()
         self.finished = False
@@ -298,10 +316,19 @@ class SessionRecorder:
         self.path = note
         self.resumed_at = datetime.now()
         msgs = []
-        for line in self.prior.splitlines():
-            m = re.match(r"^\*\*\[\d+:\d\d\] ([^:]+):\*\* (.*)$", line)
+        lines = self.prior.splitlines()
+        start, end = transcript_span(lines)
+        fenced = False
+        for line in lines[start:end] if start is not None else []:
+            m = None if fenced else re.match(r"^\*\*\[\d+:\d\d\] ([^:]+):\*\*(?: (.*))?$", line)
             if m:
-                msgs.append({"role": "user" if m.group(1) == "You" else "assistant", "content": m.group(2)})
+                msgs.append({"role": "user" if m.group(1) == "You" else "assistant", "content": m.group(2) or ""})
+            elif msgs and not line.startswith("*Continued "):
+                msgs[-1]["content"] += "\n" + line
+            if line.lstrip().startswith("```"):
+                fenced = not fenced
+        for msg in msgs:
+            msg["content"] = msg["content"].strip()
         return msgs
 
     def add_text(self, piece: str, speaker: str | None = None, new_line: bool = False) -> None:
@@ -380,6 +407,7 @@ class SessionRecorder:
             "",
             "> " + self.persona.replace("\n", "\n> "),
             "",
+            *self._topic_lines(),
             "## Transcript",
             "",
             *note,
@@ -388,7 +416,11 @@ class SessionRecorder:
         if segs:
             for offset, speaker, text in segs:
                 mm, ss = divmod(int(offset), 60)
-                body.append(f"**[{mm:02d}:{ss:02d}] {speaker}:** {text}")
+                if "\n" in text and re.match(r"([|#>]|[-*] |\d+[.)] |```)", text):
+                    # v0.11.1: a reply that opens with a table, heading or list starts below the label, so it renders.
+                    body.append(f"**[{mm:02d}:{ss:02d}] {speaker}:**\n\n{text}")
+                else:
+                    body.append(f"**[{mm:02d}:{ss:02d}] {speaker}:** {text}")
                 body.append("")
         else:
             body.append("_Nothing was said in this session._")
@@ -445,16 +477,31 @@ class SessionRecorder:
             body.append("")
         return "\n".join(fm + body)
 
+    def _topic_lines(self) -> list[str]:
+        try:
+            sec = self.topic_map.note_section() if self.topic_map is not None else ""
+        except Exception:
+            sec = ""
+        return sec.splitlines() if sec else []
+
     def save(self, final: bool = False) -> None:
         text = self.render(final)
         if self.prior is not None:
-            new = [l for l in text.splitlines() if re.match(r"^\*\*\[\d+:\d\d\] ", l)]
+
+            rendered = text.splitlines()
+            start, end = transcript_span(rendered)
+            new = rendered[start:end] if start is not None else []
             if not new:
                 return   # nothing new yet: leave the note exactly as it was
             lines = self.prior.splitlines()
-            last = max((i for i, l in enumerate(lines) if re.match(r"^\*\*\[\d+:\d\d\] ", l)), default=len(lines) - 1)
+            _, insert = transcript_span(lines)
             marker = f"*Continued {self.resumed_at:%a %d %b %Y, %H:%M}*"
-            text = "\n".join(lines[:last + 1] + ["", marker, ""] + [l + "\n" for l in new] + lines[last + 1:]) + "\n"
+            text = "\n".join(lines[:insert] + ["", marker, ""] + new + [""] + lines[insert:]) + "\n"
+            # v0.12: the continued talk's topic map replaces the old one (the only part of the note rewritten).
+            topic_ = "\n".join(self._topic_lines())
+            if topic_:
+                from topic_map import replace_note_section
+                text = replace_note_section(text, topic_ + "\n")
         tmp = self.path.with_name("." + self.path.name + ".tmp")
         tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, self.path)

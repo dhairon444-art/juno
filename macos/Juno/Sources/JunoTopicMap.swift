@@ -1,0 +1,284 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+// v0.12 Topic map (owner's pick B, 11 Dec 2026): the talk as a live Mermaid map with a topic list under it.
+// The engine sends the whole map after each spoken reply (event t=topicmap): a Mermaid source per style and
+// the outline. Picking a style here only switches which source is drawn (no model time) and tells the engine,
+// so the session note saves the same style. A dotted (suggested) topic, clicked in the map or the list, is
+// sent as your next turn.
+
+struct TopicRow: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let depth: Int
+    let status: String   // cov, cur (talked about in the last turn) or sug (worth exploring next)
+    let turn: Int
+}
+
+@MainActor
+final class TopicMapStore: ObservableObject {
+    static let shared = TopicMapStore()
+
+    struct Style: Identifiable { let id: String; let name: String; let symbol: String; let what: String }
+    static let styles: [Style] = [
+        Style(id: "explore", name: "Explore", symbol: "circle.hexagongrid", what: "A mind map of the subject"),
+        Style(id: "trail", name: "Trail", symbol: "point.topleft.down.to.point.bottomright.curvepath", what: "Topics in the order you raised them"),
+        Style(id: "decide", name: "Decide", symbol: "arrow.triangle.branch", what: "Questions, choices and what follows"),
+        Style(id: "plan", name: "Plan", symbol: "calendar.day.timeline.left", what: "Phases and times in order"),
+        Style(id: "compare", name: "Compare", symbol: "tablecells", what: "Options side by side, as a table"),
+    ]
+    static let emptyText: [String: String] = [
+        "plan": "Plan fills in when the talk has times or phases, like weeks or \"before you go\".",
+        "compare": "Compare fills in once two options are weighed, like Tokyo or Kyoto.",
+    ]
+
+    @Published private(set) var turn = 0
+    @Published private(set) var auto = "explore"
+    @Published private(set) var pinned: String?
+    @Published private(set) var reason = ""
+    @Published private(set) var maps: [String: String] = [:]
+    @Published private(set) var rows: [TopicRow] = []
+    @Published private(set) var lastMs = 0
+
+    var style: String { pinned ?? auto }
+    var isEmpty: Bool { rows.isEmpty }
+    var covered: Int { rows.filter { $0.status != "sug" }.count }
+    var open: Int { rows.filter { $0.status == "sug" }.count }
+
+    func apply(_ e: [String: Any]) {
+        if (e["reset"] as? Bool) == true {
+            turn = 0; auto = "explore"; pinned = nil; reason = ""; maps = [:]; rows = []
+            return
+        }
+        turn = e["turn"] as? Int ?? turn
+        auto = e["auto"] as? String ?? auto
+        pinned = e["pinned"] as? String
+        reason = e["reason"] as? String ?? ""
+        lastMs = e["ms"] as? Int ?? 0
+        maps = ((e["maps"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? String }
+        rows = ((e["outline"] as? [[String: Any]]) ?? []).map { d in
+            TopicRow(id: d["id"] as? String ?? UUID().uuidString, label: d["label"] as? String ?? "",
+                     depth: d["depth"] as? Int ?? 0, status: d["status"] as? String ?? "sug", turn: d["turn"] as? Int ?? 0)
+        }
+    }
+
+    /// nil = Auto. Applied here at once; the engine pins it for the talk and the note.
+    func pick(_ id: String?, web: WebController) {
+        pinned = id
+        if id != nil { reason = "Pinned to \(Self.styles.first { $0.id == id }?.name ?? "") for this talk" }
+        web.sendToEngine(["type": "topic_style", "style": id ?? "auto"])
+    }
+
+    /// A suggested topic becomes your next turn.
+    func goInto(_ label: String, web: WebController) {
+        let t = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        web.sayOrStart("Tell me about \(t.prefix(1).lowercased() + t.dropFirst()).")
+    }
+
+    /// The engine only updates the map while this panel is on screen and open (it costs GPU time after replies).
+    /// Set by the panel itself, so a hidden right column or a folded panel counts as off.
+    nonisolated static var panelShowing: Bool { UserDefaults.standard.bool(forKey: "junoTopicMapOnScreen") }
+    nonisolated static func setOnScreen(_ on: Bool) { UserDefaults.standard.set(on, forKey: "junoTopicMapOnScreen") }
+
+    /// Screenshots and UI checks (-JunoDemo topics): a map the engine wrote, from -JunoDemoTopics <file.json>.
+    func loadDemo() {
+        guard let p = UserDefaults.standard.string(forKey: "JunoDemoTopics"),
+              let d = try? Data(contentsOf: URL(fileURLWithPath: p)),
+              let e = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
+        apply(e)
+        if let s = UserDefaults.standard.string(forKey: "JunoDemoTopicStyle"), Self.styles.contains(where: { $0.id == s }) {
+            pinned = s; reason = "Pinned to \(Self.styles.first { $0.id == s }!.name) for this talk"
+        }
+    }
+}
+
+// MARK: - The panel
+
+struct TopicMapPanel: View {
+    @EnvironmentObject var web: WebController
+    @ObservedObject private var store = TopicMapStore.shared
+    @AppStorage("junoTopicListHeight") private var listHeight: Double = 150
+    let height: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(store.isEmpty ? "No topics yet" : "\(store.covered) talked · \(store.open) open")
+                    .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted).lineLimit(1)
+                    .help("\(store.covered) topics talked about, \(store.open) worth exploring next")
+                Spacer(minLength: 4)
+                styleMenu
+            }
+            .padding(.bottom, 3)
+            if !store.reason.isEmpty {
+                Text(store.reason).font(.system(size: 10.5)).foregroundStyle(Mono.faint).lineLimit(1)
+                    .padding(.bottom, 4)
+            }
+            TopicMapWebView(source: store.maps[store.style],
+                            empty: store.isEmpty ? nil : TopicMapStore.emptyText[store.style]) { label in
+                store.goInto(label, web: web)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Mono.surface))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Topic map diagram")
+            PaneDivider(direction: .rows, sign: -1, current: { listHeight },
+                        update: { listHeight = min(max($0, 44), max(60, height - 120)) },
+                        onDoubleClick: { listHeight = 150 })
+                .padding(.vertical, 3)
+            outline.frame(height: min(listHeight, max(44, height - 120)))
+        }
+        .frame(height: height)
+        .onAppear { TopicMapStore.setOnScreen(true); syncEngine() }
+        .onDisappear { TopicMapStore.setOnScreen(false); web.sendToEngine(["type": "topics", "on": false]) }
+        .onChange(of: web.live) { _, _ in syncEngine() }
+    }
+
+    private func syncEngine() { web.sendToEngine(["type": "topics", "on": TopicMapStore.panelShowing]) }
+
+    private var styleMenu: some View {
+        let current = TopicMapStore.styles.first { $0.id == store.style }
+        return Menu {
+            Button { store.pick(nil, web: web) } label: {
+                Label("Auto: Juno picks as the talk changes", systemImage: store.pinned == nil ? "checkmark" : "sparkles")
+            }
+            Divider()
+            ForEach(TopicMapStore.styles) { s in
+                Button { store.pick(s.id, web: web) } label: {
+                    Label("\(s.name): \(s.what)", systemImage: store.pinned == s.id ? "checkmark" : s.symbol)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text((store.pinned == nil ? "Auto · " : "") + (current?.name ?? "Explore"))
+                    .font(.system(size: 11))
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(Mono.text)
+            .padding(.horizontal, 7).frame(height: 21)
+            .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Mono.line))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("How the map is drawn. Auto picks from the talk; picking one keeps it for this talk.")
+        .accessibilityLabel("Map style: \(current?.name ?? "")\(store.pinned == nil ? ", automatic" : "")")
+    }
+
+    private var outline: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(store.rows) { r in TopicOutlineRow(row: r) { store.goInto(r.label, web: web) } }
+                if store.isEmpty {
+                    Text("Topics you talk about are listed here, with the ones worth exploring next.")
+                        .font(.system(size: 11)).foregroundStyle(Mono.faint).padding(.vertical, 6)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+struct TopicOutlineRow: View {
+    let row: TopicRow
+    let go: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let open = row.status == "sug"
+        HStack(spacing: 7) {
+            ZStack {
+                if open {
+                    Circle().strokeBorder(Mono.muted, style: StrokeStyle(lineWidth: 1, dash: [1.5, 1.5]))
+                } else {
+                    Circle().fill(Mono.text)
+                    if row.status == "cur" { Circle().strokeBorder(Mono.text, lineWidth: 1).padding(-2.5) }
+                }
+            }
+            .frame(width: 6, height: 6).frame(width: 11)
+            Text(row.label).font(.system(size: 11.5, weight: row.status == "cur" ? .semibold : .regular))
+                .foregroundStyle(open && !hover ? Mono.muted : Mono.text).lineLimit(1)
+            Spacer(minLength: 4)
+            if open {
+                Text("Go into").font(.system(size: 10)).foregroundStyle(Mono.faint).opacity(hover ? 1 : 0)
+            } else {
+                Text("turn \(row.turn)").font(.system(size: 10).monospacedDigit()).foregroundStyle(Mono.faint)
+            }
+        }
+        .padding(.leading, 4 + CGFloat(min(row.depth, 6)) * 12).padding(.trailing, 4).frame(height: 21)
+        .background(RoundedRectangle(cornerRadius: 5).fill(open && hover ? Mono.hover : .clear))
+        .contentShape(Rectangle())
+        .onHover { hover = open && $0 }
+        .onTapGesture { if open { go() } }
+        .help(open ? "Ask Juno about this next" : "Talked about in turn \(row.turn)")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(open ? "\(row.label), to explore" : "\(row.label), talked about")
+        .accessibilityAddTraits(open ? .isButton : [])
+        .accessibilityAction { if open { go() } }
+    }
+}
+
+// MARK: - The diagram (one web view for the panel's life; new maps are drawn in place)
+
+struct TopicMapWebView: NSViewRepresentable {
+    let source: String?
+    let empty: String?
+    let pick: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(pick: pick) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.add(context.coordinator, name: "topics")
+        let v = WKWebView(frame: .zero, configuration: cfg)
+        v.setValue(false, forKey: "drawsBackground")
+        v.allowsMagnification = true   // pinch to zoom a big map
+        v.navigationDelegate = context.coordinator
+        context.coordinator.view = v
+        if let page = Bundle.main.url(forResource: "topicmap", withExtension: "html", subdirectory: "ui/vendor") {
+            v.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())   // local only
+        }
+        return v
+    }
+
+    func updateNSView(_ v: WKWebView, context: Context) {
+        context.coordinator.pick = pick
+        context.coordinator.show(source: source, empty: empty)
+    }
+
+    static func dismantleNSView(_ v: WKWebView, coordinator: Coordinator) {
+        v.configuration.userContentController.removeScriptMessageHandler(forName: "topics")
+    }
+
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var pick: (String) -> Void
+        weak var view: WKWebView?
+        private var ready = false
+        private var pending: [String: Any] = [:]
+        init(pick: @escaping (String) -> Void) { self.pick = pick }
+
+        func show(source: String?, empty: String?) {
+            pending = ["src": source ?? "", "empty": empty ?? ""]
+            flush()
+        }
+
+        private func flush() {
+            guard ready, let v = view, let d = try? JSONSerialization.data(withJSONObject: pending),
+                  let s = String(data: d, encoding: .utf8) else { return }
+            v.evaluateJavaScript("window.show && window.show(\(s))")
+        }
+
+        func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let d = message.body as? [String: Any] else { return }
+            if d["ready"] != nil { DispatchQueue.main.async { self.ready = true; self.flush() } }
+            if let label = d["pick"] as? String { DispatchQueue.main.async { self.pick(label) } }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(action.request.url?.isFileURL == true || action.request.url?.scheme == "about" ? .allow : .cancel)
+        }
+    }
+}

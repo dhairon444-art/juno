@@ -142,7 +142,7 @@ enum ReplyEnlarge {
             w.contentView = iv
         } else if let html = tableHTML {
             let md = "<div>" + html + "</div>"
-            w.contentView = NSHostingView(rootView: ScrollView { ReplyView(markdown: md).padding(16) }.background(Color.black))
+            w.contentView = NSHostingView(rootView: ScrollView { ReplyView(markdown: md).padding(16) }.background(Color(nsColor: .windowBackgroundColor)))
         }
         w.center()
         w.makeKeyAndOrderFront(nil)

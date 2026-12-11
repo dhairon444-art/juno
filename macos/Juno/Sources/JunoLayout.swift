@@ -114,12 +114,14 @@ struct StatusExtras: View {
 struct JunoControlBar: View {
     @EnvironmentObject var web: WebController
     let docked: Bool
+    /// Talk screen (v0.10 layout C): the icons sit under the voice line, so the bar keeps only the type box.
+    var fieldOnly = false
     @State private var text = ""
-    @State private var image: URL?
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
+            if !fieldOnly {
             MonoIconButton(symbol: web.micMuted ? "mic.slash.fill" : "mic.fill", on: web.micMuted,
                            help: web.micMuted ? "Unmute mic (⇧⌘M)" : "Mute mic (⇧⌘M)") { web.toggleMicMute() }
             if docked {
@@ -130,11 +132,12 @@ struct JunoControlBar: View {
                     .help("\(AssistantName.current): \(web.state.title)")
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
+            }
             HStack(spacing: 6) {
-                if let image {
+                if let image = web.draftImage {
                     Label(image.lastPathComponent, systemImage: "photo").font(.caption).lineLimit(1)
                         .foregroundStyle(Mono.muted)
-                    Button { self.image = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+                    Button { web.draftImage = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
                         .help("Remove the image")
                 }
                 TextField(web.micMuted ? "Mic muted. Type to \(AssistantName.current)…" : "Type to \(AssistantName.current)…", text: $text)
@@ -145,7 +148,9 @@ struct JunoControlBar: View {
             .padding(.horizontal, 12).frame(height: 30)
             .background(Capsule().fill(Mono.raised))
             .overlay(Capsule().strokeBorder(focused ? Mono.text.opacity(0.45) : Mono.line))
-            MonoIconButton(symbol: "paperclip", help: "Attach an image") { attach() }
+            .frame(maxWidth: fieldOnly ? 560 : .infinity)
+            if !fieldOnly {
+            MonoIconButton(symbol: "paperclip", help: "Attach an image") { web.pickDraftImage() }
             MonoIconButton(symbol: web.voiceMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", on: web.voiceMuted,
                            help: web.voiceMuted ? "Unmute voice (⇧⌘V)" : "Mute voice (⇧⌘V)") { web.toggleVoiceMute() }
             if web.state == .speaking {
@@ -157,7 +162,9 @@ struct JunoControlBar: View {
             MonoIconButton(symbol: web.live && !web.paused ? "pause.fill" : "play.fill", on: !web.live || web.paused,
                            help: !web.live ? "Talk (Space)" : (web.paused ? "Carry on (Space)" : "Pause (Space)")) { web.orbAction() }
                 .disabled(!web.engineReady || web.state == .connecting)
+            }
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(Mono.surface)
         .overlay(alignment: .top) { Rectangle().fill(Mono.line).frame(height: 1) }
@@ -167,21 +174,15 @@ struct JunoControlBar: View {
 
     private func send() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let image, web.live {
+        if let image = web.draftImage, web.live {
             web.sendToEngine(["type": "say", "text": t.isEmpty ? "What's in this image?" : t, "image": image.path])
-            self.image = nil
+            web.draftImage = nil
         } else {
             web.sayOrStart(t)
         }
         text = ""
     }
 
-    private func attach() {
-        let p = NSOpenPanel()
-        p.allowedContentTypes = [.image]
-        p.allowsMultipleSelection = false
-        if p.runModal() == .OK { image = p.url }
-    }
 }
 
 /// Filed automatically ("Added: …") with Undo for 30 seconds, and short notes ("Noted for your journal").
@@ -294,7 +295,7 @@ struct DayView: View {
                     }
                 }
                 if let e = store.lastError { Text(e).font(.caption).foregroundStyle(Mono.muted) }
-                Text("Synced both ways with Reminders and Calendar. Say \"remind me…\" or \"add…\" and \(AssistantName.current) files it.")
+                Text("Synced with Reminders and Calendar.")
                     .font(.caption).foregroundStyle(Mono.faint)
             }
             .padding(24)

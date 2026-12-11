@@ -2,28 +2,60 @@ import SwiftUI
 
 /// The day at a glance: what's open and what's overdue. Top-right of the main window, and in the
 /// compact panel. Monochrome; overdue is shown in bold, not colour.
-struct DayPill: View {
+/// Overdue at a glance: move each to today, tomorrow or next week, mark it done, or do them all at once.
+struct OverdueReview: View {
     @ObservedObject var store = AssistantStore.shared
-    var action: () -> Void = {}
+    @EnvironmentObject var web: WebController
+    let close: () -> Void
+    private let cal = Calendar.current
+
+    private func day(_ offset: Int) -> Date {
+        cal.date(bySettingHour: 9, minute: 0, second: 0, of: cal.date(byAdding: .day, value: offset, to: Date())!)!
+    }
+
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))
-                Text("·").foregroundStyle(Mono.faint)
-                Text("\(store.pending.count) open")
-                if store.overdue.count > 0 {
-                    Text("·").foregroundStyle(Mono.faint)
-                    Text("\(store.overdue.count) overdue").fontWeight(.bold)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("\(store.overdue.count) overdue").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button("Move all to today") { Task { for t in store.overdue { await store.reschedule(t.id, to: day(0)) } } }
+                    .controlSize(.small)
+                    .help("Every overdue reminder gets today's date (9 am)")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(store.overdue) { t in
+                        HStack(spacing: 8) {
+                            Button { Task { await store.complete(t.id) } } label: { Image(systemName: "circle") }
+                                .buttonStyle(.plain).help("Mark done (also in Reminders)")
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(t.title).font(.system(size: 12)).lineLimit(1)
+                                Text("\(t.list) · due \(t.due?.formatted(date: .abbreviated, time: .omitted) ?? "")")
+                                    .font(.caption2).foregroundStyle(Mono.muted)
+                            }
+                            Spacer(minLength: 6)
+                            Menu("Move") {
+                                Button("Today") { Task { await store.reschedule(t.id, to: day(0)) } }
+                                Button("Tomorrow") { Task { await store.reschedule(t.id, to: day(1)) } }
+                                Button("Next week") { Task { await store.reschedule(t.id, to: day(7)) } }
+                                Button("No date") { Task { await store.reschedule(t.id, to: nil) } }
+                            }
+                            .menuStyle(.borderlessButton).fixedSize().font(.caption)
+                        }
+                    }
                 }
             }
-            .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
-            .foregroundStyle(Mono.text)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(Capsule().fill(Mono.raised))
-            .overlay(Capsule().strokeBorder(Mono.line))
+            .frame(maxHeight: 300)
+            Divider()
+            Button {
+                close()
+                web.sayOrStart("Help me sort out my overdue reminders: suggest which to do today, which to move, and which to drop.")
+            } label: { Label("Plan them with \(AssistantName.current)", systemImage: "sparkles") }
+                .buttonStyle(.plain).font(.caption.weight(.semibold))
+                .help("\(AssistantName.current) looks at them with you and suggests a plan; nothing changes until you say so")
         }
-        .buttonStyle(.plain)
-        .help("Your day: open and overdue reminders")
+        .padding(14)
+        .frame(width: 360)
     }
 }
 
@@ -41,44 +73,55 @@ struct JunoCompactPanel: View {
         return web.live ? web.state.title : "Say something, or type below."
     }
 
+    @ObservedObject private var store = AssistantStore.shared
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(AssistantName.current).font(.system(size: 13, weight: .semibold))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Text(AssistantName.current).fontWeight(.semibold).foregroundStyle(.white)
+                Text("·")
                 Text(web.live ? (web.micMuted ? "Mic muted" : web.state.title) : "Ready")
-                    .font(.system(size: 12)).foregroundStyle(Mono.muted)
-                Spacer()
-                IslandEye()
-                DayPill { openJuno() }
+                Spacer(minLength: 4)
+                Text("\(store.tasks.filter { $0.due.map { Calendar.current.isDateInToday($0) } ?? false }.count) due today · \(store.overdue.count) overdue")
+                    .font(.system(size: 10.5)).monospacedDigit()
             }
-            PresenceView(meter: web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle, form: .line, compact: true)
-                .frame(height: 30)
+            .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5))
             Text(caption)
-                .font(.system(size: 12.5)).foregroundStyle(Mono.text)
-                .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
-                MonoIconButton(symbol: web.live && !web.paused ? "pause.fill" : "play.fill",
-                               help: web.live ? (web.paused ? "Resume" : "Pause") : "Talk") { web.orbAction() }
-                MonoIconButton(symbol: web.micMuted ? "mic.slash.fill" : "mic.fill", on: web.micMuted,
-                               help: web.micMuted ? "Unmute mic" : "Mute mic") { web.toggleMicMute() }
-                MonoIconButton(symbol: web.voiceMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", on: web.voiceMuted,
-                               help: web.voiceMuted ? "Unmute voice" : "Mute voice") { web.toggleVoiceMute() }
-                TextField("Type to \(AssistantName.current)", text: $text)
-                    .textFieldStyle(.plain).font(.system(size: 12.5))
-                    .focused($focused)
-                    .onSubmit { web.sayOrStart(text); text = "" }
-                    .padding(.horizontal, 10).frame(height: 26)
-                    .background(Capsule().fill(Mono.raised))
-                    .overlay(Capsule().strokeBorder(focused ? Mono.text.opacity(0.5) : Mono.line))
-                    .onChange(of: focused) { _, f in onTyping(f) }
-                MonoIconButton(symbol: "macwindow", help: "Open \(AssistantName.current)", action: openJuno)
-                if web.live {
-                    MonoIconButton(symbol: "stop.fill", help: "End conversation") { web.stop() }
+                .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.9))
+                .lineSpacing(3).lineLimit(3)
+                .frame(maxWidth: .infinity, minHeight: 38, maxHeight: 51, alignment: .topLeading)
+                .mask(alignment: .bottom) {
+                    LinearGradient(stops: [.init(color: .white, location: 0),
+                                           .init(color: .white, location: 0.8),
+                                           .init(color: .white.opacity(0.2), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
                 }
+            HStack(spacing: 10) {
+                quietButton(web.micMuted ? "mic.slash" : "mic", help: web.micMuted ? "Unmute mic" : "Mute mic") { web.toggleMicMute() }
+                TextField("Type to \(AssistantName.current)", text: $text)
+                    .textFieldStyle(.plain).font(.system(size: 12))
+                    .focused($focused)
+                    .onSubmit { web.sayOrStart(text); text = ""; focused = false }
+                    .onChange(of: focused) { _, f in onTyping(f) }
+                    .onDisappear { onTyping(false) }
+                PresenceView(meter: web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle, form: .line, compact: true)
+                    .frame(width: 38, height: 16).allowsHitTesting(false)
+                quietButton("arrow.up.right", help: "Open \(AssistantName.current)", action: openJuno)
+                quietButton(web.live && !web.paused ? "pause.fill" : "play.fill",
+                            help: web.live ? (web.paused ? "Resume" : "Pause") : "Talk") { web.orbAction() }
             }
+            .frame(height: 26)
         }
-        .padding(14)
-        .foregroundStyle(Mono.text)
+        .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 14)
+        .foregroundStyle(.white.opacity(0.65))
+    }
+
+    private func quietButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+                .frame(width: 22, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 }
 

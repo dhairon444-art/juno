@@ -62,6 +62,12 @@ final class ToolRunner {
             case "append_to_note": return try writeNote(str(args, "title"), str(args, "content"), append: true)
             case "vault_note": return try vaultNote(args)
             case "apple_note": return try await appleNote(args)
+            case "set_voice": return try await setVoice(try str(args, "name"))
+            case "set_brains": return try await setBrains(try str(args, "preset"))
+            case "update_how_i_work":
+                let title = HowJunoWorks.shared.apply(section: args["section"] as? String ?? "", text: try str(args, "text"),
+                                                      add: (args["mode"] as? String ?? "add") != "replace")
+                return ok("Updated \(title) in How \(AssistantName.current) works; it applies from the next conversation.")
             case "assistant_open": return try await openReminders()
             case "assistant_cleanup_test": return try await cleanupTest()
             case "assistant_reschedule": return try await reschedule(str(args, "reminder_id"), args["due"] as? String)
@@ -332,6 +338,10 @@ final class ToolRunner {
         if status == .denied || status == .restricted || status == .writeOnly {
             throw ToolError("Juno doesn't have access to your \(type == .event ? "calendar" : "reminders"). Allow it in System Settings, Privacy & Security, \(type == .event ? "Calendars" : "Reminders").")
         }
+        // Screenshots and UI checks (-JunoDemo, -JunoNoPrompts) never ask: a test build is a new app to macOS each time.
+        if UserDefaults.standard.string(forKey: "JunoDemo") != nil || UserDefaults.standard.bool(forKey: "JunoNoPrompts") {
+            throw ToolError("Demo mode: no \(type == .event ? "calendar" : "reminders") access.")
+        }
         // First use: show the macOS dialog without blocking the conversation.
         let s = store
         Task { @MainActor in
@@ -438,7 +448,13 @@ final class ToolRunner {
             if let due = r.dueDateComponents?.date { d["due"] = iso.string(from: due) }
             return d
         }
-        return ok("\(items.count) open reminders", ["reminders": out])
+        // Completed since midnight: the day pill's progress ring ("2 of 5 done").
+        let today = Calendar.current.startOfDay(for: Date())
+        let donePred = store.predicateForCompletedReminders(withCompletionDateStarting: today, ending: Date(), calendars: nil)
+        let done: [EKReminder] = await withCheckedContinuation { cont in
+            store.fetchReminders(matching: donePred) { cont.resume(returning: $0 ?? []) }
+        }
+        return ok("\(items.count) open reminders", ["reminders": out, "done_today": done.count])
     }
 
     /// Test hook (-JunoCleanupTest): delete reminders, events and Notes notes titled "JUNO TEST..." only.
@@ -703,6 +719,47 @@ final class ToolRunner {
     }
 
     /// Switch to a built-in or installed personality by (fuzzy) name, mid-conversation.
+    /// "Switch to Ming male", "the Breeze voice", "back to the default": one of Juno's four voices, remembered.
+    @MainActor private func setVoice(_ name: String) throws -> Result {
+        let t = " " + name.lowercased() + " "
+        let male = t.contains(" man ") || t.contains(" male ") || t.contains(" guy ") || t.contains(" his ") || t.contains("james")
+        let id: String
+        if t.contains("default") || t.contains("usual") { id = Voices.defaultVoice }
+        else if t.contains("ming") || t.contains("emma") || t.contains("james") { id = male ? "ming:US_James" : "ming:US_Emma" }
+        else if t.contains("breeze") || male || t.contains("woman") || t.contains("female") { id = male ? "breeze:male" : "breeze:female" }
+        else {
+            throw ToolError("I have four voices: Breeze (a woman or a man) and Ming (Emma or James). Which one?")
+        }
+        guard let prefs = AppDelegate.shared?.prefs else { throw ToolError("Voice settings aren't available right now.") }
+        prefs.voice = id
+        let n = Voices.name(id)
+        return ok("Now speaking as \(n)", ["voice": id, "name": n])
+    }
+
+    /// "Use the Best brains": one of the Brain map presets, saved like a click there; the engine restarts a few
+    /// seconds later so this reply can still be spoken.
+    @MainActor private func setBrains(_ name: String) throws -> Result {
+        let key = name.lowercased()
+        guard let p = JunoModels.presets.first(where: { key.contains($0.id) || key.contains($0.name.lowercased()) }) else {
+            throw ToolError("The brain presets are Best, Balanced and Light. Which one?")
+        }
+        let missing = [p.talker, p.thinker, p.heavy].filter { !$0.isEmpty && !JunoModels.isInstalled($0) }
+        guard missing.isEmpty else {
+            throw ToolError("\(p.name) needs \(missing.compactMap { JunoModels.model($0)?.name }.joined(separator: ", ")), which isn't installed.")
+        }
+        let d = UserDefaults.standard
+        if d.string(forKey: ModelRole.talker.key) == p.talker && d.string(forKey: ModelRole.thinker.key) == p.thinker {
+            return ok("Already on \(p.name) (\(p.note)).")
+        }
+        d.set(p.talker, forKey: ModelRole.talker.key)
+        d.set(p.thinker, forKey: ModelRole.thinker.key)
+        guard let app = AppDelegate.shared else { return ok("Saved \(p.name); it applies the next time \(AssistantName.current) starts.") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            app.model.restart(voice: app.prefs.voice, persona: app.prefs.persona, brain: app.prefs.brain)
+        }
+        return ok("Switching to \(p.name) (\(p.note)). Restarting in a few seconds; back in about 20.")
+    }
+
     @MainActor private func switchPersonality(_ name: String) throws -> Result {
         let key = name.lowercased().replacingOccurrences(of: "the ", with: "").filter { $0.isLetter }
         let market = Marketplace.shared

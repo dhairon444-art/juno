@@ -74,13 +74,13 @@ python -m personaplex_mlx.offline \
 
 ## Juno: macOS app
 
-`macos/Juno` is a native macOS voice assistant, Juno, that runs entirely on the Mac. The pipeline: energy-based turn detection, Parakeet TDT 0.6B speech-to-text, a local Qwen3 language model (4-bit, streamed), then Kokoro-82M text-to-speech. About 1-2 s passes from the end of your speech to the first audio. You can talk at any time to interrupt, and both sides are transcribed.
+`macos/Juno` is a native macOS voice assistant, Juno, with local speech recognition, language models and speech synthesis. The pipeline uses adaptive turn detection, Parakeet TDT 0.6B speech-to-text, a streamed talker with an optional thinker, then Breeze TTS 2 or Ming 3.0 speech. You can interrupt while Juno speaks, and both sides are transcribed. Web tools and the optional cloud heavy brain use the network as described below.
 
 - When the app opens it starts Juno's model process, bound to `127.0.0.1` on a free port, with `HF_HUB_OFFLINE=1`. Model files are read from the local Hugging Face cache.
 - Quitting the app stops the models. If the app crashes or is force-quit, the model process notices that its parent has gone and exits on its own.
-- **Talk screen:** pick the personality and one of five voices (Heart, Bella, Nicole, Emma, Sarah; each has a preview button).
+- **Talk screen:** the voice line sits above the conversation, with numbered tasks and a live topic map in movable, resizable side panels. The interface supports zoom from 75% to 150%. Voice settings offer Breeze woman or man and Ming Emma or James, with previews and changes during a conversation.
 - **Settings:** the Brain map (below), and an editor for each personality.
-- **Talker and Thinker:** the talker (default Gemma 4 E4B) is the voice you hear: conversation and simple actions. A thinker (default Qwen3.5 9B) sits behind it for reasoning, writing, research and multi-step requests, and for any specialist lens or panel the Orchestrator brings in. Routing is rule-based and takes no measurable time; the talker says a short line ("Let me dig into that") while the thinker works. The thinker primes its prompt in the background in small steps, so the talker's turns never wait for it.
+- **Talker and Thinker:** the talker (default Gemma 4 E4B) handles conversation and simple actions. A thinker (default Qwen3.5 9B) handles reasoning, writing and multi-step requests. Rules route clear requests; unclear ones use one talker pass. Web requests search first. The thinker loads when needed, keeps a prompt cache and unloads after five idle minutes. Slow loads and long prompts fall back to the talker while the thinker warms in the background.
 - **Brain map** (Settings): presets (Light, Balanced, Best), a flow map whose path lights up for the last request, drag and drop of installed models onto the talker, thinker and heavy-brain roles, and a memory meter that warns before a combination that's too big for 24 GB.
 - **Cloud heavy brain (optional):** keys for Claude (Anthropic) and Gemini (Google) are stored in the macOS Keychain. With one set as the heavy brain, Juno asks before each use ("Should I use Claude for this?"), badges replies that used it, logs a cost estimate and falls back to local when offline. Only the question and the conversation are sent; the profile and recalled notes only if you allow it, and never screenshots.
 - **Personalities:** Analyst (default), Sparring Partner and Mentor, plus Custom. Each is a layered spec: identity, ranked values (truth, then usefulness, then comfort), rules for facts and confidence, anti-flattery rules, spoken style, memory and tool use, and example exchanges. They ship in `Resources/personas.json`.
@@ -92,11 +92,11 @@ python -m personaplex_mlx.offline \
 ### Renamed from Air
 
 Juno was called Air (with an assistant called Aria) up to v0.6. On its first launch the installed app moves
-`~/Library/Application Support/Air`, `~/Library/Logs/Air`, `~/Library/Caches/Air` and `~/Documents/Air Exports` to their Juno names and leaves an
+`~/Library/Application Support/Air`, `~/Library/Logs/Air`, `~/Library/Caches/Air` to their Juno names in background steps and leaves a
 link at each old path, so nothing is lost and older paths keep working. Settings keys and the
 Keychain entries for cloud keys are copied over; the old ones are kept. The Obsidian vault moved from
 `Obsidian vaults/Air` to `Obsidian vaults/Juno` (the vault
-location is a setting in Settings > Memory). The bundle identifier is `local.personaplex.juno` (Air's was
+location is a setting in Settings > Memory). Documents exports are not renamed automatically: iCloud/File Provider can block that operation. If `Air Exports` exists, Juno continues to use it through the legacy fallback. Filesystem migrations never hold up the startup thread, and slow steps are reported after two seconds without interrupting an in-flight rename. The bundle identifier is `local.personaplex.juno` (Air's was
 `local.personaplex.air`), so macOS asks once more for the microphone, Calendar, Reminders, Automation and, when first
 used, Screen Recording; Juno copies Air's settings from the old domain on its first launch. `JUNO_BUNDLE_ID` in
 `build.sh` sets the identifier.
@@ -124,7 +124,7 @@ Juno can act on the Mac using the language model's tool calling. The app runs th
 - macOS asks for Calendar, Reminders or Automation access the first time a tool needs it. Juno says so and asks you to try again.
 - Not available: brightness, Focus or Do Not Disturb (you can use a Shortcut for these), and unread iMessages, which macOS doesn't expose without Full Disk Access.
 - Before each sentence is spoken, it is checked for a claim of an action that no tool performed. If it contains one, Juno stops, is asked once to make the call, and otherwise says it hasn't done it.
-- Online fact-check is on by default (Settings). Connectivity is checked in the background. Offline, or when the 1.5 s search budget runs out, Juno answers from the model and says it couldn't verify. Sources and every URL opened or read are listed in the session note.
+- Online fact-check is on by default (Settings). Connectivity is checked in the background. Searches have a seven-second budget with a fallback provider. Offline answers say they could not be verified; failed searches are reported as failures. Sources and every URL opened or read are listed in the session note.
 - Think first (Settings; brains that can reason, not Fast) reasons silently before answering, with a 256-token budget.
 
 Build and install (needs Xcode):
@@ -139,7 +139,7 @@ Python environments:
 
 - `JUNO_PYTHON` defaults to `~/Library/Application Support/Juno/venv-smart/bin/python`. This venv has `mlx-audio`, `mlx-lm`, `misaki`, `spacy` with `en_core_web_sm`, `num2words`, `phonemizer-fork`, `espeakng-loader`, `scipy`, `aiohttp`, `trafilatura`, `youtube-transcript-api`, `yt-dlp`, `openpyxl` and `python-docx`. ffmpeg (Homebrew) is only needed to transcribe videos that have no captions. Install `misaki` without its `[en]` extra to avoid pulling in torch.
 
-Juno's models are `mlx-community/Qwen3-4B-Instruct-2507-4bit`, `mlx-community/parakeet-tdt-0.6b-v2` and `mlx-community/Kokoro-82M-bf16`. Download them once with `huggingface_hub.snapshot_download`. The server log is written to `~/Library/Logs/Juno/server.log`.
+The default brains are `mlx-community/gemma-4-e4b-it-4bit` and `mlx-community/Qwen3.5-9B-4bit`; speech recognition uses `mlx-community/parakeet-tdt-0.6b-v2`. Download the selected brains and speech model once into the Hugging Face cache. Voice weights must also be available locally: `server/voice_packs.py` expects Breeze at `~/.cache/juno-voice-models/mlx-community/Breeze-TTS-2-mlx-4bit` and Ming at `~/.cache/juno-voice-models/mlx-community/Ming-3.0-tts-0.5B-8bit`. Breeze uses research and non-commercial weights for personal use; Ming is listed as MIT in the voice catalogue. Kokoro is no longer loaded. The bundled WAVs are fixed synthetic Breeze reference clips and short synthetic voice previews, not recordings from conversations. The server log is written to `~/Library/Logs/Juno/server.log`.
 
 On first launch, allow microphone access when macOS asks. To use "Open in Obsidian", add the vault to Obsidian once: Open another vault → Open folder as vault → `Obsidian vaults/Juno`.
 

@@ -42,17 +42,19 @@ struct ChatModel: Identifiable, Hashable {
 /// Free memory and swap, for the gauge.
 struct MemoryReading {
     let usedGB: Double, totalGB: Double, swapGB: Double
+    /// Binary gigabytes, as Activity Monitor and Apple's spec sheet count them (a 24 GB Mac reads 24, not 25.8).
+    static let gb = 1_073_741_824.0
     static func now() -> MemoryReading {
-        let total = Double(ProcessInfo.processInfo.physicalMemory) / 1e9
+        let total = Double(ProcessInfo.processInfo.physicalMemory) / gb
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
         let kr = withUnsafeMutablePointer(to: &stats) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
             host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count) } }
         let page = Double(vm_kernel_page_size)
-        let used = kr == KERN_SUCCESS ? Double(UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * page / 1e9 : 0
+        let used = kr == KERN_SUCCESS ? Double(UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * page / gb : 0
         var swap = xsw_usage(), size = MemoryLayout<xsw_usage>.size
         sysctlbyname("vm.swapusage", &swap, &size, nil, 0)
-        return MemoryReading(usedGB: used, totalGB: total, swapGB: Double(swap.xsu_used) / 1e9)
+        return MemoryReading(usedGB: used, totalGB: total, swapGB: Double(swap.xsu_used) / gb)
     }
 }
 
@@ -78,7 +80,7 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         if web.turns.isEmpty {
-                            Text("Type to \(AssistantName.current). Same personality, memory and tools as voice; the model is \(ChatModel.all.first { $0.id == prefs.chatModel }?.name ?? prefs.chatModel).")
+                            Text("Type to \(AssistantName.current). Same memory and tools as voice. Model: \(ChatModel.all.first { $0.id == prefs.chatModel }?.name ?? prefs.chatModel).")
                                 .foregroundStyle(.secondary).padding(.top, 30)
                         }
                         ForEach(web.turns) { t in

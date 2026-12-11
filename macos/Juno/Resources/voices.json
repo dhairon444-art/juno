@@ -656,6 +656,69 @@
    "size_mb": 284,
    "accent": "American",
    "verified": false
+  },
+  {
+   "id": "ming:US_Emma",
+   "name": "Ming Emma",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "American",
+   "verified": true
+  },
+  {
+   "id": "ming:US_James",
+   "name": "Ming James",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "American",
+   "verified": true
+  },
+  {
+   "id": "ming:UK_Charlotte",
+   "name": "Ming Charlotte",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "British",
+   "verified": true
+  },
+  {
+   "id": "ming:UK_George",
+   "name": "Ming George",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "British",
+   "verified": true
+  },
+  {
+   "id": "ming:US_Stella",
+   "name": "Ming Stella",
+   "engine": "Ming 3.0 TTS 0.5B",
+   "licence": "MIT",
+   "size_mb": 1620,
+   "accent": "American",
+   "verified": true
+  },
+  {
+   "id": "breeze:female",
+   "name": "Breeze (woman)",
+   "engine": "Breeze TTS 2",
+   "licence": "research, non-commercial: personal use only",
+   "size_mb": 3040,
+   "accent": "American",
+   "verified": true
+  },
+  {
+   "id": "breeze:male",
+   "name": "Breeze (man)",
+   "engine": "Breeze TTS 2",
+   "licence": "research, non-commercial: personal use only",
+   "size_mb": 3040,
+   "accent": "American",
+   "verified": true
   }
  ]
 }

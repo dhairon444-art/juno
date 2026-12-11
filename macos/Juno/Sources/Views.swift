@@ -3,6 +3,7 @@ import SwiftUI
 
 enum Tab: String, CaseIterable, Identifiable {
     case talk = "Talk", day = "Day", calendar = "Calendar", chat = "Chat", history = "History", journal = "Journal"
+    case tasks = "Tasks", how = "How Juno works", connections = "Connections"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -12,6 +13,9 @@ enum Tab: String, CaseIterable, Identifiable {
         case .chat: return "text.bubble"
         case .history: return "clock.arrow.circlepath"
         case .journal: return "book.closed"
+        case .tasks: return "list.bullet"
+        case .how: return "slider.horizontal.3"
+        case .connections: return "point.3.connected.trianglepath.dotted"
         }
     }
 }
@@ -28,13 +32,28 @@ struct ContentView: View {
     @EnvironmentObject var web: WebController
     @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var ui: UIState
+    @ObservedObject private var layout = PanelLayout.shared
+    @ObservedObject private var sizes = PaneSizes.shared
+
+    /// The right column: on Talk when it's shown (toolbar button), and on every page while it holds the sections.
+    private var rightVisible: Bool { (ui.tab == .talk && prefs.showThinking) || layout.side(of: .sections) == .right }
 
     var body: some View {
+        GeometryReader { g in
+        let cols = sizes.columnWidths(total: Double(g.size.width), rightShown: rightVisible)
         HStack(spacing: 0) {
-            IconRail()
+            // v0.9: panels on both sides; only the voice line in the middle stays put.
+            // v0.10.4: both columns resize from the thin line on their inner edge; the middle takes the rest.
+            PanelColumn(side: .left).frame(width: cols.left)
+            PaneDivider(direction: .columns, sign: 1, current: { cols.left }, update: { v in
+                sizes.setWidth(.left, min(v, Double(g.size.width) - cols.right - PaneSizes.middleMin))
+            }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.left) })
             Group {
                 switch ui.tab {
                 case .talk: talkView
+                case .tasks: TasksView()
+                case .how: HowJunoWorksView()
+                case .connections: ConnectionsView()
                 case .day: DayView()
                 case .calendar: CalendarView()
                 case .chat: chatView
@@ -43,7 +62,18 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if rightVisible {
+                Group {
+                    PaneDivider(direction: .columns, sign: -1, current: { cols.right }, update: { v in
+                        sizes.setWidth(.right, min(v, Double(g.size.width) - cols.left - PaneSizes.middleMin))
+                    }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.right) })
+                    PanelColumn(side: .right).frame(width: cols.right)
+                }
+                .transition(.move(edge: .trailing))
+            }
         }
+        }
+        .animation(.snappy(duration: 0.25), value: rightVisible)
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 640, minHeight: 560)
         .background(Mono.bg)
@@ -55,10 +85,10 @@ struct ContentView: View {
                     if ui.tab == .talk {
                         Toggle(isOn: $prefs.showThinking) { Image(systemName: "sidebar.right") }
                             .toggleStyle(.button)
-                            .help(prefs.showThinking ? "Hide thinking (⌥⌘T)" : "Show thinking: reasoning and activity (⌥⌘T)")
-                            .accessibilityLabel("Show thinking")
+                            .help(prefs.showThinking ? "Fold away the panels on the right (⌥⌘T)" : "Show the panels on the right (⌥⌘T)")
+                            .accessibilityLabel("Work panel")
                     }
-                    DayPill { ui.tab = .day }
+                    // The day summary lives in the right panel's Day tab (owner, 8 Dec), not in the title bar.
                 }
             }
         }
@@ -94,7 +124,8 @@ struct ContentView: View {
     @ViewBuilder var talkView: some View {
         switch model.state {
         case .ready:
-            TalkView()
+            // Talk in the middle with the voice line; the panels are in the side columns (ContentView).
+            TalkHome(needsShown: layout.showing(.needs, rightVisible: rightVisible))
         case .failed(let msg):
             FailedView(message: msg) { model.restart(voice: prefs.voice, persona: prefs.persona, brain: prefs.brain) }
         default:
@@ -256,7 +287,7 @@ struct LegacyHistoryView: View {
                     SessionDetail(note: note)
                 } else {
                     ContentUnavailableView("Pick a conversation", systemImage: "text.bubble",
-                                           description: Text("Each conversation is also a note in your Obsidian vault in Obsidian."))
+                                           description: Text("Each conversation is also a note in your Obsidian vault."))
                 }
             }
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
@@ -351,7 +382,7 @@ struct SessionDetail: View {
                     }
                 }
                 if !note.persona.isEmpty {
-                    DisclosureGroup("Personality used") {
+                    DisclosureGroup("Instructions used") {
                         Text(note.persona).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                     }

@@ -3,6 +3,7 @@
 #   ./build.sh            -> builds macos/Juno/build/Juno.app
 #   ./build.sh --install  -> also copies it to /Applications/Juno.app
 # Environment: JUNO_PYTHON (mlx-audio/mlx-lm venv; default ~/Library/Application Support/Juno/venv-smart)
+#              JUNO_SIGN_IDENTITY (- for ad hoc preview builds without Keychain access)
 #              JUNO_BUNDLE_ID (default local.personaplex.juno; macOS permissions are
 #              tied to it: a new one asks again for mic, screen, Reminders, Calendar and Automation)
 set -euo pipefail
@@ -32,7 +33,10 @@ cp "$HERE"/server/*.py "$APP/Contents/Resources/server/"
 cp "$HERE/Resources/personas.json" "$HERE/Resources/professionals.json" "$HERE/Resources/voices.json" "$APP/Contents/Resources/"
 cp "$HERE/Resources/catalog.json" "$APP/Contents/Resources/catalog.json"
 cp -R "$HERE/Resources/models" "$APP/Contents/Resources/models"   # Silero VAD (MIT), music-tolerant barge-in
+cp -R "$HERE/Resources/voices" "$APP/Contents/Resources/voices"   # v0.9.2: the fixed Breeze reference voices
 cp "$HERE/tools/build_catalog.py" "$APP/Contents/Resources/server/build_catalog.py"
+# macOS system voices (Premium / Enhanced) for the engine: a small helper, signed with the app below.
+xcrun swiftc -O -target arm64-apple-macos14.0 -o "$APP/Contents/Resources/juno-say" "$HERE/tools/juno_say.swift" -framework AVFoundation
 
 echo "==> Icon"
 ICONSET="$BUILD/AppIcon.iconset"
@@ -50,11 +54,11 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 # A stable local identity keeps macOS permissions (Screen Recording, Calendar...) across rebuilds.
 # Create it once with ./make_signing_identity.sh; without it, Juno is signed ad hoc.
-IDENTITY="Juno Local Code Signing"
-if ! security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && security find-certificate -c "Air Local Code Signing" >/dev/null 2>&1; then
+IDENTITY="${JUNO_SIGN_IDENTITY:-Juno Local Code Signing}"
+if [[ -z "${JUNO_SIGN_IDENTITY:-}" ]] && ! security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && security find-certificate -c "Air Local Code Signing" >/dev/null 2>&1; then
   IDENTITY="Air Local Code Signing"   # legacy Air path - keep: the identity from before the rename, until ./make_signing_identity.sh runs
 fi
-if security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
+if [[ "$IDENTITY" != "-" ]] && security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
   echo "==> Signing ($IDENTITY)"
   codesign --force --deep --sign "$IDENTITY" "$APP"
 else
