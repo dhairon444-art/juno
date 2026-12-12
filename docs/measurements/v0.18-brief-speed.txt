@@ -1,0 +1,29 @@
+v0.18 talker + analyst: time to first word, measured 13 Dec 2026 on the M4 24 GB (owner's Juno quit, approved window).
+tools/latency_test.py, Gemma 4 E4B talker, no thinker, Breeze male, 3 chat + 2 long spoken turns, scratch vault.
+before = v0.17 engine (b1ee92b, classic routing), after = v0.18 brief engine with --analyst cloud:anthropic:claude-haiku-5-5
+on an invalid key (401 -> the talker writes the notes on the Mac). Run back to back, before first; swap 17.3-17.5 GB.
+
+                          before (v0.17)           after (v0.18)
+first audio, chat median  2.18 s  (1.56-2.42)      2.99 s  (1.98-3.74)
+first audio, long median  2.25 s  (2.20-2.25)      5.69 s / 2.60 s (two turns)
+talker first token        0.26-0.51 s              0.20-0.33 s
+first clause ready        0.65-1.05 s              0.46-0.76 s
+Breeze first audio        0.48-1.45 s              1.11-4.40 s
+Breeze speech RTF         0.96-1.48 (median ~1.0)  1.28-2.09 (median ~1.85)
+
+Reading: the talker side got faster (early prefill used on every turn: ~6,300 prompt tokens already read when the
+turn ended, 60-71 new tokens read in 131-202 ms during the end-of-turn wait; snapshot for Gemma's untrimmable cache
+31-63 ms). End to end the after run was slower because Breeze ran ~1.8x slower in it: per sentence 5.1 s of work for
+2.5 s of speech. Nothing ran on the GPU next to Breeze in either run (the reply holds the GPU thread; idle jobs only
+step between jobs), so this is run-to-run variation of Breeze on this Mac (the first window, 12 Dec, saw RTF
+1.1-1.8 with the v0.17 engine too), not the brief. One pair can't show the end-to-end gain; Breeze speed is the
+bottleneck for first audio.
+
+Found by the run:
+- The new-subject rule cut "Explain how a heat pump works" to two sentences and a question: fixed (DEPTH_NOTE).
+- With turns 2 s apart (the test's pacing) the local analyst never got a quiet window long enough, so every turn
+  used the new-subject rule. Real talk has longer pauses; the cloud analyst has no such limit.
+- The cloud analyst's 401 was reported and the Mac fallback taken (90 s back-off), as designed.
+
+First window, 12 Dec (same tool, v0.15 engine, Gemma E4B): chat median 1.96 s, long 5.11 s, Breeze RTF 1.12-1.77;
+Breeze RTF alone 1.65, with Gemma resident 1.68, plus an idle Qwen3 8B 1.64, after unloading it 1.53.

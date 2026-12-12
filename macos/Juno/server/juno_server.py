@@ -1667,7 +1667,7 @@ def main() -> None:
             if not BRIEF_MODE or args.chat:
                 return ""
             emb_ = (lambda xs_: router.embed(xs_)) if router is not None else None
-            return talker_note(brief, turn_no, is_new_topic(text_, brief, emb_))
+            return talker_note(brief, turn_no, is_new_topic(text_, brief, emb_), text_)
 
         def noted(text_: str, rc_: str, internal_: bool) -> str:
             """The owner's turn as the talker gets it: their words, the analyst's note, then the usual hints.
@@ -1679,7 +1679,7 @@ def main() -> None:
             asked_ = cloud_brief_ok()
             if asked_:
                 cloud_analyst.submit(brief, brief_turns() + [("user", text_)], brief_st["turn"])
-            emit("BRIEF", f"turn {brief_st['turn']}: note {'new subject' if NEW_TOPIC_NOTE[:12] in n_ else 'v%d' % brief.version}"
+            emit("BRIEF", f"turn {brief_st['turn']}: note {'new subject' if 'New subject' in n_ else 'v%d' % brief.version}"
                           f" ({len(n_)} chars){'; cloud analyst asked' if asked_ else ''}")
             return (text_ + n_ + rc_[len(text_):]) if rc_.startswith(text_) else rc_ + n_
 

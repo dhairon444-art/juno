@@ -15,6 +15,8 @@ struct BrainMapSettings: View {
     @State private var refusal: String?
     @State private var showCloud = false
     @State private var dropTarget: ModelRole?
+    @AppStorage("junoCloudNotes") private var cloudNotes = true                 // v0.18 conversation notes
+    @AppStorage("junoCloudNotesProvider") private var notesProvider = "anthropic"
 
     private var resident: Double { JunoModels.residentGB(talker: talker, thinker: thinker) }
     private var limit: Double { JunoModels.budgetGB - JunoModels.headroomGB }
@@ -46,6 +48,15 @@ struct BrainMapSettings: View {
                     Toggle("Show thinking", isOn: $prefs.showThinking)
                     Text("A Talk panel shows \(AssistantName.current)'s reasoning and what she did; also saved, collapsed, in the session note.")
                         .font(.caption).foregroundStyle(.secondary)
+                    Divider()
+                    Toggle("Conversation notes in the cloud", isOn: $cloudNotes)
+                        .onChange(of: cloudNotes) { _, on in web.sendToEngine(["type": "analyst", "on": on]) }
+                    Picker("Notes written by", selection: $notesProvider) {
+                        Text("Claude Haiku").tag("anthropic")
+                        Text("Gemini").tag("google")
+                    }
+                    .pickerStyle(.segmented).frame(maxWidth: 300).disabled(!cloudNotes)
+                    Text(notesFooter).font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(20)
             }
@@ -61,6 +72,13 @@ struct BrainMapSettings: View {
             }
             .frame(width: 520, height: 560)
         }
+    }
+
+    /// v0.18: the talker answers every turn from short notes that a bigger model keeps behind it.
+    private var notesFooter: String {
+        let p = CloudProvider(rawValue: notesProvider) ?? .anthropic
+        let keyNote = cloud.hasKey[p] == true ? "" : " No \(p.short) key yet: add one under Cloud keys (until then the notes are written on this Mac)."
+        return "\(AssistantName.current)'s quick voice answers every turn from short notes that a bigger model keeps: the topic, what's still open and what to ask next. On, the conversation text goes to \(p.short), and hard requests such as research or \"think it through\" are worked on there after one spoken line. Off, or offline, the notes are written here on your Mac. On/off applies from your next turn; a new provider from the next start.\(keyNote)"
     }
 
     // MARK: presets

@@ -255,23 +255,8 @@ struct VoiceSettings: View {
 struct BrainSettings: View {
     @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var web: WebController
-    @AppStorage("junoCloudNotes") private var cloudNotes = true
-    @AppStorage("junoCloudNotesProvider") private var notesProvider = "anthropic"
     var body: some View {
         Form {
-            Section {
-                Toggle("Conversation notes in the cloud", isOn: $cloudNotes)
-                    .onChange(of: cloudNotes) { _, on in web.sendToEngine(["type": "analyst", "on": on]) }
-                Picker("Notes written by", selection: $notesProvider) {
-                    Text("Claude Haiku").tag("anthropic")
-                    Text("Gemini").tag("google")
-                }
-                .disabled(!cloudNotes)
-            } header: {
-                Text("Conversation notes")
-            } footer: {
-                Text("\(AssistantName.current)'s quick voice answers every turn from short notes that a bigger model keeps behind it: the topic, what's still open and what to ask next. With this on, the conversation text goes to the model you pick (it uses your key from Cloud keys), and hard requests such as research or \"think it through\" are worked on there too, after one spoken line. Off, or offline, the notes are written here on your Mac. On/off applies from your next turn; a new provider from the next start.")
-            }
             Section {
                 Toggle("Show thinking", isOn: $prefs.showThinking)
             } footer: {

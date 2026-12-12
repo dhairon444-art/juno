@@ -40,6 +40,8 @@ old = talker_note(b, owner_turn=9, new_topic=False)
 check(NEW_TOPIC_NOTE[:20] in old, "a brief older than two turns is not shown")
 check(NEW_TOPIC_NOTE[:20] in talker_note(Brief(), 1, False), "no brief yet: the new-subject rule")
 check(NEW_TOPIC_NOTE[:20] in talker_note(b, 3, True), "a new subject: the new-subject rule")
+check("explanation" in talker_note(b, 3, True, "Explain how a heat pump works"), "an explain request gets a real explanation")
+check("explanation" not in talker_note(b, 3, True, "What's for dinner?"), "a plain question keeps the short rule")
 
 check(not is_new_topic("Why is that?", b), "a follow-up question is not a new subject")
 check(not is_new_topic("And what about Osaka hotels in April?", b), "'and what about' is a follow-up")

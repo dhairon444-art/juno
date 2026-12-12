@@ -45,6 +45,12 @@ ANALYST_SYSTEM = (
 
 NEW_TOPIC_NOTE = ("(New subject, no notes yet: answer in one or two short sentences, then ask one question that "
                   "draws out what they need. Don't read this note out.)")
+# v0.18, 13 Dec test: "Explain how a heat pump works" got two sentences and a question under the rule above. A request
+# that asks for an explanation gets a real one; the short lead still comes first.
+DEPTH_NOTE = ("(New subject, no notes yet: they asked for an explanation, so give a clear one in a few sentences, "
+              "then one question about what they want next. Don't read this note out.)")
+_DEPTH_ASK = re.compile(r"\b(explain|tell me about|how (does|do|did|is|are|can)|why (does|do|did|is|are)|walk me "
+                        r"through|what is the history|describe)\b", re.I)
 LEAD_RULE = "Begin with one short spoken sentence of under ten words."
 
 _LINE = re.compile(r"^\s*([A-Z]{4,7})\s*:\s*(.*?)\s*$")
@@ -87,10 +93,11 @@ class Brief:
         return self.f.get("TOPIC", "")
 
 
-def talker_note(brief: Brief, owner_turn: int, new_topic: bool) -> str:
+def talker_note(brief: Brief, owner_turn: int, new_topic: bool, text: str = "") -> str:
     """The note appended to the owner's words for the talker (after a blank line, in brackets, as other hints)."""
     if new_topic or brief.empty() or owner_turn - brief.turn > MAX_AGE_TURNS:
-        return f"\n\n{NEW_TOPIC_NOTE[:-1]} {LEAD_RULE})"
+        rule = DEPTH_NOTE if _DEPTH_ASK.search(text or "") else NEW_TOPIC_NOTE
+        return f"\n\n{rule[:-1]} {LEAD_RULE})"
     body = "; ".join(f"{k.lower()}: {brief.f[k]}" for k in TALKER_FIELDS if brief.f.get(k))
     return (f"\n\n(Notes from your analyst, to use in your own words and never read out: {body}. "
             f"{LEAD_RULE} End with the next question when it fits.)")
