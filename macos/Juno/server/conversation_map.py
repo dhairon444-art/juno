@@ -152,17 +152,75 @@ def build_prompt(note_text: str, vault: Path | None = None, subjects: list[str] 
                          topics=topics_block(note_text), transcript=timed_transcript(lines, MAX_TRANSCRIPT))
 
 
-def parse_output(out: str, note_text: str) -> dict | None:
-    """The model's JSON, cleaned and capped. None when it said skip or wrote nothing usable."""
+def _close(prefix: str) -> str | None:
+    """The brackets that close a JSON prefix cut right after a complete value (None inside a string)."""
+    stack, in_str, esc = [], False, False
+    for ch in prefix:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if not stack:
+                return None
+            stack.pop()
+    if in_str:
+        return None
+    return "".join(reversed(stack))
+
+
+def _salvage(s: str) -> dict | None:
+    """v0.19: a reply cut off by the token cap (the 0.18.0 'Sunday hike' talk) keeps every complete part: cut back
+    to the last closed value and close the open brackets."""
+    cuts = [i + 1 for i, ch in enumerate(s) if ch in '}]"'][::-1][:400]
+    for i in cuts:
+        pre = s[:i].rstrip()
+        closers = _close(pre)
+        if closers is None:
+            continue
+        pre = re.sub(r"[,:]\s*$", "", pre)
+        try:
+            obj = json.loads(pre + closers)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def classify(out: str) -> tuple[str, dict | None]:
+    """What the model wrote: ("ok", obj), ("cut", obj salvaged from a truncated reply), ("skip", None) when it chose
+    to skip, ("parse", None) when no JSON object could be read."""
     out = re.sub(r"<think>.*?</think>", "", out or "", flags=re.S)
+    out = re.sub(r"```(?:json)?", "", out)
     s = out.find("{")
     if s < 0:
-        return None
+        return "parse", None
     try:
         obj, _ = json.JSONDecoder().raw_decode(out[s:])
+        kind = "ok"
     except ValueError:
-        return None
-    if not isinstance(obj, dict) or obj.get("skip"):
+        obj, kind = _salvage(out[s:]), "cut"
+        if obj is None:
+            return "parse", None
+    if not isinstance(obj, dict):
+        return "parse", None
+    if obj.get("skip") and not (obj.get("ladders") or obj.get("next")):
+        return "skip", None
+    return kind, obj
+
+
+def parse_output(out: str, note_text: str) -> dict | None:
+    """The model's JSON, cleaned and capped. None when it said skip or wrote nothing usable."""
+    _, obj = classify(out)
+    if obj is None:
         return None
     times = {t for t, _, _ in transcript_lines(note_text)}
     labels = topic_labels(note_text)
@@ -241,20 +299,42 @@ def put_extra(text: str, extra: dict) -> str:
     return text[:k + 1] + section + "\n" + text[k + 1:]
 
 
-def write_extra(note: Path, out: str) -> bool:
+MAX_TRIES = 2
+
+
+def write_extra(note: Path, out: str) -> str:
+    """Saves the extras and says what happened: "ok", "cut" (salvaged from a reply cut off by the token cap),
+    "skip" (the model said the talk was only small talk) or "parse" (nothing usable could be read)."""
     text = note.read_text(encoding="utf-8")
+    kind, _ = classify(out)
     extra = parse_output(out, text)
     if extra is None:
-        # Remember that this talk had nothing to add, so the quiet-moment backfill does not ask again.
-        extra = {"v": 1, "skip": True}
+        if kind == "skip":
+            # Remember that this talk had nothing to add, so the quiet-moment backfill does not ask again.
+            extra = {"v": 1, "skip": True, "by": "model"}
+        else:
+            # Not the model's choice: a failed try, which the backfill repeats up to MAX_TRIES times.
+            kind = "parse"
+            extra = {"v": 1, "skip": True, "failed": int((read_extra(text) or {}).get("failed") or 0) + 1}
     tmp = note.with_name("." + note.name + ".tmp")
     tmp.write_text(put_extra(text, extra), encoding="utf-8")
     os.replace(tmp, note)
-    return not extra.get("skip")
+    return kind
 
 
 def needs_extra(note_text: str) -> bool:
-    return "%% juno-topics " in (note_text or "") and read_extra(note_text) is None
+    if "%% juno-topics " not in (note_text or ""):
+        return False
+    ex = read_extra(note_text)
+    if ex is None:
+        return True
+    if not ex.get("skip"):
+        return False
+    if "failed" in ex:
+        return int(ex.get("failed") or 0) < MAX_TRIES
+    # v0.19: a bare skip marker was written by 0.17/0.18, which wrote one for a cut-off reply too. It is tried again
+    # when the talk had a real topic map (two topics or more); a small-talk note has none.
+    return "by" not in ex and len(topic_labels(note_text)) >= 2
 
 
 def backlog(sessions: Path | None, limit: int = 1, newest: int = 60) -> list[Path]:

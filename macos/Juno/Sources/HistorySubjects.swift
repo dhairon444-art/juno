@@ -148,19 +148,18 @@ struct HistoryMonthCalendar: View {
 
     /// v0.17.2 (owner): a talk in a day cell is named by its topics in short, never by its date (the cell shows
     /// the day): the map's topics, else the gist of its summary, else what you asked first.
-    private func topics(_ e: HistoryEntry) -> String {
-        if let t = index.infos[e.note.url]?.shortTopics, !t.isEmpty { return t.joined(separator: " · ") }
-        for src in [e.note.summary, e.firstLine] {
-            if let g = Self.gist(src) { return g }
-        }
-        return e.firstLine.isEmpty ? "Short talk" : "Small talk"
-    }
+    private func topics(_ e: HistoryEntry) -> String { store.autoTitle(e) }
 
     /// "The user asked Juno to recap today's reminders and tasks." -> "Recap today's reminders · tasks"
     static func gist(_ s: String) -> String? {
         var t = s.components(separatedBy: CharacterSet(charactersIn: ".?!\n")).first ?? ""
         let lead = #"^\s*(the user|user)?\s*(asked|wanted|requested|inquired|enquired|confirmed|tested|checked|discussed|talked|said|was|is)?\s*(juno|the assistant)?\s*(to|about|for|whether|if|that|on)?\s*"#
         t = t.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive])
+        // v0.19: "expressed interest in planning a short Sunday hike" -> "short Sunday hike"
+        t = t.replacingOccurrences(of: #"^(expressed|showed|shared|had)\s+(an\s+|some\s+)?(interest|curiosity)\s+(in|about)\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"^(wants?|wanted|would like|needs?|needed|was looking|is looking)\s+(to|for)\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"^(please\s+)?(help me|i want to|i'd like to|i would like to|let's|let us)\s+(to\s+)?"#, with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"^(planning|plan|organising|organizing|finding|find|getting|get|learning about|learn about|help(ing)?( with| to)?)\s+(a|an|the|some)?\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
         t = t.replacingOccurrences(of: #"^((hey|hi|hello|okay|ok|so|uh|um|yeah|juno|please)[,\s]+)+"#, with: "", options: [.regularExpression, .caseInsensitive])
         t = t.replacingOccurrences(of: #"^(can|could|would|will) you (please )?(uh |um )?"#, with: "", options: [.regularExpression, .caseInsensitive])
         let parts = t.components(separatedBy: CharacterSet(charactersIn: ",;")).first ?? t

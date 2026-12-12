@@ -541,6 +541,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             paused = true
             state = .paused
             micLevel = 0; outLevel = 0
+            scheduleTurnEnd()   // v0.19: paused after a quiet turn: its "Working" timer stops
         case "resumed":
             paused = false
             state = stateBeforePause == .paused ? .listening : stateBeforePause
@@ -563,7 +564,11 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             if was { onSessionEnded?() }
         default:
             if let t = TalkState(rawValue: s) {
-                if paused { stateBeforePause = t; return }   // shown again on resume
+                if paused {
+                    stateBeforePause = t   // shown again on resume
+                    if t == .listening { scheduleTurnEnd() }   // v0.19: a turn that ends while paused still ends its work
+                    return
+                }
                 state = t
                 if t == .listening || t == .hearing { junoOpen = false; heading = nil }
                 if t == .listening { scheduleTurnEnd() }
@@ -803,12 +808,22 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         if let r = turns[y].work.firstIndex(where: { $0.kind == .worked }) {
             if turns[y].work[r].lines.last?.hasSuffix(text) != true { turns[y].work[r].lines.append(line) }
             turns[y].work[r].end = nil
+            // v0.19: a step after the turn ended (the thinker waking in the background) must not leave "Working"
+            // counting: it ends again once things stay quiet.
+            if turnIsQuiet { scheduleTurnEnd() }
         } else {
             var w = WorkRow(kind: .worked, title: "Worked")
             w.start = turnStarted
             w.lines = [line]
             turns[y].work.insert(w, at: 0)
+            if turnIsQuiet { scheduleTurnEnd() }
         }
+    }
+
+    /// Nothing is being said or worked on: listening, idle, or paused with listening underneath.
+    private var turnIsQuiet: Bool {
+        let s = state == .paused ? stateBeforePause : state
+        return (s == .listening || s == .idle || s == .paused) && activeTool == nil
     }
 
     private static func argText(_ a: [String: Any], _ keys: [String]) -> String {
@@ -945,7 +960,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
     private func scheduleTurnEnd() {
         turnEndCheck?.cancel()
         let w = DispatchWorkItem { [weak self] in
-            guard let self, self.state == .listening || self.state == .idle, self.activeTool == nil else { return }
+            guard let self, self.turnIsQuiet else { return }
             self.endTurnWork()
         }
         turnEndCheck = w

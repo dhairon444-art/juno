@@ -75,12 +75,36 @@ final class HistoryStore: ObservableObject {
         entries = out
     }
 
+    /// v0.19 (owner): a talk is named like the calendar names it, by its topics in short ("Sunday hike · Blue
+    /// Mountains"), never by a summary sentence cut off or by its date. A name you gave it comes first.
     func title(_ e: HistoryEntry) -> String {
         if let t = titles[e.note.url.lastPathComponent], !t.isEmpty { return t }
-        let src = e.note.summary.isEmpty ? e.firstLine : e.note.summary
-        let s = src.replacingOccurrences(of: "The user ", with: "").replacingOccurrences(of: "User ", with: "")
-        let words = s.split(separator: " ").prefix(7).joined(separator: " ")
-        return words.isEmpty ? e.note.title : (words.prefix(1).uppercased() + words.dropFirst()).trimmingCharacters(in: .punctuationCharacters)
+        return autoTitle(e)
+    }
+
+    /// The map's topics, else the gist of its summary, else what you asked first; an empty talk is a "Short talk".
+    func autoTitle(_ e: HistoryEntry) -> String {
+        let t = shortTopics(e)
+        if !t.isEmpty { return t.joined(separator: " · ") }
+        for src in [e.note.summary, e.firstLine] {
+            if let g = HistoryMonthCalendar.gist(src) { return g }
+        }
+        return e.firstLine.isEmpty ? "Short talk" : "Small talk"
+    }
+
+    private var topicCache: [URL: (Date, [String])] = [:]
+
+    /// The talk's two short topics: from the conversation index when History has built it, else read from the
+    /// note once per change (the kept map panels name a talk without History open).
+    func shortTopics(_ e: HistoryEntry) -> [String] {
+        let u = e.note.url
+        if let info = ConversationIndex.shared.infos[u] { return info.shortTopics }
+        let mod = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if let (m, t) = topicCache[u], m == mod { return t }
+        let text = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
+        let t = text.contains("%% juno-topics ") ? ConversationIndex.shortTopics(ConversationMap.parse(text, note: u, date: e.note.date)) : []
+        topicCache[u] = (mod, t)
+        return t
     }
 
     func isPinned(_ e: HistoryEntry) -> Bool { pins.contains(e.note.url.lastPathComponent) }

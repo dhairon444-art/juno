@@ -61,6 +61,15 @@ OUT = """Here you go:
 trailing words"""
 
 
+CUT = """{"subjects": ["Job market"],
+ "aim": "Understand the Australian job market for marketing roles",
+ "ladders": [{"topic": "employment market",
+   "why": [{"t": "See how hard the market is for marketing jobs", "src": "inferred"},
+           {"t": "Plan the job search", "src": "said 02:56"}],
+   "how": [{"t": "Find the industries hiring marketing skills", "src": "said 02:58", "kids": ["Jobs and Skills Report"]},
+           {"t": "Sharpen the appli"""
+
+
 def main() -> None:
     p = cm.build_prompt(NOTE, None, ["Job market"])
     assert p and "Employment market" in p and "[02:56] You:" in p and "Job market" in p, "prompt has the map, times and subjects"
@@ -83,6 +92,23 @@ def main() -> None:
     assert cm.parse_output('{"skip": true}', NOTE) is None
     assert cm.parse_output("not json", NOTE) is None
 
+    # v0.19: a reply cut off by the token cap (0.18.0 wrote a skip marker for it) keeps its complete parts.
+    kind, obj = cm.classify(CUT)
+    assert kind == "cut", kind
+    cut = cm.parse_output(CUT, NOTE)
+    assert cut["subjects"] == ["Job market"] and cut["aim"].startswith("Understand")
+    assert len(cut["ladders"]) == 1 and len(cut["ladders"][0]["why"]) == 2, cut["ladders"]
+    assert [h["t"] for h in cut["ladders"][0]["how"]] == ["Find the industries hiring marketing skills"]
+    # Cut inside the first string: nothing usable, which is a parse failure, not the model's skip.
+    assert cm.classify('{"subjects": ["Job mar')[0] == "parse"
+    assert cm.classify('Here: {"skip": true}')[0] == "skip"
+    assert cm.classify("```json\n" + OUT[OUT.index("{"):] + "\n```")[0] == "ok"
+    # Every cut point of a full reply either parses or is a parse failure; none raises.
+    full = OUT[OUT.index("{"):]
+    for i in range(1, len(full)):
+        k, _ = cm.classify(full[:i])
+        assert k in ("cut", "parse", "ok"), (i, k)
+
     # A "said" time that is not in the transcript is not trusted.
     bad = cm.parse_output('{"ladders":[{"topic":"x","why":[{"t":"a reason","src":"said 09:99"}]}]}', NOTE)
     assert bad["ladders"][0]["why"][0]["src"] == "inferred"
@@ -93,7 +119,7 @@ def main() -> None:
         note = sessions / "2026-12-12 1524.md"
         note.write_text(NOTE, encoding="utf-8")
         assert cm.backlog(sessions) == [note]
-        assert cm.write_extra(note, OUT) is True
+        assert cm.write_extra(note, OUT) == "ok"
         text = note.read_text(encoding="utf-8")
         assert text.count(cm.START) == 1 and text.index(cm.START) < text.index("## Transcript")
         assert cm.read_extra(text)["subjects"] == ["Job market", "News"]
@@ -106,9 +132,27 @@ def main() -> None:
         # Nothing worth adding: a skip marker, so the quiet-moment backfill does not ask again.
         other = sessions / "2026-12-12 0100.md"
         other.write_text(NOTE, encoding="utf-8")
-        assert cm.write_extra(other, '{"skip": true}') is False
-        assert cm.read_extra(other.read_text(encoding="utf-8")) == {"v": 1, "skip": True}
+        assert cm.write_extra(other, '{"skip": true}') == "skip"
+        assert cm.read_extra(other.read_text(encoding="utf-8")) == {"v": 1, "skip": True, "by": "model"}
         assert cm.backlog(sessions) == []
+        # v0.19: a reply with no readable JSON is a failed try, not a skip: the backfill tries again, twice at most.
+        bad_ = sessions / "2026-12-12 0200.md"
+        bad_.write_text(NOTE, encoding="utf-8")
+        assert cm.write_extra(bad_, "Sorry, I cannot") == "parse"
+        assert cm.read_extra(bad_.read_text(encoding="utf-8"))["failed"] == 1
+        assert bad_ in cm.backlog(sessions, limit=5)
+        assert cm.write_extra(bad_, '{"ladders": [{"topic"') == "parse"
+        assert cm.read_extra(bad_.read_text(encoding="utf-8"))["failed"] == 2
+        assert bad_ not in cm.backlog(sessions, limit=5)
+        # A cut-off reply is written from its complete parts.
+        assert cm.write_extra(bad_, CUT) == "cut"
+        assert cm.read_extra(bad_.read_text(encoding="utf-8"))["ladders"]
+        # A bare skip marker from 0.17/0.18 on a talk with a real topic map is tried once more.
+        old_ = sessions / "2026-12-12 0300.md"
+        old_.write_text(cm.put_extra(NOTE, {"v": 1, "skip": True}), encoding="utf-8")
+        assert old_ in cm.backlog(sessions, limit=5)
+        cm.write_extra(old_, '{"skip": true}')
+        assert old_ not in cm.backlog(sessions, limit=5)
         # The transcript and the topic map are untouched.
         assert "**[02:58] Juno:**" in text and "%% juno-topics " in text
     print("test_conversation_map: all checks passed")

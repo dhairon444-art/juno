@@ -3999,16 +3999,22 @@ def main() -> None:
             chat = tokenizer.apply_chat_template([{"role": "user", "content": prompt}],
                                                  add_generation_prompt=True, tokenize=False,
                                                  enable_thinking=False)
-            parts = []
-            for r in stream_generate(lm, tokenizer, chat, max_tokens=700, sampler=make_sampler(temp=0.2)):
+            parts, n_tok, cap = [], 0, 1600   # v0.19: 700 most likely cut the 0.18.0 'Sunday hike' reply off mid-JSON (23.8 s, about 700 tokens)
+            for r in stream_generate(lm, tokenizer, chat, max_tokens=cap, sampler=make_sampler(temp=0.2)):
                 if lock.locked():
                     deferred_extras.append(note)
                     emit("MEMORY", f"map extras deferred after {time.time() - t0:.1f}s: a new conversation started")
                     return False
                 parts.append(r.text)
-            ok_ = write_map_extra(note, "".join(parts))
-            emit("MEMORY", f"map extras {'written' if ok_ else 'skipped'} in {time.time() - t0:.1f}s ({note.name})")
-            if ok_:
+                n_tok += 1
+            raw = "".join(parts)
+            # v0.19: the raw reply goes to server.log (one JSON-quoted line), so a skip can be told from a parse failure.
+            emit("MAPRAW", f"{note.name} {n_tok} tokens{' (hit the cap)' if n_tok >= cap else ''}: {json.dumps(raw)}")
+            kind_ = write_map_extra(note, raw)
+            said_ = {"ok": "written", "cut": "written from a cut-off reply", "skip": "skipped (the model: small talk)",
+                     "parse": "not readable (will try again later)"}.get(kind_, kind_)
+            emit("MEMORY", f"map extras {said_} in {time.time() - t0:.1f}s, {n_tok} tokens ({note.name})")
+            if kind_ in ("ok", "cut"):
                 emit("SESSION_SAVED", str(note))
         except Exception as exc:
             emit("ERROR", f"map extras failed: {exc!r}")
