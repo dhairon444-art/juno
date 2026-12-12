@@ -1466,8 +1466,9 @@ def main() -> None:
             you talk, the steps slowed the voice and held up the end of your turn, measured 12 Dec), ahead of the map
             update in the idle queue. A typed turn that arrives waits at most one step."""
             b_ = brains["thinker"]
+            # Off unless JUNO_THINKER_CATCH_UP=1 (12 Dec 2026): not yet shown to help in a clean before/after pair.
             # A newer turn replaces an unfinished catch-up, never a prime of the system prompt (that one saves to disk).
-            if b_ is None or args.chat or st["closed"] or env("THINKER_CATCH_UP") == "0" \
+            if b_ is None or args.chat or st["closed"] or env("THINKER_CATCH_UP") != "1" \
                     or any(j_[0] is b_ and j_[1] is not thinker_ctl.get("catch_up") for j_ in idle_jobs):
                 return
             try:
