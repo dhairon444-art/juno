@@ -1,0 +1,26 @@
+Breeze under memory pressure: why the voice is ~1.0x real time one run and ~1.8x the next (13 Dec 2026, M4 24 GB,
+swap 23-25 GB, the owner's Juno 0.19.0 running idle). tools/breeze_pressure_test.py: Breeze alone in a scratch
+process (owner's male voice), RTF = seconds of work per second of speech; first piece = time to the first audio.
+
+1. CPU contention is small. All 10 cores busy (yes): RTF 0.74 -> 0.80.
+
+2. Heat is steady and large. Back-to-back speech, 4 sentences a round (~20 s audio):
+   round 1 0.76, 2 0.79, 3 0.84, 4 0.89, 5 0.94, 6 0.98, 7 0.99, 8 0.98  (+30% in ~3 minutes; pmset reports no
+   thermal warning, so the GPU clock drop is silent). Cool again after ~3 minutes idle (0.75).
+
+3. Memory pressure hits the first sentence after an idle pause. Breeze idle 25 s while another process keeps 8 GB
+   of memory hot, then one sentence (1.8 s of audio):
+                                         first piece   RTF     read from disk   decompressed (system)
+   idle 25 s, no hog (control)           0.52-0.57 s   0.82-0.89   ~250 pages    -
+   hog, not wired                        1.13-3.09 s   1.26-2.41   85-21,311     -
+   hog, wired (mx.set_wired_limit)       1.64-2.30 s   1.54-3.18   700-51,231    1.16-1.22 million
+   hog, wired, prewarm "Okay." first     0.50-0.51 s   0.92-0.96   34-770        0.37-0.44 million
+   (the throwaway prewarm itself took 2.1-2.2 s under pressure; ~0.5 s without)
+   Warm sentences right after, with the hog still running: RTF 0.84-1.01 (vs 0.75-0.88 before it).
+   Wiring keeps the weights from being swapped out (an unwired run read 21,311 pages, ~333 MB, back from disk), but
+   the rest of the process (Python, MLX graph and buffers, mlx_audio) is compressed while idle and decompressed on
+   the first sentence; that, not the weights, is most of the first-sentence penalty.
+
+Reading the two latency runs (v0.18-brief-speed.txt, RTF ~1.0 then ~1.85): the second ran right after the first
+(~8 minutes of near-continuous GPU work) under swap pressure: heat (+30%) plus the first-sentence penalty each turn
+(+1-2 s, RTF 1.5-3 on that sentence) account for it.
