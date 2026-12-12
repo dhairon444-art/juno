@@ -118,21 +118,7 @@ struct ContentView: View {
         .background(Mono.bg)
         .foregroundStyle(Mono.text)
         .tint(Mono.text)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                HStack(spacing: 10) {
-                    if ui.tab == .talk { TalkMoreMenu() }
-                    // v0.15.1 (owner): the sidebar button is for the LEFT column, on every page.
-                    Toggle(isOn: Binding(get: { layout.leftShown }, set: { _ in layout.toggleLeft() })) {
-                        Image(systemName: "sidebar.left")
-                    }
-                    .toggleStyle(.button)
-                    .help(layout.leftShown ? "Hide the sidebar (⌥⌘T)" : "Show the sidebar (⌥⌘T)")
-                    .accessibilityLabel("Sidebar")
-                    // The day summary lives in the right panel's Day tab (owner, 8 Dec), not in the title bar.
-                }
-            }
-        }
+        .toolbar { JunoTitleBarItems(talk: ui.tab == .talk) }
         .sheet(isPresented: $ui.showOnboarding) { OnboardingView() }
         // Chat unloads the voice engine (more RAM for a bigger model); Talk brings it back.
         .onChange(of: ui.tab) { _, t in
@@ -448,6 +434,46 @@ struct MetaChip: View {
     }
 }
 
+
+/// v0.15.2 (owner, 12 Dec 2026): the title bar holds two plain icons, like Finder or Notes. The sidebar button sits
+/// next to the window buttons; the Talk menu (the three dots) is in the top-right corner. Neither has a capsule,
+/// bezel or "on" fill in any theme: on macOS 26 and later the shared glass background is hidden, and the sidebar
+/// button is a plain button (a toggle drew a filled pill while the sidebar was shown).
+struct JunoTitleBarItems: ToolbarContent {
+    var talk: Bool
+    @ObservedObject private var layout = PanelLayout.shared
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            // v0.15.1 (owner): the sidebar button is for the LEFT column, on every page.
+            Button { layout.toggleLeft() } label: { Image(systemName: "sidebar.left") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Mono.muted)
+                .help(layout.leftShown ? "Hide the sidebar (⌥⌘T)" : "Show the sidebar (⌥⌘T)")
+                .accessibilityLabel(layout.leftShown ? "Hide sidebar" : "Show sidebar")
+        }
+        .plainTitleBarItem()
+        // The day summary lives in the right panel's Day tab (owner, 8 Dec), not in the title bar.
+        // A flexible space pushes the dots to the trailing edge (.primaryAction is the LEADING edge on macOS).
+        if talk {
+            if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
+            ToolbarItem(placement: .automatic) {
+                TalkMoreMenu()
+                    .menuStyle(.borderlessButton)
+                    .foregroundStyle(Mono.muted)
+                    .tint(Mono.muted)   // the same grey as the sidebar icon, not the theme's accent
+            }
+            .plainTitleBarItem()
+        }
+    }
+}
+
+private extension ToolbarContent {
+    /// No Liquid Glass capsule behind the item (macOS 26+); earlier systems already draw toolbar icons plain.
+    @ToolbarContentBuilder func plainTitleBarItem() -> some ToolbarContent {
+        if #available(macOS 26.0, *) { self.sharedBackgroundVisibility(.hidden) } else { self }
+    }
+}
 
 /// The toolbar's conversation toggle: "Start" when idle, a red "Live" while a conversation is open
 /// (orange "Live · Muted" with the mic muted). Same colours as the Island and the menu bar icon.
