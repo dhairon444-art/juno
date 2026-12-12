@@ -54,6 +54,7 @@ from vision import Vision
 from research import Researcher, search as web_search_backend
 from vad import FRAME, TurnDetector, use_silero
 from screen_text import ScreenSplitter, depth_note, format_note, has_format, says_shown, show_nudge, wants_depth, wants_format
+from brief import Brief, CloudAnalyst, NEW_TOPIC_NOTE, is_new_topic, local_steps, talker_note
 from speech_text import EOS_EARLY_MS, EOS_HESITANT_MS, EOS_MIN_MS, Pacer, gate, paced as _paced, sounds_unfinished, speakable
 import assistant as asst
 # Things worth capturing (only then the extraction step runs; plain chat costs nothing extra).
@@ -392,6 +393,12 @@ def main() -> None:
     p.add_argument("--cloud-context", action="store_true", help="the owner allowed sending the profile and recalled notes")
     p.add_argument("--route", default="auto", choices=["auto", "talker", "thinker", "heavy"],
                    help="which brain answers when a thinker is loaded (auto: by the request)")
+    # v0.18 (owner's idea, 12 Dec 2026): the talker answers every turn and speaks from an analyst's running brief.
+    p.add_argument("--conversation", default=os.environ.get("JUNO_CONVERSATION") or "brief", choices=["brief", "classic"],
+                   help="brief: the talker answers every turn from the analyst's notes (hard requests become an announced "
+                        "cloud task); classic: per-turn talker/thinker routing (v0.10-v0.17)")
+    p.add_argument("--analyst", default="", help="who writes the conversation notes: cloud:anthropic:<model> or "
+                   "cloud:google:<model> (key from JUNO_ANALYST_KEY_ANTHROPIC / _GOOGLE), or empty for the talker on the Mac")
     p.add_argument("--silence-ms", type=int, default=600, help="pause that ends your turn")
     p.add_argument("--vad-margin-db", type=float, default=14.0, help="speech must be this far above the noise floor")
     p.add_argument("--vad-floor-db", type=float, default=-48.0, help="and above this absolute level")
@@ -1042,9 +1049,31 @@ def main() -> None:
     cloud_name = display_name(heavy_cloud[0]) if heavy_cloud else ""
     if heavy_cloud:
         emit("STATUS", f"heavy brain: {cloud_name} {heavy_cloud[1]} (cloud; asks before each use)")
+    # v0.18: the analyst behind the talker. The owner allowed conversation notes to go to Claude or Gemini by default
+    # (12 Dec 2026; Settings > Brain turns it off). With it on, a hard request (think harder, research, long writing)
+    # also goes to the cloud as an announced task without asking each time.
+    BRIEF_MODE = args.conversation == "brief"
+    analyst_ref = parse_ref(args.analyst) if args.analyst.startswith("cloud:") else None
+    analyst_key = ""
+    if analyst_ref:
+        analyst_key = (os.environ.pop(f"JUNO_ANALYST_KEY_{analyst_ref[0].upper()}", "")
+                       or (cloud_key if heavy_cloud and heavy_cloud[0] == analyst_ref[0] else ""))
+        if not analyst_key:
+            emit("STATUS", f"analyst {args.analyst}: no key, so the notes are written on the Mac")
+            analyst_ref = None
+    if analyst_ref and BRIEF_MODE:
+        emit("STATUS", f"analyst: {display_name(analyst_ref[0])} {analyst_ref[1]} writes the conversation notes (cloud)")
+        if heavy_cloud is None:
+            heavy_cloud = (analyst_ref[0], "claude-sonnet-5-5" if analyst_ref[0] == "anthropic"
+                           else parse_ref("cloud:google:default")[1])
+            cloud_key, cloud_name = analyst_key, display_name(analyst_ref[0])
+            emit("STATUS", f"hard requests: {cloud_name} {heavy_cloud[1]} works on them as an announced task")
+    analyst_live = {"on": bool(analyst_ref and BRIEF_MODE)}
 
-    def cloud_answer(messages: list, say, send_text, speak, cancelled, persona_: str, trace, show=None) -> bool:
-        """Answer this turn with the cloud heavy brain. False: not possible (offline, error); answer locally."""
+    def cloud_answer(messages: list, say, send_text, speak, cancelled, persona_: str, trace, show=None, event=None) -> bool:
+        """Answer this turn with the cloud heavy brain. False: not possible (offline, error); answer locally.
+        v0.18: `event` is passed in (it is a session function; calling it from here raised NameError)."""
+        event = event or (lambda **_k: None)
         if not net.online:
             say("I'm offline, so I'll answer here on the Mac.")
             return False
@@ -1588,6 +1617,117 @@ def main() -> None:
 
         spec = {"id": 0, "on": False, "done": False, "text": None, "ms": 0.0}   # v0.10.3 early transcription
 
+        # ---------------- v0.18 talker + analyst: the running brief ----------------
+        brief = Brief()
+        brief_st = {"turn": 0, "spec_pf": None, "cloud_down": 0.0}
+
+        def brief_turns() -> list:
+            out_ = []
+            for m_ in messages:
+                c_ = m_.get("content")
+                if m_.get("role") in ("user", "assistant") and isinstance(c_, str) and c_.strip() and not c_.startswith("("):
+                    out_.append((m_["role"], c_.split("\n\n(")[0]))
+            return out_[-16:]
+
+        def brief_landed(text_: str, turn_no: int, ms_: float, by_: str) -> None:
+            n_ = brief.apply(text_, turn_no, by_, ms_)
+            emit("BRIEF", f"{by_} analyst after turn {turn_no}: {n_} line(s) changed in {ms_:.0f} ms (v{brief.version})"
+                          f": {brief.render()[:400]!r}")
+            if n_:
+                event(t="brief", by=by_, turn=turn_no, version=brief.version, text=brief.render())
+
+        def cloud_failed(exc) -> None:
+            brief_st["cloud_down"] = time.monotonic() + 90
+            emit("BRIEF", f"cloud analyst failed ({type(exc).__name__}: {str(exc)[:160]}); the talker writes the notes "
+                          f"on the Mac for 90 s")
+            gpu_jobs.put(lambda: local_brief_later(brief_st["turn"]))
+
+        cloud_analyst = (CloudAnalyst(analyst_ref[0], analyst_ref[1], analyst_key, ASSISTANT_NAME["v"],
+                                      lambda t_, n_, ms_: brief_landed(t_, n_, ms_, "cloud"), cloud_failed)
+                         if (analyst_ref and BRIEF_MODE) else None)
+
+        def cloud_brief_ok() -> bool:
+            return (cloud_analyst is not None and analyst_live["on"] and net.online
+                    and time.monotonic() > brief_st["cloud_down"])
+
+        def local_brief_later(turn_no: int) -> None:
+            """GPU thread: the talker writes the brief changes as an idle job, only while nobody speaks."""
+            if not BRIEF_MODE or args.chat or st["closed"] or turn_no <= 0 or brief.turn >= turn_no:
+                return
+            idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] != "brief"]
+
+            def alive() -> bool:
+                return not st["closed"] and brief.turn < turn_no and brief_st["turn"] == turn_no
+            idle_jobs.append(("brief", local_steps(lm, tokenizer, brief, brief_turns(), turn_no, ASSISTANT_NAME["v"],
+                                                   topic_quiet, alive,
+                                                   lambda t_, n_, ms_: brief_landed(t_, n_, ms_, "local"))))
+            gpu_jobs.put(lambda: None)
+
+        def brief_note(text_: str, turn_no: int) -> str:
+            if not BRIEF_MODE or args.chat:
+                return ""
+            emb_ = (lambda xs_: router.embed(xs_)) if router is not None else None
+            return talker_note(brief, turn_no, is_new_topic(text_, brief, emb_))
+
+        def noted(text_: str, rc_: str, internal_: bool) -> str:
+            """The owner's turn as the talker gets it: their words, the analyst's note, then the usual hints.
+            Also asks the cloud analyst for the brief changes this turn brings (a newer turn replaces it)."""
+            if not BRIEF_MODE or args.chat or internal_ or text_.startswith("("):
+                return rc_
+            brief_st["turn"] += 1
+            n_ = brief_note(text_, brief_st["turn"])
+            asked_ = cloud_brief_ok()
+            if asked_:
+                cloud_analyst.submit(brief, brief_turns() + [("user", text_)], brief_st["turn"])
+            emit("BRIEF", f"turn {brief_st['turn']}: note {'new subject' if NEW_TOPIC_NOTE[:12] in n_ else 'v%d' % brief.version}"
+                          f" ({len(n_)} chars){'; cloud analyst asked' if asked_ else ''}")
+            return (text_ + n_ + rc_[len(text_):]) if rc_.startswith(text_) else rc_ + n_
+
+        def spec_prefill(txt_: str) -> None:
+            """GPU thread, v0.18 (a): the early transcription sounds finished, so read the owner's words and the note
+            into the talker's cache now, while the end-of-turn wait runs. If they keep talking, the next turn trims
+            it off (or restores the snapshot, for a cache that can't be trimmed)."""
+            from mlx_lm.models.cache import can_trim_prompt_cache
+            if (not BRIEF_MODE or args.chat or draft is not None or st["busy"] or st["closed"] or not txt_
+                    or sounds_unfinished(txt_) or txt_.startswith("(")):
+                return
+            t_ = time.monotonic()
+            pf_old = brief_st.get("spec_pf")
+            if pf_old is not None and pf_old["snap"] is not None:
+                st["cache"] = shared["cache"] = cache_restore(pf_old["snap"])
+                st["cache_tokens"] = shared["tokens"] = list(pf_old["before"])
+            brief_st["spec_pf"] = None
+            try:
+                content_ = txt_ + brief_note(txt_, brief_st["turn"] + 1)
+                # The tokens every version of this turn shares: with hints after the note (two different ones) or none.
+                a_, b_, c0_ = (list(tokenizer.apply_chat_template(messages + [{"role": "user", "content": content_ + x_}],
+                                                                  tools=tpl_tools(), add_generation_prompt=True,
+                                                                  tokenize=True, enable_thinking=False))
+                               for x_ in ("\n\n(QZXA", "\n\n(QZXB", ""))
+                target_ = a_[:min(_common(a_, b_), _common(a_, c0_))]
+            except Exception as exc:
+                emit("BRIEF", f"early prefill skipped: {exc!r}")
+                return
+            cached_ = st["cache_tokens"]
+            c_ = _common(cached_, target_)
+            if c_ < len(cached_):
+                if not can_trim_prompt_cache(st["cache"]):
+                    return   # what is there can't be undone: leave it for the reply
+                trim_prompt_cache(st["cache"], len(cached_) - c_)
+                st["cache_tokens"] = shared["tokens"] = cached_ = cached_[:c_]
+            todo_ = target_[c_:]
+            if not todo_:
+                return
+            snap_ = None if can_trim_prompt_cache(st["cache"]) else cache_snapshot(st["cache"])
+            t_s = time.monotonic()
+            lm(mx.array([todo_]), cache=st["cache"])
+            eval_cache(st["cache"])
+            st["cache_tokens"] = shared["tokens"] = list(target_)
+            brief_st["spec_pf"] = {"before": list(cached_), "after": list(target_), "snap": snap_}
+            emit("BRIEF", f"early prefill: {len(todo_)} tokens read in {(time.monotonic() - t_s) * 1000:.0f} ms "
+                          f"(snapshot {'%.0f ms' % ((t_s - t_) * 1000) if snap_ is not None else 'not needed'}) "
+                          f"for {txt_[:60]!r}")
+
         def turn_audio(trail_ms: float) -> np.ndarray:
             """The turn so far at 16 kHz, with all but ~150 ms of the trailing pause dropped."""
             audio24 = np.concatenate(utter) if utter else np.zeros(0, np.float32)
@@ -1618,6 +1758,11 @@ def main() -> None:
                     txt = None
                 if spec["id"] == sid:
                     spec.update(done=True, text=txt, ms=(time.monotonic() - t_) * 1000)
+                    if txt and not assistant_audible():
+                        try:
+                            spec_prefill(txt)
+                        except Exception as exc:
+                            emit("ERROR", f"early prefill failed: {exc!r}")
             gpu_jobs.put(job)
 
         def spec_drop() -> None:
@@ -2445,6 +2590,16 @@ def main() -> None:
                 prompt = list(tok_.apply_chat_template(
                     msgs_, tools=tools_, add_generation_prompt=True, tokenize=True,
                     enable_thinking=think_ and not act_req["on"]))   # a clear action needs no reasoning first
+                pf_ = brief_st.get("spec_pf") if B is None else None
+                if pf_ is not None:
+                    brief_st["spec_pf"] = None
+                    if _common(prompt, pf_["after"]) < len(pf_["after"]):
+                        if pf_["snap"] is not None:
+                            st["cache"] = shared["cache"] = cache_ = cache_restore(pf_["snap"])
+                            st["cache_tokens"] = shared["tokens"] = list(pf_["before"])
+                        emit("BRIEF", "early prefill not used: the turn's words changed")
+                    else:
+                        emit("BRIEF", f"early prefill used: {len(pf_['after'])} prompt tokens were ready")
                 cached = st["cache_tokens"] if B is None else B["tokens"]
                 common = 0
                 for x, y in zip(cached, prompt):
@@ -2908,9 +3063,9 @@ def main() -> None:
                                                       "result": "Not run. Nothing was changed."}))
                         if verdict == "unclear":
                             # They moved on to something else: handle it as a new request.
-                            messages.append({"role": "user", "content": with_recall(text, speak) + extra_ctx})
+                            messages.append({"role": "user", "content": noted(text, with_recall(text, speak), internal) + extra_ctx})
                 else:
-                    messages.append({"role": "user", "content": with_recall(text, speak) + extra_ctx})
+                    messages.append({"role": "user", "content": noted(text, with_recall(text, speak), internal) + extra_ctx})
 
                 t_llm = time.monotonic()
                 said_parts: list[str] = []
@@ -2927,6 +3082,7 @@ def main() -> None:
                 st["use"] = None
                 st["route"] = None
                 st["heading"] = None
+                brief_deep = False
                 if not thinker_on():
                     st.pop("lens_on", None)
                 if not internal:
@@ -2937,10 +3093,21 @@ def main() -> None:
                     if pin_ in ("talker", "thinker"):
                         route_ = {"route": pin_, "kind": "setting", "why": "pinned in the Model panel", "by": "setting", "ms": 0.0, "p": None}
                     else:
-                        route_ = orch_classify(text, act_req["on"], talker_judge if thinker_on() else None)
+                        # v0.18 brief mode: rules only (no talker pass: the talker answers anyway).
+                        route_ = orch_classify(text, act_req["on"], None if BRIEF_MODE else (talker_judge if thinker_on() else None))
                     lens_ = st.pop("lens_on", None)
                     if lens_ and route_["route"] == "talker" and not act_req["on"] and pin_ in ("auto", "heavy"):
                         route_.update(route="thinker", why=f"the {lens_} lens")
+                    if BRIEF_MODE and pin_ == "auto" and not args.chat:
+                        # v0.18: the talker answers every turn. A hard request (think harder, research, planning, long
+                        # writing) becomes an announced task: one spoken line, then the cloud brain does the work and
+                        # Juno speaks the result. Offline or with the cloud off, the local thinker takes it, as before.
+                        deep_ = route_["route"] == "thinker"
+                        if deep_ and not act_req["on"] and heavy_cloud is not None and cloud_brief_ok():
+                            brief_deep = True
+                            route_.update(route="talker", why=route_["why"] + f"; a {cloud_name} task")
+                        elif not (deep_ and not act_req["on"] and thinker_on()):
+                            route_.update(route="talker")
                     who_ = route_["route"] if thinker_on() else "talker"
                     why_ = route_["why"] if thinker_on() else route_["why"] + " (no thinker set)"
                     st["route"] = dict(route_, route=who_)
@@ -2979,6 +3146,9 @@ def main() -> None:
                         st["use"] = "thinker" if thinker_on() else None
                     elif hv_ and not act_req["on"]:
                         ask_cloud = cloud_name
+                    if (brief_deep or ask_cloud) and BRIEF_MODE and cloud_brief_ok() and not local_go:
+                        st["use"], ask_cloud = "cloud", ""   # v0.18: allowed with the cloud notes; announced, not asked
+                        heading(f"Working on it with {cloud_name}")
 
                 def say(text_: str) -> None:
                     before_ = len(spoken)
@@ -3046,7 +3216,7 @@ def main() -> None:
                     messages.append({"role": "assistant", "content": q_})
                     rounds = 0
                 elif st["use"] == "cloud":
-                    if cloud_answer(messages, say, send_text, speak, cancelled, persona, trace, show_block):
+                    if cloud_answer(messages, say, send_text, speak, cancelled, persona, trace, show_block, event):
                         rounds = 0
                     else:
                         st["use"] = "thinker" if thinker_on() else None
@@ -3354,6 +3524,8 @@ def main() -> None:
                         thinker_catch_up()   # first in the idle queue: a turn waiting for the thinker matters more than the map
                         if topics_on["pending"]:
                             topic_later()
+                        if BRIEF_MODE and not cloud_brief_ok():
+                            local_brief_later(brief_st["turn"])   # after the map: both only run while nobody speaks
 
         # ---------------- websocket plumbing ----------------
         async def sender():
@@ -3450,6 +3622,13 @@ def main() -> None:
                         topics_on["on"] = bool(data.get("on"))
                         if topics_on["on"] and topics_on["pending"] and not st["busy"]:
                             gpu_jobs.put(topic_later)
+                    elif data.get("type") == "analyst":
+                        # v0.18: Settings > Brain turned the cloud notes on or off; it applies from the next turn.
+                        analyst_live["on"] = bool(data.get("on")) and analyst_ref is not None and BRIEF_MODE
+                        if not analyst_live["on"] and cloud_analyst is not None:
+                            cloud_analyst.cancel()
+                        emit("BRIEF", f"cloud notes {'on' if analyst_live['on'] else 'off'} (from Settings)")
+                        event(t="analyst", on=analyst_live["on"])
                     elif data.get("type") == "route":
                         # v0.15: the Model panel pinned a brain (or Auto). It applies from the next turn: this turn's
                         # route was already read. A pinned thinker that is asleep starts waking now, in the background.
