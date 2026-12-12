@@ -493,7 +493,15 @@ struct PanelCard: View {
             .accessibilityLabel(folded ? "Unfold \(id.title)" : "Fold \(id.title)")
             PanelTitleText(title: id.title).lineLimit(1).fixedSize()
             Spacer(minLength: 4)
-            if let c = count { Text(c).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted).lineLimit(1) }
+            if let c = count {
+                // v0.18.1: in a narrow column (Atomic's wide title band) "5 new" shortens to "5" instead of "…".
+                ViewThatFits(in: .horizontal) {
+                    Text(c).fixedSize()
+                    Text(c.split(separator: " ").first.map(String.init) ?? c).fixedSize()
+                }
+                .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted)
+                .help(c)
+            }
             Menu {
                 if id.isKeptMap { KeptMapMenuItems(id: id) }   // v0.17: Open in History, Continue in Talk, Switch view
                 ForEach(others, id: \.self) { o in Button("Move to the \(o.rawValue)") { layout.move(id, to: o) } }

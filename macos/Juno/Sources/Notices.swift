@@ -641,6 +641,9 @@ struct NoticePile: View {
     @EnvironmentObject var web: WebController
     @Environment(\.junoPalette) private var palette
     @State private var hover = false
+    /// v0.18.1: swipe left on a pile (two fingers on a trackpad, or drag) to dismiss it, like the ×.
+    @State private var swipe: CGFloat = 0
+    @State private var swipeMonitor: Any?
 
     private var fresh: Int { list.filter(store.isNew).count }
     private var top: Notice { list[0] }
@@ -681,10 +684,48 @@ struct NoticePile: View {
         }
         .padding(.bottom, list.count > 1 && !open ? 4 : 0)
         .contentShape(Rectangle())
-        .onHover { hover = $0 }
+        .offset(x: swipe)
+        .opacity(1 - min(0.6, Double(-swipe) / 220))
+        .onHover { h in hover = h; h ? startSwipe() : stopSwipe() }
+        .onDisappear { stopSwipe() }
+        .onAppear { if UserDefaults.standard.string(forKey: "JunoNoticesDemoSwipe") == source.rawValue { swipe = -70 } }   // screenshots
+        .gesture(DragGesture(minimumDistance: 14).onChanged { v in
+            if abs(v.translation.width) > abs(v.translation.height) { swipe = min(0, v.translation.width) }
+        }.onEnded { _ in endSwipe() })
         .onTapGesture { if list.count > 1 { withAnimation(.snappy(duration: 0.2)) { open.toggle() } } else { act(top) } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(source.title): \(list.count) notification\(list.count == 1 ? "" : "s"), \(fresh) new")
+    }
+
+    private func startSwipe() {
+        guard swipeMonitor == nil else { return }
+        var tracking = false
+        swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
+            guard e.hasPreciseScrollingDeltas else { return e }
+            if e.momentumPhase != [] { return tracking ? nil : e }   // the glide after a swipe
+            if e.phase == .began { tracking = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) }
+            guard tracking else { return e }   // vertical: the column scrolls as usual
+            // Follow the fingers, whichever scrolling direction is set.
+            let dx = e.isDirectionInvertedFromDevice ? e.scrollingDeltaX : -e.scrollingDeltaX
+            if e.phase == .ended || e.phase == .cancelled { tracking = false; endSwipe() }
+            else { swipe = min(0, swipe + dx) }
+            return nil
+        }
+    }
+
+    private func stopSwipe() {
+        if let m = swipeMonitor { NSEvent.removeMonitor(m) }
+        swipeMonitor = nil
+        if swipe != 0 { endSwipe() }
+    }
+
+    private func endSwipe() {
+        if swipe < -90 {
+            withAnimation(.easeOut(duration: 0.18)) { swipe = -400 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { store.dismiss(source); swipe = 0 }
+        } else {
+            withAnimation(.snappy(duration: 0.2)) { swipe = 0 }
+        }
     }
 
     private var header: some View {
@@ -771,7 +812,7 @@ struct NoticePile: View {
             }
             .buttonStyle(.plain)
             .opacity(hover ? 1 : 0.35)
-            .help("Dismiss this pile")
+            .help("Dismiss this pile (or swipe it left)")
             .accessibilityLabel("Dismiss the \(source.title) pile")
         }
     }
