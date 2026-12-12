@@ -54,6 +54,7 @@ from vision import Vision
 from research import Researcher, search as web_search_backend
 from vad import FRAME, TurnDetector, use_silero
 from screen_text import ScreenSplitter, depth_note, format_note, has_format, says_shown, show_nudge, wants_depth, wants_format
+from talker_cache import snap as tc_snap, trim as tc_trim
 from brief import Brief, CloudAnalyst, NEW_TOPIC_NOTE, is_new_topic, local_steps, talker_note
 from speech_text import EOS_EARLY_MS, EOS_HESITANT_MS, EOS_MIN_MS, Pacer, gate, paced as _paced, sounds_unfinished, speakable
 import assistant as asst
@@ -775,6 +776,30 @@ def main() -> None:
         except Exception as exc:
             emit("STATUS", f"Prompt cache not saved: {exc}")
 
+    # v0.18: Gemma's sliding-window layers (RotatingKVCache, 512 tokens) can't be trimmed once a prompt is longer than
+    # the window, and mlx_lm's trim_prompt_cache then trims nothing (all layers or none): the talker kept a stale tail
+    # (the end of a re-tokenised reply, a dropped note, the previous talk after a new session's prime) in its context.
+    # The full-attention layers can still be trimmed, so a small snapshot of just the sliding layers at safe points (the
+    # end of the system prompt, the end of each turn's prompt) makes any trim back to such a point exact.
+    talker_snaps: list = []   # v0.18: see talker_cache.py (sliding-window layers can't be trimmed)
+
+    def talker_snap(tokens: list) -> None:
+        if draft is None:
+            tc_snap(shared["cache"], tokens, talker_snaps)
+
+    def talker_trim(cached: list, common: int) -> int:
+        """Trim the talker's cache (holding `cached`) back to at most `common` tokens; returns the tokens kept."""
+        n_ = tc_trim(shared["cache"], cached, common, talker_snaps) if draft is None or len(cached) <= common else -1
+        if draft is not None and len(cached) > common:
+            trim_prompt_cache(shared["cache"], len(cached) - common)   # as before (the draft's cache is a plain one)
+            return common
+        if n_ >= 0:
+            return n_
+        emit("STATUS", f"talker cache: no snapshot within {common} tokens; reading the prompt again")
+        shared["cache"] = new_cache()
+        talker_snaps.clear()
+        return 0
+
     def prime(msgs: list, disk: bool = False) -> None:
         sys_tokens = list(tokenizer.apply_chat_template(
             msgs, tools=tpl_tools(), add_generation_prompt=False,
@@ -784,13 +809,22 @@ def main() -> None:
             common = _common(shared["tokens"], sys_tokens)
         todo = len(sys_tokens) - common
         if len(shared["tokens"]) > common:
-            trim_prompt_cache(shared["cache"], len(shared["tokens"]) - common)
-        if common < len(sys_tokens):
+            common = talker_trim(shared["tokens"], common)   # v0.18: exact for sliding-window caches too
+            shared["tokens"] = shared["tokens"][:common]
+        if common < len(sys_tokens) and draft is None:
+            # v0.18: read exactly the system prompt. stream_generate(max_tokens=1) also feeds the token it samples,
+            # which left one stray token in the cache after the system prompt.
+            for a_ in range(common, len(sys_tokens), 512):
+                lm(mx.array([sys_tokens[a_:a_ + 512]]), cache=shared["cache"])
+                mx.eval([x_ for c_ in shared["cache"] for x_ in (c_.state if isinstance(c_.state, (list, tuple))
+                                                                 else [c_.state]) if isinstance(x_, mx.array)])
+        elif common < len(sys_tokens):
             for _ in stream_generate(lm, tokenizer, sys_tokens[common:], max_tokens=1, draft_model=draft,
                                      prompt_cache=shared["cache"]):
                 pass
         off = shared["cache"][0].offset
         shared["tokens"] = sys_tokens[:off]
+        talker_snap(shared["tokens"])   # v0.18: a point the sliding-window layers can return to
         if disk and todo > 512:
             pc_save()
 
@@ -1711,9 +1745,8 @@ def main() -> None:
             cached_ = st["cache_tokens"]
             c_ = _common(cached_, target_)
             if c_ < len(cached_):
-                if not can_trim_prompt_cache(st["cache"]):
-                    return   # what is there can't be undone: leave it for the reply
-                trim_prompt_cache(st["cache"], len(cached_) - c_)
+                c_ = talker_trim(cached_, c_)
+                st["cache"] = shared["cache"]
                 st["cache_tokens"] = shared["tokens"] = cached_ = cached_[:c_]
             todo_ = target_[c_:]
             if not todo_:
@@ -2609,7 +2642,10 @@ def main() -> None:
                 common = min(common, len(prompt) - 1)
                 if len(cached) > common:
                     if B is None:
-                        trim_prompt_cache(cache_, len(cached) - common)
+                        # v0.18: exact for sliding-window caches too (Gemma), see talker_trim
+                        common = talker_trim(cached, common)
+                        st["cache"] = cache_ = shared["cache"]
+                        st["cache_tokens"] = shared["tokens"] = cached[:common]
                     else:
                         common = brain_reset_to(B, common)
                         cache_ = B["cache"]
@@ -2674,6 +2710,18 @@ def main() -> None:
                         keep_ = [x_ for x_ in B.get("snaps", []) if B["tokens"][:len(x_[0])] == x_[0]]
                         base_ = [x_ for x_ in keep_ if len(x_[0]) <= len(sys_)][-2:]   # system and persona states
                         B["snaps"] = base_ + [(list(B["tokens"]), cache_snapshot(cache_))]
+                if B is None and draft_ is None and len(prompt) - 1 > common:
+                    from mlx_lm.models.cache import can_trim_prompt_cache
+                    if not can_trim_prompt_cache(cache_):
+                        # v0.18: read the prompt up to its last token, then snapshot the sliding-window layers there,
+                        # so the next turn can trim back to this point exactly (a few ms; same reading work).
+                        for a_ in range(common, len(prompt) - 1, 512):
+                            lm_(mx.array([prompt[a_:min(a_ + 512, len(prompt) - 1)]]), cache=cache_)
+                            eval_cache(cache_)
+                        perf["new_tokens"] += len(prompt) - 1 - common
+                        common = len(prompt) - 1
+                        st["cache_tokens"] = shared["tokens"] = prompt[:common]
+                        talker_snap(prompt[:common])
                 feed = prompt[common:]
                 perf["new_tokens"] += len(feed)
                 sampler = make_sampler(temp=st.get("temp", args.temp), top_p=0.9)
