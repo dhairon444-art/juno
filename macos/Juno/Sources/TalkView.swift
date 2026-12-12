@@ -582,7 +582,7 @@ struct TraceRow: View {
         switch item.kind {
         case "heard": return ("ear", "Heard", .blue)
         case "reasoning": return ("brain", "Reasoning", .purple)
-        case "call": return ("hammer", "Tool call", .orange)
+        case "call": return ("hammer", "Doing", .orange)   // v0.17.1: a plain step, not a tool call
         case "result": return ("checkmark.circle", "Result", .green)
         case "research": return ("magnifyingglass", "Research", .teal)
         case "sources": return ("link", "Sources", .teal)
@@ -598,7 +598,7 @@ struct TraceRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(label).font(.caption.weight(.semibold)).foregroundStyle(tint)
                 Text(item.text.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .font(item.kind == "call" ? .caption.monospaced() : .caption)
+                    .font(.caption)
                     .foregroundStyle(item.kind == "reasoning" ? .secondary : .primary)
                     .italic(item.kind == "reasoning")
                     .lineLimit(item.kind == "reasoning" && !more ? 4 : nil)

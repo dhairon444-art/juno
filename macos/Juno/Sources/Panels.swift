@@ -717,7 +717,8 @@ struct ThinkingLog: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(t.time.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second()))
                         .foregroundStyle(Mono.faint)
-                    Text("\(t.kind) \(t.text.trimmingCharacters(in: .whitespacesAndNewlines))").foregroundStyle(Mono.muted).lineLimit(2)
+                    Text(t.text.trimmingCharacters(in: .whitespacesAndNewlines))   // v0.17.1: plain words, no kind prefix
+                        .foregroundStyle(Mono.muted).lineLimit(2)
                 }
                 .font(.system(size: 10.5, design: .monospaced))
             }
