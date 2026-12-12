@@ -48,6 +48,7 @@ from juno_common import SessionRecorder, call_app_tool, caches_dir, emit, ensure
 from memory import (Memory, add_review_to_note, add_summary_to_note, build_summary_prompt, merge_profile, parse_json_object,
                     transcript_of)
 from recap import build_recap_prompt, write_recap
+from conversation_map import backlog as map_backlog, build_prompt as build_map_prompt, known_subjects as map_subjects, write_extra as write_map_extra
 from web_tools import Connectivity, WebSession, has_figures
 from vision import Vision
 from research import Researcher, search as web_search_backend
@@ -3643,6 +3644,8 @@ def main() -> None:
                 gpu_jobs.put(lambda p=deferred_notes.pop(0): remember(p))
             while deferred_recaps:  # v0.13: recaps put off while this conversation ran
                 gpu_jobs.put(lambda p=deferred_recaps.pop(0): recap(p))
+            while deferred_extras:  # v0.17: map extras put off while this conversation ran
+                gpu_jobs.put(lambda p=deferred_extras.pop(0): map_extra(p))
             if speech["id"] != args.stt:
                 gpu_jobs.put(lambda: use_stt(args.stt))
             lats = st["latencies"]
@@ -3730,9 +3733,43 @@ def main() -> None:
                 emit("SESSION_SAVED", str(note))
         except Exception as exc:
             emit("ERROR", f"recap failed: {exc!r}")
+        if not map_extra(note):
+            return False
+        # v0.17: a quiet moment after a talk also fills in one older note that has a map but no extras yet.
+        for old_ in map_backlog(vault / "Sessions", limit=1):
+            if old_ != note and not lock.locked():
+                map_extra(old_)
+        return True
+
+    def map_extra(note: Path) -> bool:
+        """v0.17 Conversation map extras (Why/How ladder, suggested next questions, History subjects): one call
+        after the Recap, never during a talk. Returns False when a new talk started (it runs after that one)."""
+        t0 = time.time()
+        try:
+            text_ = note.read_text(encoding="utf-8")
+            prompt = build_map_prompt(text_, vault, map_subjects(vault / "Sessions"))
+            if not prompt:
+                return True
+            chat = tokenizer.apply_chat_template([{"role": "user", "content": prompt}],
+                                                 add_generation_prompt=True, tokenize=False,
+                                                 enable_thinking=False)
+            parts = []
+            for r in stream_generate(lm, tokenizer, chat, max_tokens=700, sampler=make_sampler(temp=0.2)):
+                if lock.locked():
+                    deferred_extras.append(note)
+                    emit("MEMORY", f"map extras deferred after {time.time() - t0:.1f}s: a new conversation started")
+                    return False
+                parts.append(r.text)
+            ok_ = write_map_extra(note, "".join(parts))
+            emit("MEMORY", f"map extras {'written' if ok_ else 'skipped'} in {time.time() - t0:.1f}s ({note.name})")
+            if ok_:
+                emit("SESSION_SAVED", str(note))
+        except Exception as exc:
+            emit("ERROR", f"map extras failed: {exc!r}")
         return True
 
     deferred_recaps: list[Path] = []
+    deferred_extras: list[Path] = []
 
     async def handle_root(_):
         resp = web.FileResponse(ui_dir / "index.html")

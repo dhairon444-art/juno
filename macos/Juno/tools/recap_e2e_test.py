@@ -107,7 +107,7 @@ async def main() -> int:
     if notes:
         txt = notes[-1].read_text()
         rc = re.search(r"%% recap start %%\n(.*?)%% recap end %%", txt, re.S)
-        print("note:", notes[-1], "| map:", "## Topic map" in txt, "| recap:", bool(rc),
+        print("note:", notes[-1], "| map:", "## Conversation map" in txt, "| recap:", bool(rc),
               "| block ids:", len(re.findall(r"^\^t\d+", txt, re.M)))
         if rc:
             print(rc.group(1))

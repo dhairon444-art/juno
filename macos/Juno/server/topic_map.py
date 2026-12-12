@@ -839,7 +839,7 @@ class TopicMap:
         state = json.dumps(self.to_state(), ensure_ascii=False, separators=(",", ":")).replace("%%", "% %")
         return "\n".join([
             "%% topic-map start %%",
-            "## Topic map", "",
+            "## Conversation map", "",
             f"Style: {STYLE_NAMES[style]}" + (" (picked by hand)" if self.pinned else " (picked by Juno)"), "",
             *blocks,
             "**Talked about:** " + (", ".join(covered) or "nothing yet"), "",

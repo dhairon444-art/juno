@@ -102,7 +102,7 @@ async def main() -> int:
     notes = sorted((vault / "Sessions").rglob("*.md"))
     if notes:
         txt = notes[-1].read_text()
-        print("note:", notes[-1].name, "has map:", "## Topic map" in txt, "details:", "**Details:**" in txt, "style line:",
+        print("note:", notes[-1].name, "has map:", "## Conversation map" in txt, "details:", "**Details:**" in txt, "style line:",
               (re.search(r"^Style: .*$", txt, re.M) or [""])[0])
     return 0
 

@@ -146,9 +146,9 @@ def main() -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "maps.json").write_text(json.dumps(ev["maps"]))
     note = replace_note_section("# x\n\n## Transcript\n\nhi\n", tm.note_section())
-    assert "## Topic map" in note and note.index("## Topic map") < note.index("## Transcript")
+    assert "## Conversation map" in note and note.index("## Conversation map") < note.index("## Transcript")
     again = replace_note_section(note, tm.note_section())
-    assert again.count("## Topic map") == 1
+    assert again.count("## Conversation map") == 1
     back = TopicMap.from_note(note)
     assert back and back.turn == tm.turn and back.nodes.keys() == tm.nodes.keys()
     # junk never breaks the map
