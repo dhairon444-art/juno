@@ -1493,17 +1493,49 @@ def main() -> None:
             def alive() -> bool:
                 return not st["closed"] and topics_on["on"]
 
+            user_ = " / ".join(u_ for u_, _ in turns_)
+            reply_ = turns_[-1][1] if turns_ else ""   # numbers by rule: the newest reply only (an update can cover
+                                                       # two turns, and its topic is the newest one)
+            early_: dict = {}
+
+            def trim_pending() -> None:   # once per update: these turns are on the map now
+                if not early_.get("trimmed"):
+                    early_["trimmed"] = True
+                    topics_on["pending"] = topics_on["pending"][len(turns_):] if topics_on["pending"][:len(turns_)] == turns_ else topics_on["pending"]
+
+            def early(text_: str) -> None:
+                # v0.13: the topic lines (and the numbers taken from the reply by rule) land first; the talker's
+                # D lines follow in done().
+                t0_ = time.perf_counter()
+                topics.apply(text_, user=user_, reply=reply_)
+                early_["n"] = len(text_)
+                early_["cpu_ms"] = (time.perf_counter() - t0_) * 1000
+                trim_pending()
+                event(**topics.event())
+
             def done(text_: str) -> None:
-                topics.apply(text_, user=" / ".join(u_ for u_, _ in turns_))
-                topics_on["pending"] = topics_on["pending"][len(turns_):] if topics_on["pending"][:len(turns_)] == turns_ else topics_on["pending"]
+                t0_ = time.perf_counter()
+                if "n" in early_:
+                    topics.extend(text_[early_["n"]:])
+                else:
+                    topics.apply(text_, user=user_, reply=reply_)
+                cpu_ms = early_.get("cpu_ms", 0.0) + (time.perf_counter() - t0_) * 1000
+                trim_pending()
                 topics.last_ms = stats_.get("busy_ms", 0.0)
                 event(**topics.event())
+                n_det = sum(len(n_.get("d") or []) for n_ in topics.nodes.values())
                 emit("TOPICS", f"turn {topics.turn}: {stats_.get('prompt', 0)} new prompt tokens (fixed prefix "
                                f"{stats_.get('prefix', 0)}, cached={stats_.get('cached')}), {stats_.get('out', 0)} out, "
                                f"gpu {stats_.get('busy_ms', 0):.0f} ms, wall {stats_.get('wall_ms', 0):.0f} ms, "
-                               f"{len(topics.nodes)} topics, style {topics.style()}: {stats_.get('text', '')[:300]!r}")
-            idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] != ("topics", id(topics))]
-            idle_jobs.append((("topics", id(topics)), topic_job.steps(topics, turns_, topic_quiet, alive, done, stats_)))
+                               f"topics at {stats_.get('early_ms', stats_.get('wall_ms', 0)):.0f} ms, cpu {cpu_ms:.1f} ms, "
+                               f"{len(topics.nodes)} topics, {n_det} details, style {topics.style()}: "
+                               f"{stats_.get('text', '')[:400]!r}")
+            # A job that already put its topics on the map only has its few D lines left: it finishes first (its
+            # turns are off the pending list); one that hasn't is replaced, and this update covers its turns too.
+            idle_jobs[:] = [j_ for j_ in idle_jobs if not (isinstance(j_[0], tuple) and j_[0][:2] == ("topics", id(topics))
+                                                         and not j_[0][2].get("trimmed"))]
+            idle_jobs.append((("topics", id(topics), early_), topic_job.steps(topics, turns_, topic_quiet, alive, done,
+                                                                              stats_, early=early)))
             gpu_jobs.put(lambda: None)   # wake the GPU thread
 
         CARRY_S = 150.0   # how long unanswered words wait for the next turn
@@ -3546,7 +3578,7 @@ def main() -> None:
             gpu_jobs.put(done.set)
             await asyncio.to_thread(done.wait, 10)
             def drop_topics() -> None:   # GPU thread: the map's own cache (~0.1 GB) leaves with the talk
-                idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] != ("topics", id(topics))]
+                idle_jobs[:] = [j_ for j_ in idle_jobs if not (isinstance(j_[0], tuple) and j_[0][:2] == ("topics", id(topics)))]
                 topic_job.cache = None
             gpu_jobs.put(drop_topics)
             path = recorder.finish()

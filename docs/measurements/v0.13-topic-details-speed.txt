@@ -1,0 +1,126 @@
+v0.13 topic details (owner's pick A): background cost, measured 12 Dec 2026 on the M4 24 GB, scratch Qwen3-4B-Instruct-2507-4bit
+talker (never the owner's running Juno). Same six-turn Japan talk as v0.12 (docs/measurements/v0.12-topic-map-speed.txt).
+
+Summary, v0.12 -> v0.13 (turns 2-6, median):
+  GPU per update            1861 ms -> 1996 ms   (+135 ms, +7%; the D lines are 0-2 more lines per update)
+  topics on the map         1861 ms -> 1774 ms   (the topic lines are applied as soon as the D lines start)
+  output tokens             48      -> 50
+  new prompt tokens         155     -> 184       (the map the talker reads now has the newest 2 reasons/questions
+                                                  of recently covered topics)
+  fixed prompt (cached)     550     -> 748       (read once per talk: first update 3544 -> 4467 ms GPU)
+  longest single step       253 ms  -> 198 ms    (the most a reply could ever wait; steps only run while quiet)
+  peak above the weights    316 MB  -> 369 MB    (+53 MB, freed when the talk ends)
+  numbers by rule (CPU)     0.05 ms per 1,200-character reply; applying an update 1-3 ms CPU
+  reply speed               unchanged: the update only runs after the reply has been spoken, while nobody speaks
+
+End to end (tools/topic_e2e_test.py, scratch engine on port 18765, scratch vault, Chat mode, five e-bike turns with
+long markdown replies): every turn got a map, the session note has the map and the Details list. Per update 4.0-6.9 s
+GPU when an update covers two turns (the test sends turns back to back), topics on the map 6.9-11.9 s after the update
+started (the first update of a talk reads the 1,780-token prompt in 32-token idle steps).
+
+Found by the end-to-end runs and fixed before the commit (offline, no second GPU run):
+  - a newer turn replaced an update that had already put its topics up, losing its D lines; it now finishes first
+  - numbers by rule: skip Juno's questions back, bare years, and numbers the user said (the "9 km" said back in
+    every reply); each number goes to the turn's topic its sentence names; none when the reply names no topic of
+    the turn (an update covering two turns: "15 min cook time" had landed under "Test ride")
+
+--- tools/topic_speed_test.py output (v0.13) ---
+loaded mlx-community/Qwen3-4B-Instruct-2507-4bit in 1.0s, 2.26 GB active
+
+turn 1: prompt 821 new (+748 fixed, cached=False), 59 out, gpu 4467 ms, wall 4469 ms, 55 steps, longest step 198 ms, topics at 4226 ms, style explore (Auto: exploring a subject)
+  steps ms: [134, 98, 102, 102, 102, 101, 102, 102, 106, 103, 105, 104, 105, 105, 105, 104, 109, 107, 108, 107, 107, 107, 109, 110, 134, 198, 60, 59, 60, 58, 56, 56, 54, 57, 58, 58, 56, 60, 61, 63, 59, 53, 55, 54, 54, 54, 55, 54, 55, 54, 53, 55, 53, 54, 27]
+  C trip "Two weeks in Japan" < root
+  W trip "April"
+  C timing "When to go" < trip
+  C location "Where to base yourself" < trip
+  C budget "Budget" < trip
+  S plan
+  D trip ? "When should we start planning?"
+
+turn 2: prompt 115 new (+748 fixed, cached=True), 50 out, gpu 1827 ms, wall 1828 ms, 28 steps, longest step 176 ms, topics at 1490 ms, style explore (Auto: holding Explore)
+  steps ms: [120, 107, 107, 176, 54, 54, 55, 54, 54, 56, 54, 54, 54, 53, 55, 54, 53, 54, 54, 57, 56, 56, 56, 56, 55, 56, 57, 56]
+  C blossoms "Cherry blossoms peak" < timing
+  V Tokyo | Peak | Late March to early April
+  V Kyoto | Peak | Late March to early April
+  D blossoms r "Peaks move a week either way"
+  END
+
+turn 3: prompt 148 new (+748 fixed, cached=True), 81 out, gpu 2796 ms, wall 2797 ms, 45 steps, longest step 184 ms, topics at 2553 ms, style compare (Auto: Compare, options side by side)
+  steps ms: [121, 110, 110, 109, 184, 57, 57, 58, 56, 57, 56, 57, 55, 58, 60, 60, 56, 53, 52, 53, 53, 53, 53, 53, 54, 53, 53, 54, 54, 54, 54, 54, 54, 54, 54, 54, 55, 55, 55, 54, 54, 54, 54, 55, 27]
+  C tokyo "Tokyo" < location
+  C kyoto "Kyoto" < location
+  V Tokyo | Hotels | More hotels
+  V Tokyo | Nightlife | More nightlife
+  V Kyoto | Pace | Slower
+  V Kyoto | Booking | Books up fast
+  N split "Split trip between Tokyo and Kyoto" < location
+  S compare
+  D location ? "Should we split the trip?"
+
+turn 4: prompt 186 new (+748 fixed, cached=True), 44 out, gpu 1880 ms, wall 1880 ms, 27 steps, longest step 181 ms, topics at 1604 ms, style decide (Auto: Decide, a choice or a question)
+  steps ms: [120, 108, 107, 108, 108, 181, 55, 55, 55, 55, 54, 55, 55, 54, 54, 55, 54, 54, 55, 55, 55, 55, 56, 55, 55, 55, 55]
+  C pass "JR pass worth it" < budget
+  V pass | Trips | One long trip
+  V pass | City travel | Suica card simpler
+  D pass r "Only if multiple long train trips"
+  END
+
+turn 5: prompt 184 new (+748 fixed, cached=True), 48 out, gpu 1996 ms, wall 1996 ms, 29 steps, longest step 176 ms, topics at 1774 ms, style decide (Auto: Decide, a choice or a question)
+  steps ms: [121, 107, 108, 108, 108, 176, 54, 54, 56, 54, 55, 55, 56, 55, 55, 55, 56, 56, 57, 57, 55, 55, 55, 55, 55, 54, 55, 54, 58]
+  C budget "Budget" < root
+  C hotels "Hotels" < budget
+  C food "Food" < budget
+  C trains "Trains" < budget
+  S explore
+  D budget ? "What's the total budget?"
+
+turn 6: prompt 209 new (+748 fixed, cached=True), 75 out, gpu 2805 ms, wall 2806 ms, 44 steps, longest step 180 ms, topics at 2562 ms, style plan (Auto: Plan, times and phases in order)
+  steps ms: [122, 106, 108, 111, 109, 111, 180, 54, 54, 56, 54, 53, 52, 53, 51, 54, 56, 56, 57, 54, 53, 56, 53, 53, 53, 52, 52, 53, 53, 54, 53, 53, 53, 53, 53, 54, 53, 54, 55, 60, 52, 53, 52, 26]
+  C week1 "Week one Tokyo" < timing
+  C week2 "Week two Kyoto" < timing
+  W week1 "Week one"
+  W week2 "Week two"
+  N nara "Nara day trip" < kyoto
+  N hakone "Hakone visit" < trains
+  S plan
+  D week1 d "Week one in Tokyo"
+
+cache + activations above the weights: 369 MB peak
+median gpu per update (turns 2-6): 1996 ms; longest single step: 198 ms
+median topics-ready (turns 2-6): 1774 ms; median out tokens: 50; median new prompt: 184
+
+final outline:
+  ● Two weeks in Japan
+      ? When should we start planning?
+    ● When to go
+      ● Cherry blossoms peak
+          r Peaks move a week either way
+      ● Week one Tokyo  [Week one in Tokyo]
+          d Week one in Tokyo
+      ● Week two Kyoto
+    ● Where to base yourself
+        ? Should we split the trip?
+      ● Tokyo
+      ● Kyoto
+        ○ Nara day trip
+      ○ Split trip between Tokyo and…
+    ● Budget
+        ? What's the total budget?
+      ● JR pass worth it
+          r Only if multiple long train trips
+      ● Hotels
+      ● Food
+      ● Trains
+        ○ Hakone visit
+
+--- tools/topic_e2e_test.py output (second run) ---
+'Is an e-bike worth it for my 9 km commute? I spend about $45 a week on the train.': reply 19.4s, map 11.94s after the reply, 3 topics, 2 details, style decide
+"There's a big hill on my route. Hub motor or mid-drive? Say a hub bike is $1,900 and a mid-drive $3,200.": reply 15.7s, map 1.01s after the reply, 3 topics, 2 details, style decide
+"What about theft? I'd lock it outside the library.": reply 19.6s, map 6.93s after the reply, 6 topics, 3 details, style decide
+"Okay, I'll test ride both this Saturday.": reply 14.0s, map 0.50s after the reply, 6 topics, 4 details, style decide
+'Different thing: what should I cook tonight with chickpeas and spinach?': reply 28.9s, map 7.08s after the reply, 11 topics, 6 details, style decide
+pinned: explore Pinned to Explore for this talk
+JUNO_TOPICS turn 1: 1032 new prompt tokens (fixed prefix 748, cached=False), 150 out, gpu 6870 ms, wall 28658 ms, topics at 11877 ms, cpu 3.3 ms, 3 topics, 2 details, style decide: 'C commute "9 km commute" < root  \nC train "Train cost" < commute  \nC ebike "E-bike cost" < commute  \nV train | Cost | $2340/year  \nV ebike | Initial | $2000–$4000  \nV ebike | Annual | $100–$300 maintenance  \nV eb
+JUNO_TOPICS turn 2: 285 new prompt tokens (fixed prefix 748, cached=True), 112 out, gpu 3990 ms, wall 21383 ms, topics at 6872 ms, cpu 1.1 ms, 6 topics, 4 details, style decide: 'C hub "Hub motor" < root\nC mid "Mid-drive" < root\nV hub | Hill performance | Excellent\nV hub | Cost | $1,900\nV hub | Weight | Lighter\nV hub | Battery life | Long\nV mid | Hill performance | Good\nV mid | Cost | $3,20
+JUNO_TOPICS turn 3: 282 new prompt tokens (fixed prefix 748, cached=True), 64 out, gpu 5616 ms, wall 7688 ms, topics at 7013 ms, cpu 1.5 ms, 11 topics, 7 details, style explore: 'C ride "Test ride" < root\nC hill "Hill climbing" < ride\nC flat "Flat terrain" < ride\nC battery "Battery life" < ride\nC comfort "Comfort and handling" < ride\nS explore\nD ride ? "Which bike feels better on the hill?"\
+note: 2026-12-12 1110.md has map: True details: True style line: Style: Explore (picked by hand)

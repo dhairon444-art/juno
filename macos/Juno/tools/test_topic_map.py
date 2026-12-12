@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
-from topic_map import TopicMap, replace_note_section, small_talk  # noqa: E402
+from topic_map import TopicMap, key_figure, replace_note_section, rule_numbers, small_talk  # noqa: E402
 
 TURNS = [
     ("I want to plan two weeks in Japan in April.",
@@ -19,6 +19,74 @@ TURNS = [
     ("Let's split it: week one Tokyo, week two Kyoto.",
      'C plan "Itinerary" < root\nC w1 "Week 1 Tokyo" < plan\nW w1 "Week 1"\nC w2 "Week 2 Kyoto" < plan\nW w2 "Week 2"\nN nara "Nara day trip" < plan\nW nara "Week 2"\nS plan\nEND'),
 ]
+
+
+EBIKE = [
+    ("Is an e-bike worth it for my 9 km commute? I spend about $45 a week on the train.",
+     "Probably yes on cost. $45 a week is about $2,340 a year, and servicing plus insurance runs about $350 a year, "
+     "so a $2,500 bike pays for itself in about 15 months.",
+     'C root "E-bike for the commute"\nC cost "Cost and payback" < root\nN motor "Hub or mid-drive" < root\n'
+     'S decide\nD cost r "Train fares cost more than running a bike"\nEND'),
+    ("There's a big hill near Royal Parade. Hub motor or mid-drive?",
+     "A mid-drive climbs better because it works through the gears; a hub motor is cheaper and simpler. Compare a hub "
+     "bike around $1,900 with a mid-drive around $3,200. In Victoria the limit is 250 W and 25 km/h.",
+     'C motor "Hub or mid-drive" < root\nQ motor "Hub or mid-drive?"\nV Hub | Price | $1,900\n'
+     'V Mid-drive | Price | $3,200\nD motor r "Mid-drive climbs better, uses the gears"\n'
+     'D motor ? "Which one, after a test ride?"\nEND'),
+]
+
+
+def details_checks() -> None:
+    nums = rule_numbers("Probably yes. $45 a week is about $2,340 a year, and a $2,500 bike pays back in about 15 months.\n"
+                        "| Hub | $1,900 |\n1. First point")
+    print("rule numbers:", nums)
+    assert nums and "$45" in nums[0] and len(nums) <= 2 and not any("1,900" in n for n in nums), nums
+    assert rule_numbers("Sure, happy to help with that.") == []
+    assert key_figure("Hub bike around $1,900 with a mid-drive around $3,200") == "$1,900 vs $3,200"
+    assert key_figure("Insurance runs about $150 to $250 a year") == "$150–$250 a year"
+    tm = TopicMap()
+    for user, reply, out in EBIKE:
+        cut = out.index("\nD ")
+        tm.apply(out[:cut], user, reply)      # topic lines first, as the engine does on the talker's first D line
+        assert not any(d["k"] != "#" and d["turn"] == tm.turn for n in tm.nodes.values() for d in n.get("d", [])), \
+            "only rule numbers until the D lines arrive"
+        tm.extend(out[cut:])
+    cost, motor = tm.nodes["cost"], tm.nodes["motor"]
+    kinds = [d["k"] for d in motor["d"]]
+    print("motor details:", motor["d"], "key:", tm.key("motor"))
+    assert "r" in kinds and "?" in kinds and "#" in kinds, kinds
+    assert tm.details("motor")[0]["k"] == "?"      # open questions first
+    assert any(d["k"] == "#" for d in cost["d"]) and tm.key("cost")
+    assert len([d for d in motor["d"] if d["k"] != "#"]) <= 3
+    # a repeated detail is dropped
+    n0 = len(motor["d"]); tm.extend('D motor r "Mid-drive climbs better using the gears"\nEND'); assert len(motor["d"]) == n0
+    ev = tm.event()
+    row = next(r for r in ev["outline"] if r["id"] == "motor")
+    assert row["details"] and row["key"]
+    assert "*" in ev["maps"]["explore"] and "`" in ev["maps"]["explore"], ev["maps"]["explore"]
+    note = tm.note_section()
+    assert "**Details:**" in note and "Hub or mid-drive" in note
+    back = TopicMap.from_note(note)
+    assert back.nodes["motor"]["d"] == motor["d"]
+    print("--- e-bike explore\n" + ev["maps"]["explore"])
+
+
+def news_checks() -> None:
+    """The 11 Dec news talk's faults: a reused id moved a topic under the wrong parent, and a new id repeated a
+    topic already on the map. Lines as the talker wrote them (server.log, turns 3, 4, 5 and 10)."""
+    tm = TopicMap()
+    tm.apply('C news "Today\'s news" < root\nC energy "Energy sector" < news\nEND')
+    tm.apply('C energy "Energy sector history" < energy\nN renewables "Renewable growth" < energy\nN solar "Solar energy" < renewables\nEND')
+    tm.apply('C growth "Renewable growth" < renewables\nN solar "Solar expansion" < growth\nEND')
+    tm.apply('C cyber "Cyberattacks" < root\nC data "Personal data exposure" < cyber\nC warning "Government data warning" < data\nEND')
+    tm.apply('C heatwave "Southeast heatwave" < root\nC warning "Heat warnings" < heatwave\nC bushfires "Bushfire risk" < heatwave\nEND')
+    labels = [n["l"] for n in tm.nodes.values()]
+    assert labels.count("Renewable growth") == 1, labels
+    assert tm.nodes["warning"]["l"] == "Government data warning" and tm.nodes["warning"]["p"] == "data"
+    heat = next(k for k, n in tm.nodes.items() if n["l"] == "Heat warnings")
+    assert tm.nodes[heat]["p"] == "heatwave", tm.nodes[heat]
+    assert tm.nodes["energy"]["l"] == "Energy sector history"      # same topic, new wording: relabelled in place
+    print("news ok:", heat, tm.alias)
 
 
 def main() -> int:
@@ -49,6 +117,8 @@ def main() -> int:
     tm.apply("Sure! Here is the map:\n```\nC 12 bad\nN x \"\" < y\nEND", "ok then")
     tm.set_style("compare"); assert tm.style() == "compare"; tm.set_style("auto"); assert tm.style() == tm.auto
     print("--- note\n" + tm.note_section()[:600])
+    details_checks()
+    news_checks()
     print("OK")
     return 0
 

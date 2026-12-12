@@ -8,12 +8,25 @@ import WebKit
 // so the session note saves the same style. A dotted (suggested) topic, clicked in the map or the list, is
 // sent as your next turn.
 
+// v0.13 (owner's pick A, 12 Dec 2026): each topic carries its details (numbers taken from the reply by rule, and
+// the talker's reasons, open questions and decisions), listed under it here; the map box shows one key figure.
+struct TopicDetail: Equatable, Hashable {
+    let kind: String   // "#" number or fact, "r" reason, "?" open question, "d" decided
+    let text: String
+    let turn: Int
+
+    var glyph: String { ["#": "#", "r": "→", "?": "?", "d": "✓"][kind] ?? "·" }
+    var what: String { ["#": "Number", "r": "Reason", "?": "Open question", "d": "Decided"][kind] ?? "Detail" }
+}
+
 struct TopicRow: Identifiable, Equatable {
     let id: String
     let label: String
     let depth: Int
     let status: String   // cov, cur (talked about in the last turn) or sug (worth exploring next)
     let turn: Int
+    var key: String = ""
+    var details: [TopicDetail] = []   // newest first, open questions before the rest
 }
 
 @MainActor
@@ -45,6 +58,7 @@ final class TopicMapStore: ObservableObject {
     var isEmpty: Bool { rows.isEmpty }
     var covered: Int { rows.filter { $0.status != "sug" }.count }
     var open: Int { rows.filter { $0.status == "sug" }.count }
+    var detailCount: Int { rows.reduce(0) { $0 + $1.details.count } }
 
     func apply(_ e: [String: Any]) {
         if (e["reset"] as? Bool) == true {
@@ -59,7 +73,12 @@ final class TopicMapStore: ObservableObject {
         maps = ((e["maps"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? String }
         rows = ((e["outline"] as? [[String: Any]]) ?? []).map { d in
             TopicRow(id: d["id"] as? String ?? UUID().uuidString, label: d["label"] as? String ?? "",
-                     depth: d["depth"] as? Int ?? 0, status: d["status"] as? String ?? "sug", turn: d["turn"] as? Int ?? 0)
+                     depth: d["depth"] as? Int ?? 0, status: d["status"] as? String ?? "sug", turn: d["turn"] as? Int ?? 0,
+                     key: d["key"] as? String ?? "",
+                     details: ((d["details"] as? [[String: Any]]) ?? []).compactMap { x in
+                         guard let t = x["t"] as? String, !t.isEmpty else { return nil }
+                         return TopicDetail(kind: x["k"] as? String ?? "#", text: t, turn: x["turn"] as? Int ?? 0)
+                     })
         }
     }
 
@@ -83,14 +102,17 @@ final class TopicMapStore: ObservableObject {
     nonisolated static func setOnScreen(_ on: Bool) { UserDefaults.standard.set(on, forKey: "junoTopicMapOnScreen") }
 
     /// Screenshots and UI checks (-JunoDemo topics): a map the engine wrote, from -JunoDemoTopics <file.json>.
-    func loadDemo() {
+    @discardableResult
+    func loadDemo() -> [(String, String)]? {
         guard let p = UserDefaults.standard.string(forKey: "JunoDemoTopics"),
               let d = try? Data(contentsOf: URL(fileURLWithPath: p)),
-              let e = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
+              let e = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         apply(e)
         if let s = UserDefaults.standard.string(forKey: "JunoDemoTopicStyle"), Self.styles.contains(where: { $0.id == s }) {
             pinned = s; reason = "Pinned to \(Self.styles.first { $0.id == s }!.name) for this talk"
         }
+        let pairs = ((e["turns"] as? [[String]]) ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
+        return pairs.isEmpty ? nil : pairs
     }
 }
 
@@ -105,9 +127,11 @@ struct TopicMapPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Text(store.isEmpty ? "No topics yet" : "\(store.covered) talked · \(store.open) open")
+                Text(store.isEmpty ? "No topics yet" : "\(store.covered) talked · \(store.open) open"
+                     + (store.detailCount > 0 ? " · \(store.detailCount) details" : ""))
                     .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted).lineLimit(1)
-                    .help("\(store.covered) topics talked about, \(store.open) worth exploring next")
+                    .help("\(store.covered) topics talked about, \(store.open) worth exploring next, "
+                          + "\(store.detailCount) details: numbers, reasons, open questions and decisions")
                 Spacer(minLength: 4)
                 styleMenu
             }
@@ -170,7 +194,10 @@ struct TopicMapPanel: View {
     private var outline: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(store.rows) { r in TopicOutlineRow(row: r) { store.goInto(r.label, web: web) } }
+                ForEach(store.rows) { r in
+                    TopicOutlineRow(row: r) { store.goInto(r.label, web: web) }
+                    if !r.details.isEmpty { TopicDetailList(row: r) }
+                }
                 if store.isEmpty {
                     Text("Topics you talk about are listed here, with the ones worth exploring next.")
                         .font(.system(size: 11)).foregroundStyle(Mono.faint).padding(.vertical, 6)
@@ -178,6 +205,43 @@ struct TopicMapPanel: View {
                 }
             }
         }
+    }
+}
+
+/// The details under a topic: the current topic shows all of them; others show their open questions (always,
+/// however old) and the newest two, with a "+N more" line that opens the rest.
+struct TopicDetailList: View {
+    let row: TopicRow
+    @State private var expanded = false
+
+    var body: some View {
+        let all = row.status == "cur" || expanded
+        let open = row.details.filter { $0.kind == "?" }
+        let shown = all ? row.details : Array(row.details.prefix(max(2, open.count)))
+        let hidden = row.details.count - shown.count
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(shown, id: \.self) { d in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(d.glyph).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Mono.faint)
+                        .frame(width: 10)
+                    Text(d.text).font(.system(size: 11))
+                        .foregroundStyle(d.kind == "?" || d.kind == "d" ? Mono.text : Mono.muted)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .help("\(d.what), turn \(d.turn): \(d.text)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(d.what): \(d.text)")
+            }
+            if hidden > 0 || (expanded && row.status != "cur") {
+                Button { expanded.toggle() } label: {
+                    Text(expanded ? "Show less" : "+\(hidden) more").font(.system(size: 10)).foregroundStyle(Mono.faint)
+                }
+                .buttonStyle(.plain).padding(.leading, 16)
+                .accessibilityLabel(expanded ? "Show fewer details for \(row.label)" : "Show \(hidden) more details for \(row.label)")
+            }
+        }
+        .padding(.leading, 4 + 11 + 7 + CGFloat(min(row.depth, 6)) * 12).padding(.trailing, 4).padding(.bottom, 4)
     }
 }
 

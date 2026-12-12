@@ -973,7 +973,10 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
                      Turn(speaker: .juno, text: "Tokyo is the big city with more hotels and nightlife; Kyoto is temples and a slower pace, and books up fast in April."),
                      Turn(speaker: .you, text: "Let's split it: week one Tokyo, week two Kyoto."),
                      Turn(speaker: .juno, text: "Good plan. Week one in Tokyo, then the train to Kyoto for week two. Nara is an easy day trip from Kyoto, and Hakone fits between them.")]
-            TopicMapStore.shared.loadDemo()
+            // v0.13: the map file can carry the talk it came from ("turns": [[you, juno], ...]).
+            if let pairs = TopicMapStore.shared.loadDemo() {
+                turns = pairs.flatMap { [Turn(speaker: .you, text: $0.0), Turn(speaker: .juno, text: $0.1)] }
+            }
         case "hearing": state = .hearing; turns = [you1, aria1, Turn(speaker: .you, text: "Okay, and what about the pyramids")]; micLevel = 0.18
         case "thinking":
             state = .thinking; turns = [you1]

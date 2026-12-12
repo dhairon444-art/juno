@@ -47,7 +47,12 @@ def main() -> int:
     rows = []
     for user, reply in TALK:
         stats, box = {}, {}
-        gen = job.steps(tm, [(user, reply)], lambda: True, lambda: True, lambda t: box.setdefault("text", t), stats)
+
+        def early(t):   # v0.13: topic lines land first, as in the engine
+            box["early"] = t
+            tm.apply(t, user, reply)
+        gen = job.steps(tm, [(user, reply)], lambda: True, lambda: True, lambda t: box.setdefault("text", t), stats,
+                        early=early)
         longest, n_steps, steps = 0.0, 0, []
         while True:
             s0 = time.perf_counter()
@@ -59,11 +64,15 @@ def main() -> int:
                 steps.append(round((time.perf_counter() - s0) * 1000))
                 longest = max(longest, time.perf_counter() - s0)
                 n_steps += 1
-        tm.apply(box.get("text", ""), user)
+        if "early" in box:
+            tm.extend(box.get("text", "")[len(box["early"]):])
+        else:
+            tm.apply(box.get("text", ""), user, reply)
         rows.append((stats, longest, n_steps))
         print(f"\nturn {tm.turn}: prompt {stats['prompt']} new (+{stats['prefix']} fixed, cached={stats['cached']}), "
               f"{stats['out']} out, gpu {stats['busy_ms']:.0f} ms, wall {stats['wall_ms']:.0f} ms, "
-              f"{n_steps} steps, longest step {longest * 1000:.0f} ms, style {tm.style()} ({tm.reason})")
+              f"{n_steps} steps, longest step {longest * 1000:.0f} ms, topics at "
+              f"{stats.get('early_ms', stats['wall_ms']):.0f} ms, style {tm.style()} ({tm.reason})")
         print(f"  steps ms: {steps}")
         print("  " + box.get("text", "").strip().replace("\n", "\n  "))
     print(f"\ncache + activations above the weights: {(mx.get_peak_memory() - base) / 1e6:.0f} MB peak")
@@ -73,9 +82,15 @@ def main() -> int:
     if dump:
         import json
         Path(dump).write_text(json.dumps(tm.event()))
+    early = sorted(r[0].get("early_ms", r[0]["wall_ms"]) for r in rows[1:])
+    print(f"median topics-ready (turns 2-6): {early[len(early) // 2]:.0f} ms; median out tokens: "
+          f"{sorted(r[0]['out'] for r in rows[1:])[2]}; median new prompt: {sorted(r[0]['prompt'] for r in rows[1:])[2]}")
     print("\nfinal outline:")
     for r in tm.outline():
-        print("  " + "  " * r["depth"] + ("●" if r["status"] != "sug" else "○") + " " + r["label"])
+        print("  " + "  " * r["depth"] + ("●" if r["status"] != "sug" else "○") + " " + r["label"]
+              + (f"  [{r['key']}]" if r.get("key") else ""))
+        for d in r.get("details", []):
+            print("  " + "  " * r["depth"] + f"    {d['k']} {d['t']}")
     return 0
 
 

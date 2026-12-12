@@ -38,6 +38,8 @@
   svg g.head :is(text,tspan,span) { font-weight:600; fill:var(--text) !important; }
   svg g.rowh rect { fill:transparent !important; stroke:var(--line) !important; }
   svg g.rowh :is(text,tspan,span) { fill:var(--muted) !important; }
+  /* v0.13: the key figure, the second (italic) line of a box: smaller and muted */
+  svg g:is(.cov,.cur,.sug) tspan[font-style="italic"], svg g:is(.cov,.cur,.sug) em { fill:var(--muted) !important; color:var(--muted) !important; font-style:normal !important; font-size:10.5px; }
   svg .timeline-node line, svg line.lineWrapper, svg .lineWrapper line { stroke:var(--faint) !important; }
 </style>
 </head>

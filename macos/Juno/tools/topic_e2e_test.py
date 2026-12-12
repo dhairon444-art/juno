@@ -12,8 +12,11 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-TURNS = ["I want to plan two weeks in Japan in April.", "When do the cherry blossoms peak?",
-         "Should I base myself in Tokyo or Kyoto?", "Let's split it: week one Tokyo, week two Kyoto."]
+TURNS = ["Is an e-bike worth it for my 9 km commute? I spend about $45 a week on the train.",
+         "There's a big hill on my route. Hub motor or mid-drive? Say a hub bike is $1,900 and a mid-drive $3,200.",
+         "What about theft? I'd lock it outside the library.",
+         "Okay, I'll test ride both this Saturday.",
+         "Different thing: what should I cook tonight with chickpeas and spinach?"]   # v0.13: a new subject goes under root
 
 
 async def main() -> int:
@@ -72,13 +75,16 @@ async def main() -> int:
                         await asyncio.sleep(0.05)
                     if len(maps) > n0:
                         t_map, e = maps[-1]
+                        det = sum(len(r_.get("details") or []) for r_ in e["outline"])
                         print(f"{text!r}: reply {t_reply - t0:.1f}s, map {t_map - t_reply:.2f}s after the reply, "
-                              f"{len(e['outline'])} topics, style {e['style']}")
+                              f"{len(e['outline'])} topics, {det} details, style {e['style']}")
                     else:
                         print(f"{text!r}: reply {t_reply - t0:.1f}s, NO MAP")
                 await ws.send_str(json.dumps({"type": "topic_style", "style": "explore"}))
                 await asyncio.sleep(1)
                 print("pinned:", maps[-1][1].get("pinned"), maps[-1][1].get("reason"))
+                if len(sys.argv) > 3:   # the last map event, for screenshots (-JunoDemoTopics)
+                    Path(sys.argv[3]).write_text(json.dumps(maps[-1][1]))
                 await ws.close()
                 rd.cancel()
             await asyncio.sleep(4)
@@ -96,7 +102,7 @@ async def main() -> int:
     notes = sorted((vault / "Sessions").rglob("*.md"))
     if notes:
         txt = notes[-1].read_text()
-        print("note:", notes[-1].name, "has map:", "## Topic map" in txt, "style line:",
+        print("note:", notes[-1].name, "has map:", "## Topic map" in txt, "details:", "**Details:**" in txt, "style line:",
               (re.search(r"^Style: .*$", txt, re.M) or [""])[0])
     return 0
 
