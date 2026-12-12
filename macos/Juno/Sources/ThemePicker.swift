@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// Settings › Appearance › Theme (v0.15): the four themes as cards, each showing its dark and light halves.
+/// Settings › Appearance › Theme (v0.16): the three themes as cards, each showing its dark and light halves.
 /// Choosing one applies it at once to every open window; nothing else changes.
 struct ThemePicker: View {
-    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.pulse.rawValue
+    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.mono.rawValue
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 10)], spacing: 10) {
             ForEach(JunoPalette.allCases) { p in
-                Button { JunoPalette.set(p); paletteID = p.rawValue } label: { ThemeCardView(palette: p, selected: paletteID == p.rawValue) }
+                Button { JunoPalette.set(p); paletteID = p.rawValue } label: { ThemeCardView(palette: p, selected: JunoPalette.saved(paletteID) == p) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(p.name) theme")
-                    .accessibilityAddTraits(paletteID == p.rawValue ? .isSelected : [])
+                    .accessibilityAddTraits(JunoPalette.saved(paletteID) == p ? .isSelected : [])
             }
         }
         .padding(.vertical, 4)
@@ -53,7 +53,7 @@ struct ThemeSwatch: View {
                     if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
                 }
                 ctx.stroke(p, with: .color(c(palette.voiceInk(.speaking, dark: dark))),
-                           style: StrokeStyle(lineWidth: palette == .paper ? 1.1 : 1.6, lineCap: .round))
+                           style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
             }
             .frame(height: 14)
             RoundedRectangle(cornerRadius: 2).fill(c(t.line)).frame(height: 4)
@@ -70,8 +70,8 @@ struct ThemeSwatch: View {
 
 import WebKit
 
-/// Replies are drawn by ui/vendor/reply.html in a web view: the theme reaches them as CSS variables (Grid, Paper)
-/// and a serif face (Paper). Monochrome and Pulse keep the page's own colours.
+/// Replies are drawn by ui/vendor/reply.html in a web view: the theme reaches them as CSS variables (Atomic, Grid)
+/// and its type (Atomic: typewriter; Grid: monospaced with a "juno>" prompt). Monochrome keeps the page's own colours.
 extension JunoPalette {
     private final class Box { weak var view: WKWebView?; init(_ v: WKWebView) { view = v } }
     @MainActor private static var views: [Box] = []
@@ -83,15 +83,58 @@ extension JunoPalette {
             WKUserScript(source: "(function(){\(replyJS(current))})();", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         views.removeAll { $0.view == nil }
         views.append(Box(v))
-        if !observing {
-            observing = true
-            NotificationCenter.default.addObserver(forName: changed, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated {
-                    views.removeAll { $0.view == nil }
-                    for b in views { b.view?.evaluateJavaScript("(function(){\(replyJS(current))})();") }
+        observe()
+    }
+
+
+    @MainActor private static var maps: [Box] = []
+
+    /// v0.16: the topic map (ui/vendor/topicmap.html) in the theme: its colour variables, the theme's type, square
+    /// boxes (Grid) or dashed links (Atomic). Mermaid reads the variables once, so a theme change reloads the map
+    /// (it asks the app for its source again when ready).
+    @MainActor static func attachTopicMap(_ v: WKWebView) {
+        v.configuration.userContentController.addUserScript(
+            WKUserScript(source: "(function(){\(styleJS(mapCSS(current)))})();", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        maps.removeAll { $0.view == nil }
+        maps.append(Box(v))
+        observe()
+    }
+
+    @MainActor private static func observe() {
+        guard !observing else { return }
+        observing = true
+        NotificationCenter.default.addObserver(forName: changed, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                views.removeAll { $0.view == nil }
+                for b in views { b.view?.evaluateJavaScript("(function(){\(replyJS(current))})();") }
+                maps.removeAll { $0.view == nil }
+                for b in maps {
+                    guard let v = b.view else { continue }
+                    v.configuration.userContentController.removeAllUserScripts()
+                    v.configuration.userContentController.addUserScript(
+                        WKUserScript(source: "(function(){\(styleJS(mapCSS(current)))})();", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+                    v.reload()
                 }
             }
         }
+    }
+
+    static func mapCSS(_ p: JunoPalette) -> String {
+        guard p.styled else { return "" }
+        func vars(_ dark: Bool) -> String {
+            let t = p.tokens(dark: dark)
+            return "--bg:\(css(t.bg));--surface:\(css(t.raised));--raised:\(css(t.raised));--line:\(css(t.frame));--text:\(css(t.text));"
+                + "--muted:\(css(t.muted));--faint:\(css(t.frame));"
+        }
+        let type = p == .atomic ? "'American Typewriter','Courier New',serif" : "'SF Mono',ui-monospace,Menlo,monospace"
+        return ":root:root{\(vars(true))}@media (prefers-color-scheme: light){:root:root{\(vars(false))}}"
+            + "body,#m svg text,#m svg tspan{font-family:\(type) !important}"
+            + (p == .grid ? "#m svg rect{rx:0 !important;ry:0 !important}" : "#m svg path.flowchart-link,#m svg .edge-pattern-solid{stroke-dasharray:4 3}")
+            + "@media (prefers-color-scheme: dark){#m svg text{filter:drop-shadow(0 0 3px \(css(p.tokens(dark: true).trace)))}}"
+    }
+
+    static func styleJS(_ css: String) -> String {
+        "var s=document.getElementById('junoPalette');if(!s){s=document.createElement('style');s.id='junoPalette';document.head.appendChild(s);}s.textContent=\(jsString(css));"
     }
 
     /// Sets (or clears) a <style id="junoPalette"> whose :root:root rules win over the page's own.
@@ -102,21 +145,26 @@ extension JunoPalette {
     static func replyCSS(_ p: JunoPalette) -> String {
         func vars(_ dark: Bool) -> String {
             let t = p.tokens(dark: dark)
-            let link = p == .grid ? t.accent : t.text
-            return "--text:\(css(t.text));--muted:\(css(t.muted));--faint:\(css(t.faint));--line:\(css(t.line));--card:\(css(t.surface));"
-                + "--accent:\(css(p == .grid ? t.accent : t.text));--th-text:\(css(t.text));--th-bg:\(css(t.raised));--row-alt:\(css(t.surface));"
+            return "--text:\(css(t.text));--muted:\(css(t.muted));--faint:\(css(t.faint));--line:\(css(t.frame));--card:\(css(t.surface));"
+                + "--accent:\(css(t.accent));--th-text:\(css(t.text));--th-bg:\(css(t.raised));--row-alt:\(css(t.surface));"
                 + "--row-hover:\(css(t.hover));--quote:\(css(t.muted));--icode:\(css(t.raised));--btn-hover:\(css(t.hover));--kv-bg:\(css(t.surface));"
-                + "--kv-line:\(css(t.line));--edge:\(css(t.muted));--link:\(css(link));"
+                + "--kv-line:\(css(t.line));--edge:\(css(t.muted));--link:\(css(p == .atomic ? t.trace : t.accent));"
         }
+        let colours = ":root:root{\(vars(true))}@media (prefers-color-scheme: light){:root:root{\(vars(false))}}"
         switch p {
-        case .mono, .pulse: return ""
+        case .mono: return ""
+        case .atomic:
+            // A typewriter face for the reply, monospaced tables and code; phosphor glow in dark mode.
+            return colours
+                + "body{font-family:'American Typewriter','Courier New',serif !important;font-size:14px}"
+                + "table,code,pre{font-family:'SF Mono',ui-monospace,Menlo,monospace}th{text-transform:uppercase;letter-spacing:.06em}"
+                + "@media (prefers-color-scheme: dark){body{text-shadow:0 0 6px rgba(150,232,255,.35)}}"
         case .grid:
-            return ":root:root{\(vars(true))}@media (prefers-color-scheme: light){:root:root{\(vars(false))}}"
-                + "td,th,code{font-variant-numeric:tabular-nums}"
-        case .paper:
-            return ":root:root{\(vars(true))}@media (prefers-color-scheme: light){:root:root{\(vars(false))}}"
-                + "body{font-family:'New York','Iowan Old Style',Georgia,serif !important;font-size:14.5px}"
-                + "table{font-family:-apple-system,BlinkMacSystemFont,sans-serif}"
+            // A terminal: monospaced, a "juno>" prompt before the reply, glow in dark mode.
+            return colours
+                + "body{font-family:'SF Mono',ui-monospace,Menlo,monospace !important;font-size:13px}"
+                + "#r>:first-child::before{content:'juno> ';color:var(--accent)}td,th,code{font-variant-numeric:tabular-nums}"
+                + "@media (prefers-color-scheme: dark){body{text-shadow:0 0 6px rgba(80,240,140,.35)}}"
         }
     }
 

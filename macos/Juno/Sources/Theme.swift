@@ -65,15 +65,19 @@ extension EnvironmentValues {
 struct Themed: ViewModifier {
     @AppStorage("junoTheme") private var themeID = JunoTheme.aurora.rawValue
     @AppStorage("junoBackground") private var background = "theme"
-    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.pulse.rawValue
+    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.mono.rawValue
     func body(content: Content) -> some View {
         let theme = JunoTheme.mono
         let amoled = background == "amoled"
+        let palette = JunoPalette.saved(paletteID)
         content
             .environment(\.junoTheme, theme)
             .environment(\.amoled, amoled)
+            .environment(\.junoPalette, palette)
             .tint(Mono.accent)
-            .fontDesign(paletteID == JunoPalette.grid.rawValue ? .monospaced : .default)
+            .fontDesign(palette.styled ? .monospaced : .default)
+            .toggleStyle(PaletteToggleStyle())
+            .overlay { PaletteTexture(palette: palette).allowsHitTesting(false).ignoresSafeArea() }
             .background(amoled ? Color.black : Color.clear)
             .toolbarBackground(amoled ? AnyShapeStyle(Color.black) : AnyShapeStyle(.bar), for: .windowToolbar)
             .toolbarBackground(amoled ? .visible : .automatic, for: .windowToolbar)
@@ -118,8 +122,8 @@ extension View {
 }
 
 /// The window's colour tokens (dark and light follow the window's appearance). The names are historical: since
-/// v0.15 they follow the chosen palette (Settings › Appearance › Theme); under Monochrome and Pulse they are the
-/// original greys, and the accent is the text colour.
+/// v0.15 they follow the chosen palette (Settings › Appearance › Theme); under Monochrome they are the original
+/// greys, and the accent is the text colour.
 enum Mono {
     private static func dyn(_ pick: @escaping (JunoPalette.Tokens) -> UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { a in
@@ -139,22 +143,24 @@ enum Mono {
     static let sel = dyn { $0.sel }
     /// Controls (toggles, the selected radio, focus): the text colour except under Grid.
     static let accent = dyn { $0.accent }
-    /// A panel card's outline: the line colour, or none under Paper (panels are set apart by space).
-    static let panelLine = Color(nsColor: NSColor(name: nil) { a in
-        let dark = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return JunoPalette.current == .paper ? .clear : JunoPalette.nsColor(JunoPalette.current.tokens(dark: dark).line)
-    })
+    /// A panel card's outline (the frame colour under Atomic and Grid).
+    static let panelLine = dyn { $0.frame }
+    static let frame = dyn { $0.frame }
+    static let accentInk = dyn { $0.accentInk }
+    static let trace = dyn { $0.trace }
 }
 
-/// v0.15 (owner's pick, 12 Dec 2026): four colour themes, each with a dark and a light mode, chosen only in
-/// Settings › Appearance. Pulse is the default. The island always stays black.
-/// - Monochrome: the classic greys of 0.14.
-/// - Pulse: the same grey window; only the voice line has colour, and it shows the state
-///   (cyan listening, violet thinking, amber speaking).
-/// - Grid: a restrained phosphor green, monospaced type and a faint glow on the line.
-/// - Paper: warm paper or graphite, no panel outlines, serif replies, a thinner line.
+/// v0.16 (owner's picks, 12 Dec 2026): three themes, each with a dark and a light mode, chosen only in
+/// Settings › Appearance. Monochrome is the default; orange Pulse and Paper were removed (a saved "pulse" or
+/// "paper" reads as Monochrome). The island always stays black.
+/// - Monochrome: the plain greys.
+/// - Atomic: a 1950s atomic-age terminal: pale cyan phosphor on deep navy, yellow for anything you can press,
+///   typewriter headings, scanlines, double-framed panels and an oscilloscope voice line. Light: an operator's
+///   manual (cream stock, navy ink, yellow tabs, halftone dots).
+/// - Grid: a green phosphor terminal: all monospaced, a faint falling-glyph texture, glow, prompts and bracket
+///   buttons. Light: green-bar printout paper.
 enum JunoPalette: String, CaseIterable, Identifiable {
-    case mono, pulse, grid, paper
+    case mono, atomic, grid
     var id: String { rawValue }
     static let key = "junoPalette"
     static let changed = Notification.Name("junoPaletteChanged")
@@ -162,75 +168,80 @@ enum JunoPalette: String, CaseIterable, Identifiable {
     var name: String {
         switch self {
         case .mono: return "Monochrome"
-        case .pulse: return "Pulse"
+        case .atomic: return "Atomic"
         case .grid: return "Grid"
-        case .paper: return "Paper"
         }
     }
     var blurb: String {
         switch self {
-        case .mono: return "Greys only"
-        case .pulse: return "The line shows state"
-        case .grid: return "Phosphor, mono type"
-        case .paper: return "Quiet and bookish"
+        case .mono: return "Plain greys"
+        case .atomic: return "Retro terminal, cyan and yellow"
+        case .grid: return "Green phosphor terminal"
         }
     }
+    /// Themes with terminal character: framed panels, mono type, textures.
+    var styled: Bool { self != .mono }
 
     struct Tokens {
         var bg, surface, raised, line, text, muted, faint, you, hover, sel, accent: UInt32
+        /// Panel frames (Atomic: the double rule and title band; Grid: the outline and corner ticks).
+        var frame: UInt32 = 0
+        /// Text on the accent (the primary button, the selected tab).
+        var accentInk: UInt32 = 0
+        /// The voice line and live trace.
+        var trace: UInt32 = 0
     }
 
     private static let monoDark = Tokens(bg: 0x0A0A0A, surface: 0x121212, raised: 0x1A1A1A, line: 0x262626, text: 0xEDEDED,
-                                         muted: 0x8A8A8A, faint: 0x5A5A5A, you: 0x1F1F1F, hover: 0x1C1C1C, sel: 0x232323, accent: 0xEDEDED)
+                                         muted: 0x8A8A8A, faint: 0x5A5A5A, you: 0x1F1F1F, hover: 0x1C1C1C, sel: 0x232323, accent: 0xEDEDED,
+                                         frame: 0x262626, accentInk: 0x0A0A0A, trace: 0xEDEDED)
     private static let monoLight = Tokens(bg: 0xFAFAFA, surface: 0xFFFFFF, raised: 0xF2F2F2, line: 0xE4E4E4, text: 0x111111,
-                                          muted: 0x6B6B6B, faint: 0xA3A3A3, you: 0xECECEC, hover: 0xEFEFEF, sel: 0xE9E9E9, accent: 0x111111)
+                                          muted: 0x6B6B6B, faint: 0xA3A3A3, you: 0xECECEC, hover: 0xEFEFEF, sel: 0xE9E9E9, accent: 0x111111,
+                                          frame: 0xE4E4E4, accentInk: 0xFFFFFF, trace: 0x111111)
 
     func tokens(dark: Bool) -> Tokens {
         switch (self, dark) {
-        case (.mono, true), (.pulse, true): return Self.monoDark
-        case (.mono, false), (.pulse, false): return Self.monoLight
+        case (.mono, true): return Self.monoDark
+        case (.mono, false): return Self.monoLight
+        case (.atomic, true):
+            return Tokens(bg: 0x06111A, surface: 0x0A1A26, raised: 0x0E2232, line: 0x163A4C, text: 0xC6F6FF, muted: 0x6FAFC2,
+                          faint: 0x4A7E90, you: 0x10283A, hover: 0x0D2030, sel: 0x0E2232, accent: 0xF4D24A,
+                          frame: 0x2D6F88, accentInk: 0x1A1404, trace: 0x9FF0FF)
+        case (.atomic, false):
+            return Tokens(bg: 0xECEBDD, surface: 0xF5F3E6, raised: 0xE4E2D2, line: 0x9DB0BC, text: 0x132E44, muted: 0x4C6578,
+                          faint: 0x7E8F9A, you: 0xE0E4DA, hover: 0xE8E6D8, sel: 0xE4E2D2, accent: 0xE8C230,
+                          frame: 0x1F4A68, accentInk: 0x132E44, trace: 0x1F4A68)
         case (.grid, true):
-            return Tokens(bg: 0x050807, surface: 0x0A0F0C, raised: 0x0F1612, line: 0x18271E, text: 0xCFE9D6, muted: 0x6F9079,
-                          faint: 0x4A6553, you: 0x0E1B14, hover: 0x0D1A13, sel: 0x10231A, accent: 0x3BE07E)
+            return Tokens(bg: 0x030806, surface: 0x06100A, raised: 0x0A1A10, line: 0x123B22, text: 0xBDF7CD, muted: 0x5FA877,
+                          faint: 0x3E6E4E, you: 0x0A1C12, hover: 0x08160D, sel: 0x0A1A10, accent: 0x3BE07E,
+                          frame: 0x1E6B3C, accentInk: 0x02140A, trace: 0x5DF09A)
         case (.grid, false):
-            return Tokens(bg: 0xF3F6F3, surface: 0xFBFDFB, raised: 0xE9EFEA, line: 0xD3DED5, text: 0x0C1E12, muted: 0x4D6654,
-                          faint: 0x8EA393, you: 0xE3ECE5, hover: 0xE5EEE7, sel: 0xDDEBE0, accent: 0x11753A)
-        case (.paper, true):
-            return Tokens(bg: 0x161514, surface: 0x1A1917, raised: 0x211F1C, line: 0x2B2926, text: 0xE9E5DE, muted: 0x9A948A,
-                          faint: 0x67615A, you: 0x221F1C, hover: 0x1E1C1A, sel: 0x25231F, accent: 0xE9E5DE)
-        case (.paper, false):
-            return Tokens(bg: 0xF6F3EE, surface: 0xF1EDE6, raised: 0xEAE5DD, line: 0xDDD6CB, text: 0x1F1C18, muted: 0x6E675E,
-                          faint: 0xA39B90, you: 0xEAE4DB, hover: 0xEEE9E2, sel: 0xE7E0D6, accent: 0x1F1C18)
+            return Tokens(bg: 0xF1F5EF, surface: 0xF8FBF6, raised: 0xE3EDE2, line: 0xB7CCB9, text: 0x0C2E18, muted: 0x46684F,
+                          faint: 0x86A08C, you: 0xE2EDE2, hover: 0xE8F0E7, sel: 0xE3EDE2, accent: 0x16793C,
+                          frame: 0x2F6E45, accentInk: 0xFFFFFF, trace: 0x16793C)
         }
     }
 
-    /// The voice line's colour. Pulse: by state; Grid: phosphor; Paper: soft ink; Monochrome: the text colour.
-    func voiceInk(_ tone: PresenceTone, dark: Bool) -> UInt32 {
-        switch self {
-        case .pulse:
-            switch tone {
-            case .listening: return dark ? 0x4FD6EC : 0x0B8AA3
-            case .thinking: return dark ? 0xA08CFF : 0x5B46D6
-            case .speaking: return dark ? 0xFFB45E : 0xC06A12
-            case .rest: return tokens(dark: dark).text
-            }
-        case .grid: return tokens(dark: dark).accent
-        case .paper: return dark ? 0xC9C3B9 : 0x4A453E
-        case .mono: return tokens(dark: dark).text
-        }
-    }
+    /// The voice line's colour: the theme's trace (Monochrome: the text colour). Same for every state.
+    func voiceInk(_ tone: PresenceTone, dark: Bool) -> UInt32 { tokens(dark: dark).trace }
+    /// Phosphor glow on the voice line (dark terminal themes only).
+    func lineGlows(dark: Bool) -> Bool { styled && dark }
 
     static func nsColor(_ hex: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
+    static func color(_ hex: UInt32) -> Color { Color(nsColor: nsColor(hex)) }
     static func css(_ hex: UInt32) -> String { String(format: "#%06X", hex) }
 
-    /// The chosen palette, cached (the colour providers read it on every draw). Pulse unless the owner picked another.
+    /// A saved choice, or Monochrome (also for the removed "pulse" and "paper").
+    static func saved(_ raw: String?) -> JunoPalette { JunoPalette(rawValue: raw ?? "") ?? .mono }
+
+    /// The chosen palette, cached (the colour providers read it on every draw).
     nonisolated(unsafe) private static var cache: JunoPalette?
     static var current: JunoPalette {
         if let c = cache { return c }
-        let p = JunoPalette(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .pulse
+        let p = saved(UserDefaults.standard.string(forKey: key))
         cache = p
         return p
     }
@@ -253,7 +264,7 @@ enum JunoPalette: String, CaseIterable, Identifiable {
     }
 }
 
-/// What the voice line is showing, for its colour (Pulse).
+/// What the voice line is showing.
 enum PresenceTone { case rest, listening, thinking, speaking }
 
 /// Light/dark: follow the system, or force one (Settings › Appearance).
@@ -380,4 +391,242 @@ struct JunoLogo: View {
             .frame(width: size, height: size)
             .accessibilityLabel("Juno")
     }
+}
+
+// MARK: - v0.16 theme character (Atomic, Grid): more than colours
+
+private struct JunoPaletteKey: EnvironmentKey { static let defaultValue: JunoPalette = .mono }
+extension EnvironmentValues {
+    /// The chosen theme (set by Themed at each window's root), for views that draw its character.
+    var junoPalette: JunoPalette {
+        get { self[JunoPaletteKey.self] }
+        set { self[JunoPaletteKey.self] = newValue }
+    }
+}
+
+enum PaletteFont {
+    /// Atomic's headings: a typewriter face, as on a 1950s manual; Grid and Monochrome: the system face
+    /// (Grid's whole window is monospaced already).
+    static func heading(_ p: JunoPalette, _ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        p == .atomic ? .custom("American Typewriter", size: size + 0.5).weight(weight == .regular ? .regular : .bold)
+                     : .system(size: size, weight: weight)
+    }
+}
+
+/// Toggles: Monochrome keeps the macOS switch; Atomic draws a lever block (OFF | ON, the side that is on in yellow);
+/// Grid writes it like a terminal: [■■ ON ] or [ OFF □□].
+struct PaletteToggleStyle: ToggleStyle {
+    @Environment(\.junoPalette) private var palette
+    func makeBody(configuration: Configuration) -> some View {
+        switch palette {
+        case .mono:
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+        case .atomic:
+            HStack {
+                configuration.label
+                Spacer(minLength: 8)
+                HStack(spacing: 0) {
+                    Text("OFF").frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(configuration.isOn ? Color.clear : Mono.raised)
+                        .foregroundStyle(configuration.isOn ? Mono.faint : Mono.text)
+                    Text("ON").frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(configuration.isOn ? Mono.accent : Color.clear)
+                        .foregroundStyle(configuration.isOn ? Mono.accentInk : Mono.faint)
+                }
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .frame(width: 50, height: 20)
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Mono.frame, lineWidth: 2))
+                .contentShape(Rectangle())
+                .onTapGesture { configuration.isOn.toggle() }
+                .accessibilityElement().accessibilityAddTraits(.isButton)
+                .accessibilityValue(configuration.isOn ? "on" : "off")
+            }
+        case .grid:
+            HStack {
+                configuration.label
+                Spacer(minLength: 8)
+                Text(configuration.isOn ? "[\u{25A0}\u{25A0} ON ]" : "[ OFF \u{25A1}\u{25A1}]")
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(configuration.isOn ? Mono.accent : Mono.muted)
+                    .contentShape(Rectangle())
+                    .onTapGesture { configuration.isOn.toggle() }
+                    .accessibilityElement().accessibilityAddTraits(.isButton)
+                    .accessibilityValue(configuration.isOn ? "on" : "off")
+            }
+        }
+    }
+}
+
+/// The screen texture over a window: Atomic dark scanlines and a tube vignette, Atomic light halftone dots, Grid dark
+/// scanlines with a faint falling-glyph field, Grid light green-bar printer bands. All under ~10% so text stays crisp.
+struct PaletteTexture: View {
+    let palette: JunoPalette
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if palette.styled {
+            let dark = scheme == .dark
+            let t = palette.tokens(dark: dark)
+            Canvas(rendersAsynchronously: true) { ctx, size in
+                if dark {
+                    var y: CGFloat = 0
+                    while y < size.height { ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(.black.opacity(0.16))); y += 3 }
+                } else if palette == .atomic {
+                    let ink = JunoPalette.color(t.text).opacity(0.05)
+                    var y: CGFloat = 2
+                    while y < size.height {
+                        var x: CGFloat = (Int(y / 5) % 2 == 0) ? 2 : 4.5
+                        while x < size.width { ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.3, height: 1.3)), with: .color(ink)); x += 5 }
+                        y += 5
+                    }
+                } else {
+                    var y: CGFloat = 0
+                    while y < size.height {
+                        ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 26)), with: .color(JunoPalette.color(t.accent).opacity(0.05)))
+                        y += 52
+                    }
+                }
+                if palette == .grid { GlyphField.draw(&ctx, size, color: JunoPalette.color(t.accent), opacity: dark ? 0.075 : 0.05) }
+                // The tube: the corners fall off a little, as on a curved screen.
+                let r = max(size.width, size.height) * 0.75
+                ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .radialGradient(Gradient(colors: [.clear, .clear, .black.opacity(dark ? 0.32 : 0.06)]),
+                                               center: CGPoint(x: size.width / 2, y: size.height * 0.45), startRadius: 0, endRadius: r))
+            }
+        }
+    }
+}
+
+/// Grid's falling glyphs: fixed columns of katakana and digits, the head of each a little brighter. Static, so it costs
+/// nothing after the first draw.
+enum GlyphField {
+    static let glyphs = Array("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎ0123456789<>=+*")
+    static func draw(_ ctx: inout GraphicsContext, _ size: CGSize, color: Color, opacity: Double) {
+        var seed: UInt64 = 7
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 33) / Double(1 << 31) }
+        let step: CGFloat = 15, colW: CGFloat = 22
+        var x: CGFloat = 6
+        while x < size.width {
+            if rnd() > 0.35 {
+                let len = 8 + Int(rnd() * 34)
+                var y = CGFloat(rnd()) * size.height * 0.8 - 100
+                for k in 0..<len {
+                    let g = glyphs[Int(rnd() * Double(glyphs.count)) % glyphs.count]
+                    let head = k == len - 1
+                    ctx.draw(Text(String(g)).font(.system(size: 13, design: .monospaced)).foregroundColor(color.opacity(head ? opacity * 2.2 : opacity)),
+                             at: CGPoint(x: x, y: y))
+                    y += step
+                }
+            }
+            x += colW
+        }
+    }
+}
+
+/// A panel card's frame. Monochrome: the rounded card. Atomic: a double rule with yellow corner brackets. Grid: a
+/// thin outline with bright corner ticks.
+struct PanelFrame: ViewModifier {
+    @Environment(\.junoPalette) private var palette
+    func body(content: Content) -> some View {
+        switch palette {
+        case .mono:
+            content
+                .background(RoundedRectangle(cornerRadius: 9).fill(Mono.bg))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Mono.panelLine))
+        case .atomic:
+            content
+                .background(Rectangle().fill(Mono.surface))
+                .overlay(Rectangle().strokeBorder(Mono.frame, lineWidth: 1))
+                .overlay(Rectangle().strokeBorder(Mono.frame, lineWidth: 1).padding(3))
+                .overlay(alignment: .topLeading) { Bracket().stroke(Mono.accent, lineWidth: 2).frame(width: 9, height: 9).offset(x: -4, y: -4) }
+                .overlay(alignment: .bottomTrailing) { Bracket().stroke(Mono.accent, lineWidth: 2).frame(width: 9, height: 9).rotationEffect(.degrees(180)).offset(x: 4, y: 4) }
+        case .grid:
+            content
+                .background(Rectangle().fill(Mono.surface))
+                .overlay(Rectangle().strokeBorder(Mono.frame, lineWidth: 1))
+                .overlay(alignment: .topLeading) { Bracket().stroke(Mono.accent, lineWidth: 2).frame(width: 8, height: 8) }
+                .overlay(alignment: .topTrailing) { Bracket().stroke(Mono.accent, lineWidth: 2).frame(width: 8, height: 8).rotationEffect(.degrees(90)) }
+                .overlay(alignment: .bottomLeading) { Bracket().stroke(Mono.accent, lineWidth: 2).frame(width: 8, height: 8).rotationEffect(.degrees(-90)) }
+                .overlay(alignment: .bottomTrailing) { Bracket().stroke(Mono.accent, lineWidth: 2).frame(width: 8, height: 8).rotationEffect(.degrees(180)) }
+        }
+    }
+}
+
+/// An L: the top-left corner of a frame.
+struct Bracket: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.maxY)); p.addLine(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        return p
+    }
+}
+
+/// A panel's title row. Atomic: a band in the frame colour with the title in typewriter capitals; Grid: "> Title" in
+/// phosphor with a dashed rule under it; Monochrome: unchanged.
+struct PanelHeaderStyle: ViewModifier {
+    @Environment(\.junoPalette) private var palette
+    func body(content: Content) -> some View {
+        switch palette {
+        case .mono: content
+        case .atomic: content.foregroundStyle(Mono.bg).background(Rectangle().fill(Mono.frame).padding(4).padding(.bottom, -4))
+        case .grid:
+            content.overlay(alignment: .bottom) {
+                Line().stroke(Mono.frame, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(height: 1).padding(.horizontal, 6)
+            }
+        }
+    }
+}
+
+struct PanelTitleText: View {
+    let title: String
+    @Environment(\.junoPalette) private var palette
+    var body: some View {
+        switch palette {
+        case .mono: Text(title).font(.system(size: 11.5, weight: .semibold))
+        case .atomic: Text(title.uppercased()).font(PaletteFont.heading(.atomic, 11.5)).tracking(1.6).foregroundStyle(Mono.bg)
+        case .grid: Text("> " + title).font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(Mono.accent)
+        }
+    }
+}
+
+struct Line: Shape {
+    func path(in r: CGRect) -> Path { var p = Path(); p.move(to: CGPoint(x: r.minX, y: r.midY)); p.addLine(to: CGPoint(x: r.maxX, y: r.midY)); return p }
+}
+
+/// The voice line's screen. Atomic: an oscilloscope - a double-framed rounded screen with a graticule and two labels.
+/// Grid and Monochrome: nothing around the line (Grid's line glows).
+struct VoiceScope: ViewModifier {
+    @Environment(\.junoPalette) private var palette
+    func body(content: Content) -> some View {
+        if palette == .atomic {
+            content
+                .padding(.vertical, 8)
+                .background(
+                    Canvas { ctx, size in
+                        var x: CGFloat = 0
+                        while x < size.width { ctx.fill(Path(CGRect(x: x, y: 0, width: 1, height: size.height)), with: .color(Mono.line)); x += 36 }
+                        var y: CGFloat = 0
+                        while y < size.height { ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(Mono.line)); y += 23 }
+                    }
+                    .background(Mono.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                )
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Mono.frame, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Mono.frame, lineWidth: 1).padding(3))
+                .overlay(alignment: .topLeading) {
+                    Text("VOICE · CH 1").font(.system(size: 9.5, weight: .bold, design: .monospaced)).tracking(1).foregroundStyle(Mono.muted).padding(10)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    Text("OUT \u{25B8}").font(.system(size: 9.5, weight: .bold, design: .monospaced)).tracking(1).foregroundStyle(Mono.muted).padding(10)
+                }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func panelFrame() -> some View { modifier(PanelFrame()) }
+    func panelHeaderStyle() -> some View { modifier(PanelHeaderStyle()) }
+    func voiceScope() -> some View { modifier(VoiceScope()) }
 }

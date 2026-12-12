@@ -10,6 +10,9 @@ import SwiftUI
 /// - The filled dot is the engine's own report of who answered last (its "brain" event).
 struct ModelPanel: View {
     @EnvironmentObject var web: WebController
+    @EnvironmentObject var model: ModelProcess
+    @ObservedObject private var ram = RAMMonitor.shared
+    @Environment(\.junoPalette) private var palette
     @AppStorage(ModelRole.talker.key) private var talkerKey = JunoModels.defaults[.talker] ?? ""
     @AppStorage(ModelRole.thinker.key) private var thinkerKey = JunoModels.defaults[.thinker] ?? ""
     @AppStorage(ModelRole.heavy.key) private var heavyKey = ""
@@ -26,6 +29,7 @@ struct ModelPanel: View {
         let tier: ModelTier?
         let role: String
         let help: String
+        var repo: String? = nil
     }
 
     /// The rows, straight from the Brain map (re-read whenever Settings changes a role).
@@ -34,11 +38,11 @@ struct ModelPanel: View {
         var out = [Row(id: .auto, name: "Auto", tier: nil, role: "", help: "The router picks the talker or the thinker for each turn")]
         let t = ModelProcess.voiceTalker()
         out.append(Row(id: .talker, name: JunoModels.model(t)?.name ?? JunoModels.short(t), tier: JunoModels.tier(t), role: "Talker",
-                       help: help(t)))
+                       help: help(t), repo: t))
         let k = ModelProcess.thinkerArgs()
         if k.count >= 2 {
             out.append(Row(id: .thinker, name: JunoModels.model(k[1])?.name ?? JunoModels.short(k[1]), tier: JunoModels.tier(k[1]),
-                           role: "Thinker", help: help(k[1])))
+                           role: "Thinker", help: help(k[1]), repo: k[1]))
         }
         let h = ModelProcess.heavyArgs()
         if h.count >= 2, let ref = CloudRef(h[1]) {
@@ -51,7 +55,10 @@ struct ModelPanel: View {
     private func help(_ id: String) -> String {
         let m = JunoModels.model(id)
         let tier = JunoModels.tier(id)
-        return [m.map { "\($0.name): \(String(format: "%.1f", $0.ramGB)) GB loaded" }, "\(tier.rawValue): \(tier.help)", m?.note]
+        let mem = JunoModels.realGB(id).map { r in
+            String(format: "%.1f GB", r.gb) + (r.measured ? ", measured when Juno loaded it" : ", the size of its weights (Juno measures it when it loads)")
+        }
+        return [m.map { $0.name + (mem.map { ": " + $0 } ?? "") }, "\(tier.rawValue): \(tier.help)", m?.note]
             .compactMap { $0 }.joined(separator: ". ")
     }
 
@@ -118,57 +125,101 @@ struct ModelPanel: View {
         let selected = (pending == nil ? pin : pending!) == r.id
         let isPending = pending == r.id
         let live = answered == r.id
+        _ = model.modelMemTick   // redraw when the engine reports a measurement
+        let mem = r.repo.flatMap(JunoModels.realGB)
         return Button { pick(r.id) } label: {
-            HStack(alignment: .center, spacing: 8) {
-                ZStack {
-                    Circle().strokeBorder(selected ? Mono.accent : Mono.faint,
-                                          style: StrokeStyle(lineWidth: 1.4, dash: isPending ? [2, 2] : []))
-                    if selected && !isPending { Circle().fill(Mono.accent).padding(3) }
+            HStack(alignment: .top, spacing: 8) {
+                radio(selected: selected, pending: isPending).padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(r.name).font(.system(size: 12)).foregroundStyle(Mono.text).lineLimit(1).layoutPriority(2)
+                        if live {
+                            Circle().fill(palette.styled ? Mono.trace : Mono.text).frame(width: 6, height: 6)
+                                .help("Answered your last turn")
+                                .accessibilityLabel("answered last")
+                        }
+                        Spacer(minLength: 4)
+                        if let mem {
+                            // v0.16: this model's own memory: measured by the engine, or its weights on disk (~).
+                            Text((mem.measured ? "" : "~") + String(format: "%.1f GB", mem.gb))
+                                .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted).fixedSize()
+                        }
+                    }
+                    if r.tier != nil || !r.role.isEmpty {
+                        HStack(spacing: 6) {
+                            if let t = r.tier { tierTag(t) }
+                            if !r.role.isEmpty { Text(r.role).font(.system(size: 10)).foregroundStyle(Mono.faint).lineLimit(1) }
+                        }
+                    }
                 }
-                .frame(width: 12, height: 12)
-                Text(r.name).font(.system(size: 12)).foregroundStyle(Mono.text).lineLimit(1).layoutPriority(2)
-                if live {
-                    Circle().fill(liveInk).frame(width: 6, height: 6)
-                        .help("Answered your last turn")
-                        .accessibilityLabel("answered last")
-                }
-                if let t = r.tier {
-                    Text(t.rawValue).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Mono.muted)
-                        .padding(.horizontal, 4).padding(.vertical, 1)
-                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Mono.line))
-                        .fixedSize().layoutPriority(1)
-                }
-                Spacer(minLength: 4)
-                if !r.role.isEmpty { Text(r.role).font(.system(size: 10)).foregroundStyle(Mono.faint).lineLimit(1).layoutPriority(0) }
             }
             .padding(.horizontal, 6).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Mono.sel : Color.clear))
+            .background(RoundedRectangle(cornerRadius: palette.styled ? 0 : 6).fill(selected ? Mono.sel : Color.clear))
+            .overlay(alignment: .leading) {
+                if selected && palette == .atomic { Rectangle().fill(Mono.accent).frame(width: 3) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(r.help)
-        .accessibilityLabel("\(r.name)\(r.tier.map { ", \($0.rawValue)" } ?? "")\(r.role.isEmpty ? "" : ", \(r.role)")")
+        .accessibilityLabel("\(r.name)\(r.tier.map { ", \($0.rawValue)" } ?? "")\(r.role.isEmpty ? "" : ", \(r.role)")"
+                            + (mem.map { String(format: ", %.1f gigabytes", $0.gb) } ?? ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var liveInk: Color { Mono.text }
+    /// Monochrome and Atomic: a radio dot (Atomic's fills yellow); Grid: (*) and ( ).
+    @ViewBuilder private func radio(selected: Bool, pending: Bool) -> some View {
+        if palette == .grid {
+            Text(selected && !pending ? "(*)" : (pending ? "(~)" : "( )"))
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(selected ? Mono.accent : Mono.muted)
+        } else {
+            ZStack {
+                Circle().strokeBorder(selected ? Mono.accent : (palette == .atomic ? Mono.frame : Mono.faint),
+                                      style: StrokeStyle(lineWidth: palette == .atomic ? 2 : 1.4, dash: pending ? [2, 2] : []))
+                if selected && !pending { Circle().fill(Mono.accent).padding(palette == .atomic ? 3.5 : 3) }
+            }
+            .frame(width: palette == .atomic ? 14 : 12, height: palette == .atomic ? 14 : 12)
+        }
+    }
+
+    @ViewBuilder private func tierTag(_ t: ModelTier) -> some View {
+        switch palette {
+        case .grid:
+            Text("<\(t.rawValue.uppercased())>").font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundStyle(Mono.muted).fixedSize()
+        case .atomic:
+            Text(t.rawValue.uppercased()).font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(0.6).foregroundStyle(Mono.muted)
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .overlay(Rectangle().strokeBorder(Mono.frame))
+                .fixedSize()
+        case .mono:
+            Text(t.rawValue).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Mono.muted)
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Mono.line))
+                .fixedSize()
+        }
+    }
 
     private func footer(_ list: [Row]) -> some View {
-        let t = ModelProcess.voiceTalker()
-        let k = ModelProcess.thinkerArgs()
-        let gb = JunoModels.residentGB(talker: t, thinker: k.count >= 2 ? k[1] : "")
+        _ = ram.reading   // refresh every few seconds
+        let engineGB = model.enginePID.map(RAMMonitor.footprint) ?? 0
         let who = answered.flatMap { a in list.first { $0.id == a }?.name }
         return HStack(spacing: 4) {
             Text(pin == .auto || list.first(where: { $0.id == pin }) == nil ? (who.map { "Answering: \($0)" } ?? "Auto")
                  : "Pinned: \(list.first { $0.id == pin }?.name ?? "")")
                 .lineLimit(1)
-            Text("·").foregroundStyle(Mono.faint)
-            Text(String(format: "%.1f GB", gb)).monospacedDigit().fixedSize()
-                .help("Talker and thinker loaded, plus speech, voice and router (the thinker sleeps after 5 idle minutes)")
+            if engineGB > 0.05 {
+                Spacer(minLength: 4)
+                Text(String(format: "Juno %.1f GB now", engineGB)).monospacedDigit().fixedSize()
+                    .help("What Juno's engine uses right now: the loaded models, speech recognition, the voice and their working memory (the thinker sleeps after 5 idle minutes)")
+            }
         }
         .font(.system(size: 10.5)).foregroundStyle(Mono.muted)
         .padding(.top, 6).padding(.horizontal, 2)
-        .overlay(alignment: .top) { Rectangle().fill(Mono.line).frame(height: 1).padding(.top, 2) }
+        .overlay(alignment: .top) {
+            if palette == .mono { Rectangle().fill(Mono.line).frame(height: 1).padding(.top, 2) }
+            else { Line().stroke(Mono.frame, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(height: 1).padding(.top, 2) }
+        }
     }
 
     // MARK: choosing

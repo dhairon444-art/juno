@@ -318,6 +318,7 @@ struct TopicMapWebView: NSViewRepresentable {
         let v = WKWebView(frame: .zero, configuration: cfg)
         v.setValue(false, forKey: "drawsBackground")
         v.allowsMagnification = true   // pinch to zoom a big map
+        JunoPalette.attachTopicMap(v)   // v0.16: the theme's colours and type
         v.keepPaintingInBackgroundTest()
         v.navigationDelegate = context.coordinator
         context.coordinator.view = v

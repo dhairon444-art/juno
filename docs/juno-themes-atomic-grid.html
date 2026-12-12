@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juno Atomic Grid</title>
+<style>
+:root{--pbg:#1d1d20;--ptext:#ececec;--pmuted:#a0a0a6;--pline:#38383d}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--pbg);color:var(--ptext);font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;padding:28px 24px 60px}
+main{max-width:1500px;margin:0 auto}
+h1{font-size:24px;margin:0 0 6px}h2{font-size:18px;margin:40px 0 6px}
+p.lead{color:var(--pmuted);max-width:980px;margin:0 0 10px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:12px}
+.cap{font-size:13px;color:var(--pmuted);margin:6px 2px 0}.cap b{color:var(--ptext)}
+.frame{width:100%;aspect-ratio:1440/900;overflow:hidden;border-radius:12px;position:relative;box-shadow:0 0 0 1px #000}
+.frame>.screen{position:absolute;left:0;top:0;width:1440px;height:900px;transform-origin:0 0}
+.details{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:12px}
+.det{border-radius:10px;overflow:hidden;position:relative;height:240px;background:#000}
+.det .lab{font-size:12px;color:var(--pmuted);margin:6px 2px 0}
+.notes{border:1px solid var(--pline);border-radius:10px;padding:12px 16px;margin-top:14px;max-width:1100px;color:var(--pmuted);font-size:13.5px}
+.notes b{color:var(--ptext)}.notes ul{margin:0;padding-left:18px}
+
+/* ================= THEME TOKENS ================= */
+.screen,.chunk{--mono:"SF Mono",ui-monospace,Menlo,monospace;font-family:var(--mono);position:relative;color:var(--text);background:var(--bg)}
+/* ATOMIC (dark): pale cyan phosphor on deep navy, Vault-style yellow for anything you can press */
+.atomic.dark{--bg:#06111A;--panel:#0A1A26;--panel2:#0E2232;--frame:#2D6F88;--frame2:#163A4C;--text:#C6F6FF;--muted:#6FAFC2;--faint:#3C6E80;
+  --accent:#F4D24A;--accentInk:#1A1404;--you:#10283A;--glow:0 0 6px rgba(150,232,255,.45);--trace:#9FF0FF;--head:"American Typewriter","Courier New",serif}
+/* ATOMIC (light): a 1950s operator's manual - cream stock, navy ink, yellow tabs, halftone dots */
+.atomic.light{--bg:#ECEBDD;--panel:#F5F3E6;--panel2:#E4E2D2;--frame:#1F4A68;--frame2:#9DB0BC;--text:#132E44;--muted:#4C6578;--faint:#8C9CA6;
+  --accent:#E8C230;--accentInk:#132E44;--you:#E0E4DA;--glow:none;--trace:#1F4A68;--head:"American Typewriter","Courier New",serif}
+/* GRID (dark): green phosphor terminal with falling-glyph texture */
+.grid.dark{--bg:#030806;--panel:#06100A;--panel2:#0A1A10;--frame:#1E6B3C;--frame2:#123B22;--text:#BDF7CD;--muted:#5FA877;--faint:#2E5C3E;
+  --accent:#3BE07E;--accentInk:#02140A;--you:#0A1C12;--glow:0 0 6px rgba(80,240,140,.45);--trace:#5DF09A;--head:var(--mono)}
+/* GRID (light): green-bar line-printer paper, dark green ink */
+.grid.light{--bg:#F1F5EF;--panel:#F8FBF6;--panel2:#E3EDE2;--frame:#2F6E45;--frame2:#B7CCB9;--text:#0C2E18;--muted:#46684F;--faint:#95AC9A;
+  --accent:#16793C;--accentInk:#FFFFFF;--you:#E2EDE2;--glow:none;--trace:#16793C;--head:var(--mono)}
+
+/* ================= SCREEN LAYOUT ================= */
+.screen{display:grid;grid-template-columns:232px 1fr 272px;grid-template-rows:1fr 168px;overflow:hidden;text-shadow:var(--glow)}
+.col{padding:12px 10px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.left{grid-row:1;border-right:2px solid var(--frame2)}
+.mid{grid-row:1;display:flex;flex-direction:column;min-width:0}
+.right{grid-row:1;border-left:2px solid var(--frame2)}
+.bottom{grid-column:1/4;grid-row:2;border-top:2px solid var(--frame2);display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;padding:10px}
+.lights{display:flex;gap:7px;padding:2px 2px 4px}.lights i{width:12px;height:12px;border-radius:50%;background:var(--frame2);display:block}
+
+/* texture overlays */
+.screen::after,.chunk::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:50}
+.atomic.dark::after{background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px),radial-gradient(ellipse at 50% 45%,transparent 55%,rgba(0,0,0,.55) 100%)}
+.atomic.light::after{background:radial-gradient(rgba(19,46,68,.07) 1px,transparent 1.3px) 0 0/5px 5px,radial-gradient(ellipse at 50% 45%,transparent 60%,rgba(80,70,30,.12) 100%)}
+.grid.dark::after{background:repeating-linear-gradient(0deg,rgba(0,0,0,.25) 0 1px,transparent 1px 3px),radial-gradient(ellipse at 50% 45%,transparent 55%,rgba(0,0,0,.6) 100%)}
+.grid.light::after{background:repeating-linear-gradient(0deg,rgba(22,121,60,.07) 0 26px,transparent 26px 52px)}
+.rain{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0;font:13px/15px var(--mono);color:var(--accent);opacity:.09;white-space:pre}
+.grid.light .rain{opacity:.06}
+.rain span{position:absolute;top:0;writing-mode:vertical-rl;text-orientation:upright;letter-spacing:1px}
+.rain span b{font-weight:400;opacity:1;color:var(--text)}
+
+/* ================= PANELS ================= */
+.panel{position:relative;background:var(--panel);z-index:1}
+.atomic .panel{border:3px double var(--frame);border-radius:3px;padding:0 0 8px}
+.atomic .panel::before,.atomic .panel::after{content:"";position:absolute;width:9px;height:9px;border:2px solid var(--accent)}
+.atomic .panel::before{left:-5px;top:-5px;border-right:0;border-bottom:0}
+.atomic .panel::after{right:-5px;bottom:-5px;border-left:0;border-top:0}
+.atomic .ph{display:flex;align-items:center;gap:8px;margin:-1px -1px 6px;padding:4px 9px;background:var(--frame);color:var(--bg);text-shadow:none;
+  font:700 12px/1.2 var(--head);letter-spacing:.14em;text-transform:uppercase}
+.atomic.light .ph{color:#F5F3E6}
+.atomic .ph .tab{background:var(--accent);color:var(--accentInk);padding:1px 6px;margin-left:auto;font:700 10px var(--mono);letter-spacing:.05em}
+.grid .panel{border:1px solid var(--frame);padding:0 0 8px}
+.grid .panel .c{position:absolute;width:8px;height:8px;border-color:var(--accent);border-style:solid}
+.grid .panel .c1{left:-1px;top:-1px;border-width:2px 0 0 2px}.grid .panel .c2{right:-1px;top:-1px;border-width:2px 2px 0 0}
+.grid .panel .c3{left:-1px;bottom:-1px;border-width:0 0 2px 2px}.grid .panel .c4{right:-1px;bottom:-1px;border-width:0 2px 2px 0}
+.grid .ph{display:flex;gap:6px;padding:6px 9px 5px;font:700 11.5px var(--mono);letter-spacing:.06em;color:var(--accent);border-bottom:1px dashed var(--frame2);margin-bottom:6px}
+.grid .ph::before{content:">"}
+.grid .ph .tab{margin-left:auto;color:var(--muted);font-weight:400}
+.pb{padding:0 9px;font-size:12px}
+.row{display:flex;align-items:center;gap:8px;padding:4px 6px;font-size:12.5px;color:var(--muted)}
+.row.on{color:var(--text)}
+.atomic .row.on{background:var(--panel2);box-shadow:inset 3px 0 0 var(--accent)}
+.grid .row.on{background:var(--panel2)}
+.grid .row.on::before{content:"\25B6";color:var(--accent);font-size:9px;margin-left:-2px}
+.sep{height:0;border-top:1px dashed var(--frame2);margin:6px 4px}
+.meter{height:10px;border:1px solid var(--frame);margin-top:6px;display:flex;gap:2px;padding:1px}
+.meter i{flex:1;background:var(--frame2)}.meter i.f{background:var(--trace)}
+.atomic .meter i.f:nth-last-child(-n+5){background:var(--accent)}
+.kv{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)}
+
+/* ================= CENTRE ================= */
+.head{text-align:center;padding:16px 0 4px;position:relative;z-index:1}
+.q{font:700 15px var(--head);letter-spacing:.02em}
+.atomic .q{text-transform:uppercase;letter-spacing:.08em;font-size:15px}
+.st{font-size:11.5px;color:var(--muted);margin-top:3px}
+.atomic .st::before{content:"\25CF ";color:var(--accent)}
+.grid .st::after{content:"\2588";animation:blink 1s steps(1) infinite;color:var(--accent);margin-left:3px}
+@keyframes blink{50%{opacity:0}}
+.scope{margin:10px auto 6px;width:72%;height:92px;position:relative;z-index:1}
+.atomic .scope{border:3px double var(--frame);border-radius:14px;background:
+  linear-gradient(var(--frame2) 1px,transparent 1px) 0 0/100% 23px,linear-gradient(90deg,var(--frame2) 1px,transparent 1px) 0 0/36px 100%,var(--panel)}
+.atomic.light .scope{background:linear-gradient(var(--frame2) 1px,transparent 1px) 0 0/100% 23px,linear-gradient(90deg,var(--frame2) 1px,transparent 1px) 0 0/36px 100%,#F5F3E6}
+.atomic .scope .lbl{position:absolute;font:700 9.5px var(--mono);color:var(--muted);letter-spacing:.1em}
+.scope svg{width:100%;height:100%;overflow:visible;display:block}
+.scope path{fill:none;stroke:var(--trace);stroke-width:2;stroke-linecap:round}
+.atomic.dark .scope path.main,.grid.dark .scope path.main{filter:drop-shadow(0 0 4px var(--trace)) drop-shadow(0 0 10px var(--trace))}
+.scope path.ghost{opacity:.22}.scope path.ghost2{opacity:.1}
+.ctrls{display:flex;justify-content:center;gap:12px;margin:4px 0 12px;position:relative;z-index:1}
+.btn{font:700 12px var(--mono);letter-spacing:.06em;color:var(--text);background:var(--panel);padding:6px 12px;text-shadow:inherit}
+.atomic .btn{border:2px solid var(--frame);border-radius:4px;box-shadow:inset 0 -3px 0 var(--frame2),0 2px 0 #000}
+.atomic .btn.pri{background:var(--accent);color:var(--accentInk);border-color:var(--accent);text-shadow:none;box-shadow:inset 0 -3px 0 rgba(0,0,0,.25)}
+.grid .btn{border:1px solid var(--frame)}
+.grid .btn::before{content:"[ "}.grid .btn::after{content:" ]"}
+.grid .btn.pri{background:var(--accent);color:var(--accentInk);text-shadow:none}
+.feed{flex:1;border-top:2px solid var(--frame2);padding:14px 60px;display:flex;flex-direction:column;gap:10px;position:relative;z-index:1;overflow:hidden}
+.you{align-self:flex-end;background:var(--you);padding:6px 12px;font-size:12.5px;max-width:70%}
+.atomic .you{border:1px solid var(--frame);border-radius:10px 10px 2px 10px}
+.grid .you{border-left:3px solid var(--accent)}
+.grid .you::before{content:"you> ";color:var(--muted)}
+.rep{font-size:13px;line-height:1.55;max-width:88%}
+.atomic .rep{font-family:"American Typewriter","Courier New",serif;font-size:13.5px}
+.grid .rep::before{content:"juno> ";color:var(--accent)}
+.chips{display:flex;gap:6px;font-size:11px;color:var(--muted);align-items:center}
+.chip{border:1px solid var(--frame);padding:1px 7px;color:var(--text)}
+.atomic .chip{border-radius:9px}
+.card{display:flex;align-items:center;gap:10px;background:var(--panel);padding:8px 10px;max-width:88%;font-size:12px}
+.atomic .card{border:2px dashed var(--frame);position:relative}
+.atomic .card .stamp{position:absolute;right:10px;top:-9px;background:var(--accent);color:var(--accentInk);font:700 9px var(--mono);padding:1px 6px;letter-spacing:.1em;text-shadow:none}
+.grid .card{border:1px solid var(--frame);border-left:4px solid var(--accent)}
+.card .doc{width:22px;height:28px;border:2px solid var(--muted);flex:none}
+.card .sp{flex:1}.card .sm{font-size:10.5px;color:var(--muted)}
+.bar{border-top:2px solid var(--frame2);padding:10px 80px;position:relative;z-index:1}
+.field{border:2px solid var(--frame);background:var(--panel);padding:7px 12px;font-size:12.5px;color:var(--faint);display:flex;gap:8px}
+.atomic .field{border-radius:4px}
+.atomic .field::before{content:"TYPE \25B8";color:var(--accent);font-weight:700}
+.grid .field::before{content:"$";color:var(--accent)}
+.grid .field::after{content:"\2588";color:var(--accent);animation:blink 1s steps(1) infinite}
+
+/* ================= RIGHT: MODEL + TASKS ================= */
+.mrow{display:flex;align-items:center;gap:8px;padding:5px 6px;font-size:12.5px}
+.mrow .nm{flex:1;white-space:nowrap}
+.mrow .tier{font:700 9.5px var(--mono);padding:1px 5px;letter-spacing:.06em}
+.atomic .mrow .tier{border:1px solid var(--frame);color:var(--muted)}
+.grid .mrow .tier{color:var(--muted)}.grid .mrow .tier::before{content:"<"}.grid .mrow .tier::after{content:">"}
+.mrow .role{font-size:10px;color:var(--faint)}
+.atomic .radio{width:14px;height:14px;border-radius:50%;border:2px solid var(--frame);position:relative;flex:none}
+.atomic .mrow.on .radio{border-color:var(--accent)}
+.atomic .mrow.on .radio::after{content:"";position:absolute;inset:2px;border-radius:50%;background:var(--accent)}
+.atomic .mrow.on{background:var(--panel2)}
+.grid .radio{font-size:12px;color:var(--muted);flex:none}.grid .radio::before{content:"( )"}
+.grid .mrow.on .radio{color:var(--accent)}.grid .mrow.on .radio::before{content:"(*)"}
+.live{width:7px;height:7px;background:var(--trace);border-radius:50%;box-shadow:0 0 6px var(--trace)}
+.mfoot{border-top:1px dashed var(--frame2);margin:6px 9px 0;padding-top:6px;font-size:11px;color:var(--muted);display:flex;justify-content:space-between}
+.tg{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-top:6px}
+.atomic .switch{width:46px;height:20px;border:2px solid var(--frame);border-radius:3px;display:flex;font:700 9px var(--mono);text-shadow:none}
+.atomic .switch span{flex:1;display:grid;place-items:center;color:var(--faint)}
+.atomic .switch .on{background:var(--accent);color:var(--accentInk)}
+.grid .switch{font-size:11.5px;color:var(--accent)}.grid .switch span{display:none}.grid .switch::before{content:"[\25A0\25A0 ON ]"}
+.ev{display:flex;justify-content:space-between;font-size:12px;padding:3px 0}
+.ev span:last-child{color:var(--muted)}
+.sub{font:700 10px var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:8px 0 2px}
+
+/* ================= BOTTOM ================= */
+.log{font-size:11px;color:var(--muted);line-height:1.6}
+.log b{color:var(--accent);font-weight:400}
+.tmap{position:relative;height:96px;margin:0 9px}
+.tmap svg{position:absolute;inset:0;width:100%;height:100%}
+.tmap line{stroke:var(--frame);stroke-width:1.5}
+.atomic .tmap line{stroke-dasharray:4 3}
+.node{position:absolute;font-size:10.5px;padding:3px 7px;background:var(--panel2);white-space:nowrap}
+.atomic .node{border:2px solid var(--frame);border-radius:3px}
+.atomic .node.root{background:var(--accent);color:var(--accentInk);border-color:var(--accent);text-shadow:none;font-weight:700}
+.grid .node{border:1px solid var(--frame)}
+.grid .node.root{border-color:var(--accent);color:var(--accent)}
+.grid .node.root::before{content:"\25B6 "}
+.src{font-size:11.5px;padding:2px 0}.src b{color:var(--accent);font-weight:400;margin-right:6px}
+.atom{position:absolute;right:18px;top:12px;width:34px;height:34px;opacity:.8;z-index:2}
+.atom ellipse{fill:none;stroke:var(--accent);stroke-width:1.4}.atom circle{fill:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Juno themes: a new retro terminal theme and a richer Grid</h1>
+<p class="lead">This is a design mockup; no app code has changed. <b>Atomic</b> replaces orange Pulse. It looks like a 1950s atomic-age computer terminal: pale cyan phosphor on deep navy, with Vault-style yellow for anything you can press, typewriter headings, faint CRT scanlines, chunky double-framed panels and an oscilloscope voice line. <b>Grid</b> gets a fuller Matrix feel. Mono stays the plain default, and Pulse and Paper are removed.</p>
+
+<h2>Atomic (the new theme)</h2>
+<div class="pair"><div><div class="frame" data-s="atomic dark"></div><p class="cap"><b>Dark: its natural mode.</b> A navy CRT with cyan phosphor glow and scanlines. The edges darken like a curved tube. Yellow marks what you can press.</p></div>
+<div><div class="frame" data-s="atomic light"></div><p class="cap"><b>Light: the operator's manual.</b> Cream stock, navy ink, yellow tabs and halftone dots, with the same frames and type. There is no glow on paper.</p></div></div>
+
+<h2>Grid (richer Matrix feel)</h2>
+<div class="pair"><div><div class="frame" data-s="grid dark"></div><p class="cap"><b>Dark.</b> Green phosphor terminal with a falling-glyph texture behind everything, kept faint enough to read over. A <code>you&gt;</code> / <code>juno&gt;</code> prompt, a blinking block cursor, bracket buttons and a glowing trace with afterglow.</p></div>
+<div><div class="frame" data-s="grid light"></div><p class="cap"><b>Light: green-bar printout.</b> Line-printer paper bands with dark green ink. The glyph texture is barely there, and there is no glow.</p></div></div>
+
+<h2>Close-ups</h2>
+<div class="details" id="details"></div>
+
+<div class="notes"><ul>
+<li><b>What changes beyond colour:</b> type (a typewriter face for Atomic headings and replies, SF Mono elsewhere; Grid is all mono), panel frames (Atomic: double rules with yellow corner brackets and a title band; Grid: corner ticks and a <code>&gt;</code> prompt title), the voice line (Atomic: an oscilloscope screen with a graticule; Grid: a trace with afterglow), buttons, the toggle (Atomic: a lever-style ON/OFF block; Grid: <code>[■■ ON ]</code>), the Model panel's radios and labels, cards (Atomic: dashed frame with a yellow stamp), the topic map, the input field and the Memory meter (segmented).</li>
+<li><b>Readability:</b> scanlines, halftone and glyph texture stay under 10% strength. Text never sits on the brightest part of the texture, and Reduce Motion stops the cursor blink and the trace afterglow.</li>
+<li><b>Original design:</b> no logos, characters, mascots or art from any game. The only symbol is a generic atom outline in the corner of Atomic's Talk screen.</li>
+<li><b>Mono</b> is unchanged and becomes the default. Saved <code>pulse</code> or <code>paper</code> choices fall back to Mono. The island stays black in every theme.</li>
+</ul></div>
+</main>
+
+<template id="screen">
+  <div class="rain"></div>
+  <aside class="col left">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="panel"><span class="c c1"></span><span class="c c2"></span><span class="c c3"></span><span class="c c4"></span>
+      <div class="ph">Sections</div>
+      <div class="pb">
+        <div class="row on">Talk</div><div class="row">Day</div><div class="row">Calendar</div><div class="row">Tasks</div>
+        <div class="row">Journal</div><div class="row">History</div><div class="sep"></div>
+        <div class="row">How Juno works</div><div class="row">Connections</div><div class="row">Settings</div>
+      </div></div>
+    <div class="panel"><span class="c c1"></span><span class="c c2"></span><span class="c c3"></span><span class="c c4"></span>
+      <div class="ph">Memory<span class="tab">19.4 / 24 GB</span></div>
+      <div class="pb"><div class="meter">MET</div></div></div>
+  </aside>
+  <section class="mid">
+    <div class="head">ATOM<div class="q">Is the Great Wall of China visible from space?</div><div class="st">Juno · speaking</div></div>
+    <div class="scope">SCOPE</div>
+    <div class="ctrls"><span class="btn">+</span><span class="btn pri">MIC</span><span class="btn">PAUSE</span></div>
+    <div class="feed">
+      <div class="you">Is the Great Wall of China visible from space?</div>
+      <div class="rep">No. That's a common myth. From low Earth orbit the wall is far too narrow to make out with the naked eye; astronauts who looked for it said they couldn't see it.</div>
+      <div class="chips">Sources <span class="chip">1 en.wikipedia.org</span><span class="chip">2 nasa.gov</span></div>
+      <div class="you">Pull the table of the world's tallest buildings into Excel.</div>
+      <div class="rep">Done. I saved the main table, 100 buildings with height, floors and city, as an Excel file.</div>
+      <div class="card"><span class="stamp">FILED</span><span class="doc"></span><div class="sp">World's Tallest Buildings 2026-11-25.xlsx<div class="sm">Saved in Juno Exports</div></div><span class="btn">Open</span><span class="btn">Show in Finder</span></div>
+    </div>
+    <div class="bar"><div class="field">Type to Juno…</div></div>
+  </section>
+  <aside class="col right">
+    <div class="panel"><span class="c c1"></span><span class="c c2"></span><span class="c c3"></span><span class="c c4"></span>MODEL</div>
+    <div class="panel"><span class="c c1"></span><span class="c c2"></span><span class="c c3"></span><span class="c c4"></span>
+      <div class="ph">Tasks</div>
+      <div class="pb">
+        <div class="sub">Check-ins</div>
+        <div class="ev"><span>Morning brief</span><span>8:30 am</span></div>
+        <div class="ev"><span>Evening wrap-up</span><span>7:30 pm</span></div>
+        <div class="sub">Suggestions</div>
+        <div class="ev"><span>Reschedule 3 overdue reminders</span></div>
+        <div class="tg"><span>Speak replies</span>SWITCH</div>
+      </div></div>
+  </aside>
+  <div class="bottom">
+    <div class="panel"><span class="c c1"></span><span class="c c2"></span><span class="c c3"></span><span class="c c4"></span>
+      <div class="ph">Thinking log</div>
+      <div class="pb log"><b>03:15:51</b> heard Is the Great Wall of China visible from space?<br><b>03:15:51</b> route Thinker: reasoning (61 ms)<br><b>03:15:52</b> call web_search("Great Wall visible from orbit")</div></div>
+    <div class="panel"><span class="c c1"></span><span class="c c2"></span><span class="c c3"></span><span class="c c4"></span>TMAP</div>
+    <div class="panel"><span class="c c1"></span><span class="c c2"></span><span class="c c3"></span><span class="c c4"></span>
+      <div class="ph">Sources<span class="tab">2</span></div>
+      <div class="pb"><div class="src"><b>1</b>en.wikipedia.org</div><div class="src"><b>2</b>nasa.gov</div></div></div>
+  </div>
+</template>
+
+<script>
+const H = (s) => s;
+const MODEL = `<div class="ph">Model<span class="tab">AUTO</span></div>
+  <div class="mrow on"><span class="radio"></span><span class="nm">Auto</span></div>
+  <div class="mrow"><span class="radio"></span><span class="nm">Qwen3 4B</span><span class="live"></span><span class="tier">LIGHT</span><span class="role">Talker</span></div>
+  <div class="mrow"><span class="radio"></span><span class="nm">Qwen3 8B</span><span class="tier">MEDIUM</span><span class="role">Thinker</span></div>
+  <div class="mfoot"><span>Answering: Qwen3 4B</span><span>10.0 GB</span></div>`;
+const TMAP = `<div class="ph">Topic map<span class="tab">AUTO</span></div>
+  <div class="tmap"><svg><line x1="50%" y1="22" x2="22%" y2="74"/><line x1="50%" y1="22" x2="78%" y2="74"/><line x1="50%" y1="22" x2="50%" y2="74"/></svg>
+  <span class="node root" style="left:50%;top:8px;transform:translateX(-50%)">Great Wall</span>
+  <span class="node" style="left:22%;top:62px;transform:translateX(-50%)">Orbit view</span>
+  <span class="node" style="left:50%;top:62px;transform:translateX(-50%)">Myth</span>
+  <span class="node" style="left:78%;top:62px;transform:translateX(-50%)">Tallest list</span></div>`;
+const ATOM = `<svg class="atom" viewBox="0 0 40 40"><ellipse cx="20" cy="20" rx="17" ry="6.5"/><ellipse cx="20" cy="20" rx="17" ry="6.5" transform="rotate(60 20 20)"/><ellipse cx="20" cy="20" rx="17" ry="6.5" transform="rotate(120 20 20)"/><circle cx="20" cy="20" r="3"/></svg>`;
+function wave(ph, amp) {
+  let d = "";
+  for (let i = 0; i <= 200; i++) {
+    const x = i / 200, env = Math.pow(Math.sin(Math.PI * x), 1.6);
+    const y = 46 - env * amp * (Math.sin(x * 18 + ph) * .55 + Math.sin(x * 31 - ph * 1.6) * .3 + Math.sin(x * 7 + ph * .4) * .25);
+    d += (i ? "L" : "M") + (x * 1000).toFixed(1) + " " + y.toFixed(1);
+  }
+  return d;
+}
+function scope(kind) {
+  const ghosts = kind === "grid" ? `<path class="ghost2" d="${wave(.5, 26)}"/><path class="ghost" d="${wave(.25, 30)}"/>` : "";
+  const lbl = kind === "atomic" ? `<span class="lbl" style="left:10px;top:5px">VOICE · CH 1</span><span class="lbl" style="right:10px;bottom:5px">OUT ▸</span>` : "";
+  return `${lbl}<svg viewBox="0 0 1000 92" preserveAspectRatio="none">${ghosts}<path class="main" d="${wave(0, 34)}"/></svg>`;
+}
+const SWITCH = `<span class="switch"><span>OFF</span><span class="on">ON</span></span>`;
+function meter(n, f) { let s = ""; for (let i = 0; i < n; i++) s += `<i class="${i < f ? "f" : ""}"></i>`; return s; }
+let seed = 7;
+function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
+const GLYPHS = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ0123456789ﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎ<>=+*";
+function rain(w, h) {
+  let s = "";
+  for (let x = 6; x < w; x += 22) {
+    if (rnd() < .35) continue;
+    const len = 8 + Math.floor(rnd() * 34), top = Math.floor(rnd() * h * .8) - 100;
+    let col = ""; for (let k = 0; k < len; k++) col += GLYPHS[Math.floor(rnd() * GLYPHS.length)];
+    s += `<span style="left:${x}px;top:${top}px">${col.slice(0, -1)}<b>${col.slice(-1)}</b></span>`;
+  }
+  return s;
+}
+function build(el, cls) {
+  const kind = cls.split(" ")[0];
+  const t = document.getElementById("screen").innerHTML
+    .replace("MODEL", MODEL).replace("TMAP", TMAP).replace("SCOPE", scope(kind))
+    .replace("SWITCH", SWITCH).replace("MET", meter(24, 19)).replace("ATOM", kind === "atomic" ? ATOM : "")
+    .replace("MIC", kind === "atomic" ? "● TALK" : "MIC");
+  el.className = "screen " + cls;
+  el.innerHTML = t;
+  if (kind === "grid") el.querySelector(".rain").innerHTML = rain(1440, 900);
+  if (kind !== "atomic") el.querySelectorAll(".stamp").forEach(s => s.remove());
+}
+document.querySelectorAll(".frame").forEach(f => {
+  const s = document.createElement("div"); f.appendChild(s); build(s, f.dataset.s);
+  const fit = () => s.style.transform = `scale(${f.clientWidth / 1440})`; fit(); addEventListener("resize", fit);
+});
+// close-ups: crops of a full-size screen at 1:1
+const crops = [
+  ["atomic dark", "Atomic: Model panel", ".right .panel"],
+  ["atomic dark", "Atomic: oscilloscope voice line", ".scope"],
+  ["atomic light", "Atomic light: file card with stamp", ".card"],
+  ["atomic dark", "Atomic: topic map", ".bottom .panel:nth-child(2)"],
+  ["grid dark", "Grid: Model panel", ".right .panel"],
+  ["grid dark", "Grid: trace with afterglow over glyph texture", ".scope"],
+  ["grid light", "Grid light: prompt-style replies", ".feed"],
+  ["grid dark", "Grid: topic map", ".bottom .panel:nth-child(2)"],
+];
+const det = document.getElementById("details");
+for (const [cls, lab, sel] of crops) {
+  const wrap = document.createElement("div");
+  const box = document.createElement("div"); box.className = "det";
+  const s = document.createElement("div"); s.style.cssText = "position:absolute;left:0;top:0;width:1440px;height:900px;transform-origin:0 0";
+  box.appendChild(s); build(s, cls);
+  wrap.appendChild(box); wrap.insertAdjacentHTML("beforeend", `<div class="lab">${lab}</div>`); det.appendChild(wrap);
+  const fit = () => {
+    s.style.transform = "none";
+    const r0 = s.getBoundingClientRect(), r = s.querySelector(sel).getBoundingClientRect(), pad = 14;
+    const x = r.left - r0.left - pad, y = r.top - r0.top - pad, w = r.width + 2 * pad, h = r.height + 2 * pad;
+    const k = Math.min(box.clientWidth / w, box.clientHeight / h);
+    const ox = (box.clientWidth - w * k) / 2, oy = (box.clientHeight - h * k) / 2;
+    s.style.transform = `translate(${ox}px,${oy}px) scale(${k}) translate(${-x}px,${-y}px)`;
+  };
+  fit(); addEventListener("resize", fit);
+}
+</script>
+</body>
+</html>

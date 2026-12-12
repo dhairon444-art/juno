@@ -383,8 +383,7 @@ struct PanelCard: View {
                     .padding(.bottom, 4)   // the whole grip inside the card: the next card covers the gap below it
             }
         }
-        .background(RoundedRectangle(cornerRadius: 9).fill(Mono.bg))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Mono.panelLine))   // v0.15: none under Paper
+        .panelFrame()   // v0.16: the theme's frame (Atomic: double rule and brackets; Grid: corner ticks)
         .overlay(alignment: .top) {
             // Where a dragged panel will land: above this one.
             if targeted && side != .bottom { Capsule().fill(Mono.text).frame(height: 2).offset(y: -4).padding(.horizontal, 4) }
@@ -453,7 +452,7 @@ struct PanelCard: View {
             .buttonStyle(.plain)
             .help(folded ? "Unfold" : "Fold")
             .accessibilityLabel(folded ? "Unfold \(id.title)" : "Fold \(id.title)")
-            Text(id.title).font(.system(size: 11.5, weight: .semibold)).lineLimit(1).fixedSize()
+            PanelTitleText(title: id.title).lineLimit(1).fixedSize()
             Spacer(minLength: 4)
             if let c = count { Text(c).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted).lineLimit(1) }
             Menu {
@@ -482,6 +481,7 @@ struct PanelCard: View {
             .accessibilityLabel("Remove \(id.title)")
         }
         .padding(.leading, 2).padding(.trailing, 4).frame(height: 30)
+        .panelHeaderStyle()
         .contentShape(Rectangle())
         .draggable(id.rawValue) {
             Text(id.title).font(.system(size: 11.5, weight: .semibold)).padding(.horizontal, 10).padding(.vertical, 6)

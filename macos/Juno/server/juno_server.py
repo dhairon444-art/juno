@@ -452,7 +452,17 @@ def main() -> None:
     from mlx_lm import load as load_lm, stream_generate
     from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
     from mlx_lm.sample_utils import make_sampler
+
+    def report_model_memory(repo: str, *models) -> None:
+        """v0.16: each model's real weight memory as loaded (the bytes of its parameters), for the Model panel."""
+        try:
+            from mlx.utils import tree_flatten
+            gb_ = sum(v_.nbytes for m_ in models if m_ is not None for _, v_ in tree_flatten(m_.parameters())) / 1e9
+            emit("MODELMEM", f"{repo}|{gb_:.2f}")
+        except Exception as exc:
+            emit("STATUS", f"model memory not measured: {exc}")
     lm, tokenizer = load_lm(args.llm)
+    report_model_memory(args.llm, lm)
     # Speculative decoding (Deeper brain): a small model from the same family drafts a few tokens that
     # the main model checks in one pass. Same tokenizer required; the prompt cache covers both models.
     draft = None
@@ -864,6 +874,7 @@ def main() -> None:
              "can_think": ("<think>" in tpl_ or "enable_thinking" in tpl_ or "<|channel>" in tpl_) and "Instruct-2507" not in repo,
              "inline": inline_for(tok_), "load_s": round(time.time() - t_, 1)}
         emit("MEMORY", f"{model_name(repo)} loaded in {b['load_s']}s, active={mx.get_active_memory() / 1e9:.2f}GB")
+        report_model_memory(repo, lm_, dr_)
         return b
 
     def unload_brain(box: dict, key: str) -> None:

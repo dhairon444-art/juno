@@ -179,7 +179,7 @@ struct StepLine: View {
     var height: CGFloat = 44
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
-    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.pulse.rawValue
+    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.mono.rawValue
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || !card.active)) { tl in
@@ -190,8 +190,8 @@ struct StepLine: View {
                 func x(_ i: Int) -> CGFloat { x0 + (x1 - x0) * CGFloat(i) / CGFloat(n - 1) }
                 let cur = min(card.done, n - 1)
                 let ink = Mono.text
-                // v0.15: the line takes the theme's voice ink (Pulse: violet while thinking); labels stay text colour.
-                let line = Color(nsColor: JunoPalette.nsColor((JunoPalette(rawValue: paletteID) ?? .pulse)
+                // v0.15: the line takes the theme's voice ink (Atomic cyan, Grid green); labels stay text colour.
+                let line = Color(nsColor: JunoPalette.nsColor(JunoPalette.saved(paletteID)
                     .voiceInk(card.active ? .thinking : .rest, dark: scheme == .dark)))
                 // The line ahead, dimmed.
                 var ahead = Path(); ahead.move(to: CGPoint(x: x(cur), y: y)); ahead.addLine(to: CGPoint(x: x1, y: y))
@@ -246,6 +246,7 @@ struct TalkHome: View {
     @EnvironmentObject var prefs: Prefs
     @ObservedObject private var store = AssistantStore.shared
     @AppStorage("junoPresence") private var presence = PresenceForm.line.rawValue
+    @Environment(\.junoPalette) private var palette
     /// The "Needs you" panel is on screen and open; otherwise its cards show here under the line.
     var needsShown = false
 
@@ -304,8 +305,10 @@ struct TalkHome: View {
             if docked { Spacer(minLength: 0) }
             if showMark { JunoMark().padding(.bottom, 8) }
             VStack(spacing: 3) {
-                Text(topic.isEmpty ? "Say something, or type below" : topic)
-                    .font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                Text(palette == .atomic ? (topic.isEmpty ? "Say something, or type below" : topic).uppercased()
+                                         : (topic.isEmpty ? "Say something, or type below" : topic))
+                    .font(PaletteFont.heading(palette, 14)).tracking(palette == .atomic ? 1.2 : 0)
+                    .lineLimit(1).truncationMode(.tail)
                     .foregroundStyle(topic.isEmpty ? Mono.muted : Mono.text)
                 Text("\(AssistantName.current) · \(mutedMic ? "mic muted" : (web.live ? web.state.title.lowercased() : (web.engineReady ? "ready" : "getting ready")))"
                      + (model.current.map { " · step \(min($0.done + 1, $0.steps.count)) of \($0.steps.count)" } ?? ""))
@@ -320,7 +323,10 @@ struct TalkHome: View {
                 } else {
                     PresenceView(meter: web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle,
                                  form: PresenceForm(rawValue: presence) ?? .line)
-                        .frame(height: 130).padding(.horizontal, 50)
+                        .frame(height: palette == .atomic ? 96 : 130)
+                        .voiceScope()   // v0.16: Atomic's oscilloscope screen
+                        .padding(.bottom, palette == .atomic ? 14 : 0)
+                        .padding(.horizontal, 50)
                         .contentShape(Rectangle())
                         .onTapGesture { if web.engineReady && web.state != .connecting { web.orbAction() } }
                         .contextMenu { OrbMenuItems() }
@@ -380,16 +386,45 @@ struct TalkRoundButton: View {
     @State private var hover = false
     @Environment(\.isEnabled) private var enabled
 
+    @Environment(\.junoPalette) private var palette
+
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(on ? Mono.bg : Mono.text)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(on ? Mono.text : (hover ? Mono.hover : Mono.raised)))
-                .overlay(Circle().strokeBorder(on ? Color.clear : Mono.line))
+            switch palette {
+            case .mono:
+                Image(systemName: symbol)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(on ? Mono.bg : Mono.text)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(on ? Mono.text : (hover ? Mono.hover : Mono.raised)))
+                    .overlay(Circle().strokeBorder(on ? Color.clear : Mono.line))
+                    .opacity(enabled ? 1 : 0.4)
+                    .contentShape(Circle())
+            case .atomic:
+                // A chunky console key: square-cornered, a bevel at the bottom; yellow when it's engaged.
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(on ? Mono.accentInk : Mono.text)
+                    .frame(width: 40, height: 30)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(on ? Mono.accent : (hover ? Mono.hover : Mono.surface)))
+                    .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.25)).frame(height: 3).clipShape(RoundedRectangle(cornerRadius: 2)).padding(.horizontal, 2) }
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(on ? Mono.accent : Mono.frame, lineWidth: 2))
+                    .opacity(enabled ? 1 : 0.4)
+                    .contentShape(Rectangle())
+            case .grid:
+                // A terminal key: [ icon ] in phosphor; filled when engaged.
+                HStack(spacing: 5) {
+                    Text("[").font(.system(size: 13, weight: .bold, design: .monospaced))
+                    Image(systemName: symbol).font(.system(size: 11, weight: .bold))
+                    Text("]").font(.system(size: 13, weight: .bold, design: .monospaced))
+                }
+                .foregroundStyle(on ? Mono.accentInk : Mono.accent)
+                .padding(.horizontal, 6).frame(height: 28)
+                .background(Rectangle().fill(on ? Mono.accent : (hover ? Mono.hover : Color.clear)))
+                .overlay(Rectangle().strokeBorder(Mono.frame, lineWidth: 1))
                 .opacity(enabled ? 1 : 0.4)
-                .contentShape(Circle())
+                .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
@@ -927,9 +962,11 @@ final class RAMMonitor: ObservableObject {
         var size = MemoryLayout<Int32>.size
         var v: Int32 = 1
         if sysctlbyname("kern.memorystatus_vm_pressure_level", &v, &size, nil, 0) == 0 { lvl = Int(v) }
+        // v0.16 (owner, 12 Dec 2026): also by how full memory is: high from 88% used, extreme from 95%.
+        let used = r.usedGB / max(r.totalGB, 1)
         var next: Level = .normal
-        if lvl >= 4 || (lvl >= 2 && swapping) { next = .heavy }
-        else if lvl >= 2 || swapping || pressure { next = .tight }
+        if lvl >= 4 || (lvl >= 2 && swapping) || used >= 0.95 { next = .heavy }
+        else if lvl >= 2 || swapping || pressure || used >= 0.88 { next = .tight }
         // Screenshots and UI checks: -JunoRAMLevelTest normal|tight|heavy.
         if let t = UserDefaults.standard.string(forKey: "JunoRAMLevelTest"), let forced = Level(rawValue: t) { next = forced }
         if next != level { level = next }
@@ -952,14 +989,20 @@ struct RAMMeter: View {
     /// The panel already says "Memory" in its title.
     var label = true
 
-    /// v0.14: the bar turns amber when memory is tight and red when it is used heavily, then back to normal.
+    /// v0.16 (owner): the bar turns a clear orange when memory use is high and red at the extreme, then back to
+    /// normal when it eases. (It was macOS's amber, which read as yellow.)
     private var barColor: Color {
         switch ram.level {
         case .heavy: return Color(nsColor: .systemRed)
-        case .tight: return Color(nsColor: .systemOrange)
-        case .normal: return Mono.text.opacity(ram.pressure ? 1 : 0.75)
+        case .tight: return Self.orange
+        case .normal: return palette.styled ? Mono.trace : Mono.text.opacity(ram.pressure ? 1 : 0.75)
         }
     }
+    static let orange = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 1, green: 0.45, blue: 0.05, alpha: 1)
+                                                           : NSColor(srgbRed: 0.86, green: 0.33, blue: 0, alpha: 1)
+    })
+    @Environment(\.junoPalette) private var palette
     private var strained: Bool { ram.pressure || ram.level != .normal }
 
     var body: some View {
@@ -971,17 +1014,33 @@ struct RAMMeter: View {
                     Text(label ? "Memory" : String(format: "%.1f / %.0f GB", r.usedGB, r.totalGB))
                         .font(.system(size: 10.5, weight: strained ? .bold : .regular).monospacedDigit())
                     Spacer()
-                    if ram.level == .heavy { Text("heavy use").font(.system(size: 10, weight: .bold)).foregroundStyle(barColor) }
+                    if ram.level == .heavy { Text("very high").font(.system(size: 10, weight: .bold)).foregroundStyle(barColor) }
+                    else if ram.level == .tight { Text("high use").font(.system(size: 10, weight: .bold)).foregroundStyle(barColor) }
                     else if strained { Text("running low").font(.system(size: 10, weight: .bold)) }
                 }
                 .foregroundStyle(strained ? Mono.text : Mono.muted)
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Mono.line).frame(height: strained ? 3 : 2)
-                        Capsule().fill(barColor).frame(width: g.size.width * f, height: strained ? 3 : 2)
+                Group {
+                if palette.styled {
+                    // Atomic and Grid: a segmented gauge, the last segments in yellow (Atomic) when nearly full.
+                    let n = 24, lit = Int((f * Double(n)).rounded())
+                    HStack(spacing: 2) {
+                        ForEach(0..<n, id: \.self) { i in
+                            Rectangle().fill(i < lit ? (ram.level == .normal && palette == .atomic && i >= n - 5 ? Mono.accent : barColor) : Mono.line)
+                        }
                     }
+                    .padding(1.5)
+                    .frame(height: 10)
+                    .overlay(Rectangle().strokeBorder(Mono.frame, lineWidth: 1))
+                } else {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Mono.line).frame(height: strained ? 3 : 2)
+                            Capsule().fill(barColor).frame(width: g.size.width * f, height: strained ? 3 : 2)
+                        }
+                    }
+                    .frame(height: 3)
                 }
-                .frame(height: 3)
+                }
                 .animation(.easeOut(duration: 0.6), value: f)
                 .animation(.easeOut(duration: 0.4), value: ram.level)
             }

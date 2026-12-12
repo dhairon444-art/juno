@@ -18,6 +18,8 @@ final class ModelProcess: ObservableObject {
     @Published private(set) var state: State = .idle
     @Published private(set) var status: String = "Starting…"
     @Published private(set) var recentLog: [String] = []
+    /// Bumped when the engine reports a model's measured memory (the Model panel redraws).
+    @Published private(set) var modelMemTick = 0
     @Published private(set) var startedAt = Date()
     /// Real loading progress from the engine: completed fraction, current step, when it began and its estimate.
     @Published private(set) var progress = Progress()
@@ -254,6 +256,10 @@ final class ModelProcess: ObservableObject {
                 progress = Progress(fraction: frac, next: nextStops.first { $0 > frac + 0.001 } ?? 1.0,
                                     label: f[1], since: Date(), estimate: max(1, Double(f[2]) ?? 3))
             }
+        } else if line.hasPrefix("JUNO_MODELMEM ") {
+            // v0.16: a model's real weight memory, measured by the engine when it loaded it ("repo|GB").
+            let f = line.dropFirst("JUNO_MODELMEM ".count).split(separator: "|").map(String.init)
+            if f.count == 2, let gb = Double(f[1]) { JunoModels.setMeasuredGB(f[0], gb); modelMemTick += 1 }
         } else if line.hasPrefix("JUNO_MEMORY ") {
             memoryNotes = Array((memoryNotes + [String(line.dropFirst("JUNO_MEMORY ".count))]).suffix(6))
         } else if line.hasPrefix("JUNO_STATUS ") {

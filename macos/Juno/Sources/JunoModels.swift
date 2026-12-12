@@ -176,3 +176,41 @@ enum RoutePin: String, CaseIterable {
 
     static func launchValue() -> String { effective().rawValue }
 }
+
+// MARK: - v0.16 per-model memory (real figures, not the planning table)
+
+extension JunoModels {
+    private static func memKey(_ repo: String) -> String { "junoModelGB." + repo }
+
+    /// The engine's measurement of a model's weight memory when it last loaded it.
+    static func measuredGB(_ repo: String) -> Double? {
+        let v = UserDefaults.standard.double(forKey: memKey(repo))
+        return v > 0 ? v : nil
+    }
+    static func setMeasuredGB(_ repo: String, _ gb: Double) { UserDefaults.standard.set(gb, forKey: memKey(repo)) }
+
+    nonisolated(unsafe) private static var diskCache: [String: Double] = [:]
+    /// The size of the model's weight files on disk (what loading them takes), until the engine has measured it.
+    static func diskGB(_ repo: String) -> Double? {
+        if let v = diskCache[repo] { return v > 0 ? v : nil }
+        let snaps = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cache/huggingface/hub/models--" + repo.replacingOccurrences(of: "/", with: "--") + "/snapshots")
+        var total = 0.0
+        if let dirs = try? FileManager.default.contentsOfDirectory(at: snaps, includingPropertiesForKeys: nil), let snap = dirs.first {
+            for f in (try? FileManager.default.contentsOfDirectory(at: snap, includingPropertiesForKeys: nil)) ?? []
+            where f.pathExtension == "safetensors" {
+                let real = f.resolvingSymlinksInPath()
+                total += Double((try? FileManager.default.attributesOfItem(atPath: real.path)[.size] as? Int) ?? 0)
+            }
+        }
+        diskCache[repo] = total / 1e9
+        return total > 0 ? total / 1e9 : nil
+    }
+
+    /// This model's real memory figure: measured by the engine, else its weights on disk. Nil for cloud models.
+    static func realGB(_ repo: String) -> (gb: Double, measured: Bool)? {
+        if let m = measuredGB(repo) { return (m, true) }
+        if let d = diskGB(repo) { return (d, false) }
+        return nil
+    }
+}
