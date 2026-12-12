@@ -24,6 +24,7 @@ struct TalkView: View {
             HStack(spacing: 0) {
                 TalkColumn()
                     .overlay(alignment: .topTrailing) { PanelCards().padding(.top, 56).padding(.trailing, 16) }
+                    .overlay(alignment: .top) { ContinuingChip().padding(.top, 16) }   // v0.17: a topic continued from History
                 if prefs.showThinking && !overlay {
                     ResizeHandle(width: $width, total: geo.size.width)
                     ThinkingSidebar().frame(width: width)

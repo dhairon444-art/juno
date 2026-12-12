@@ -10,13 +10,32 @@ import UniformTypeIdentifiers
 // code editor's terminal. Its panels sit side by side; it hides when empty.
 enum PanelSide: String, Codable, CaseIterable { case left, right, bottom }
 
-enum PanelID: String, CaseIterable, Codable, Identifiable {
-    case sections, working, done, needs, day, calendar, habits, journal, sources, ram, thinking, topics, models
+/// v0.17: a struct rather than an enum, so a kept conversation map can be a panel too ("map:" + its key; several
+/// at once). The fixed panels keep their names and raw values, so saved layouts load as before.
+struct PanelID: RawRepresentable, Hashable, Codable, Identifiable {
+    let rawValue: String
+    init?(rawValue: String) {
+        guard Self.fixedRaw.contains(rawValue) || (rawValue.hasPrefix(Self.keptPrefix) && rawValue.count > Self.keptPrefix.count) else { return nil }
+        self.rawValue = rawValue
+    }
+    private init(fixed: String) { rawValue = fixed }
+    static let sections = PanelID(fixed: "sections"), working = PanelID(fixed: "working"), done = PanelID(fixed: "done"),
+               needs = PanelID(fixed: "needs"), day = PanelID(fixed: "day"), calendar = PanelID(fixed: "calendar"),
+               habits = PanelID(fixed: "habits"), journal = PanelID(fixed: "journal"), sources = PanelID(fixed: "sources"),
+               ram = PanelID(fixed: "ram"), thinking = PanelID(fixed: "thinking"), topics = PanelID(fixed: "topics"),
+               models = PanelID(fixed: "models")
+    private static let fixedRaw: Set<String> = ["sections", "working", "done", "needs", "day", "calendar", "habits", "journal",
+                                                "sources", "ram", "thinking", "topics", "models"]
+    static let keptPrefix = "map:"
+    /// A conversation map kept as a panel (v0.17).
+    var isKeptMap: Bool { rawValue.hasPrefix(Self.keptPrefix) }
     var id: String { rawValue }
     /// v0.11: "Working on", "Needs you" and "Done" became one Tasks panel (it keeps the "working" key, so saved
     /// layouts keep its place); the old two still decode from saved layouts but are folded into it.
+    /// Kept maps are not listed here: they come from History and go away when removed.
     static var allCases: [PanelID] { [.sections, .working, .topics, .models, .day, .calendar, .habits, .journal, .sources, .ram, .thinking] }
     var title: String {
+        if isKeptMap { return "Map · " + (KeptMapStore.titles[rawValue] ?? "conversation") }
         switch self {
         case .sections: return "Sections"
         case .working: return "Tasks"
@@ -29,8 +48,9 @@ enum PanelID: String, CaseIterable, Codable, Identifiable {
         case .sources: return "Sources"
         case .ram: return "Memory"
         case .thinking: return "Thinking log"
-        case .topics: return "Topic map"
+        case .topics: return "Conversation map"   // v0.17: the owner's rename of "Topic map"
         case .models: return "Model"
+        default: return rawValue
         }
     }
 }
@@ -85,6 +105,9 @@ final class PanelLayout: ObservableObject {
             l[keyPath: side].removeAll { $0 == .needs || $0 == .done }
         }
         l.folded.removeAll { $0 == .needs || $0 == .done }
+        // v0.17: a kept map whose record is gone (removed elsewhere, or a drag that never landed) leaves the layout.
+        let kept = KeptMapStore.savedIDs()
+        for side in [\Layout.left, \Layout.right, \Layout.bottom] { l[keyPath: side].removeAll { $0.isKeptMap && !kept.contains($0.rawValue) } }
         l.left = l.left.filter { seen.insert($0).inserted }
         l.right = l.right.filter { seen.insert($0).inserted }
         l.bottom = l.bottom.filter { seen.insert($0).inserted }
@@ -123,6 +146,7 @@ final class PanelLayout: ObservableObject {
     /// Move (or add) a panel to a side, before another panel or at the end.
     func move(_ id: PanelID, to side: PanelSide, before: PanelID? = nil) {
         guard id != before else { return }
+        if id.isKeptMap { MainActor.assumeIsolated { KeptMapStore.shared.ensure(id.rawValue) } }   // v0.17: a map dragged out of History
         var l = layout
         l.left.removeAll { $0 == id }
         l.right.removeAll { $0 == id }
@@ -146,6 +170,7 @@ final class PanelLayout: ObservableObject {
     }
 
     func remove(_ id: PanelID) {
+        if id.isKeptMap { MainActor.assumeIsolated { KeptMapStore.shared.forget(id.rawValue) } }   // v0.17: × forgets a kept map
         var l = layout
         l.left.removeAll { $0 == id }
         l.right.removeAll { $0 == id }
@@ -168,7 +193,10 @@ final class PanelLayout: ObservableObject {
 
     /// The standard panels, places and sizes (v0.10.4: column widths and panel heights too).
     func reset() {
-        set(Self.standard)
+        // v0.17: "Reset layout" leaves kept maps alone (each stays where it was).
+        var l = Self.standard
+        for side in PanelSide.allCases { for id in panels(side) where id.isKeptMap { Self.setList(&l, side, Self.list(l, side) + [id]) } }
+        set(l)
         withAnimation(.snappy(duration: 0.25)) { leftShown = true }
         Task { @MainActor in PaneSizes.shared.reset() }
     }
@@ -456,6 +484,7 @@ struct PanelCard: View {
             Spacer(minLength: 4)
             if let c = count { Text(c).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted).lineLimit(1) }
             Menu {
+                if id.isKeptMap { KeptMapMenuItems(id: id) }   // v0.17: Open in History, Continue in Talk, Switch view
                 ForEach(others, id: \.self) { o in Button("Move to the \(o.rawValue)") { layout.move(id, to: o) } }
                 if i > 0 { Button(across ? "Move left" : "Move up") { layout.shift(id, by: -1) } }
                 if i < list.count - 1 { Button(across ? "Move right" : "Move down") { layout.shift(id, by: 1) } }
@@ -477,7 +506,7 @@ struct PanelCard: View {
             }
             .buttonStyle(.plain)
             .opacity(hover ? 1 : 0.001)
-            .help("Remove (add it back from + Add panel)")
+            .help(id.isKeptMap ? "Remove this kept map" : "Remove (add it back from + Add panel)")
             .accessibilityLabel("Remove \(id.title)")
         }
         .padding(.leading, 2).padding(.trailing, 4).frame(height: 30)
@@ -535,6 +564,7 @@ struct PanelContent: View {
             case .thinking: ThinkingLog()
             case .topics: EmptyView()   // drawn by PanelCard (TopicMapPanel)
             case .models: ModelPanel()   // v0.15: who answers (Auto or a pinned brain from the Brain map)
+            default: if id.isKeptMap { KeptMapPanelBody(id: id) }   // v0.17: a conversation map kept from History
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -118,6 +118,10 @@ struct HistoryView: View {
     @State private var lengthFilter = "any"
     @State private var sort = "newest"
     @State private var day: Date?
+    /// v0.17: History tabs by subject (nil = All).
+    @State private var subject: String?
+    @ObservedObject private var subjects = SubjectIndex.shared
+    @ObservedObject private var index = ConversationIndex.shared
 
     static let flagNames: [(String, String, String)] = [
         ("sources", "Has sources", "link"), ("files", "Has files", "doc"), ("tools", "Used tools", "hammer"),
@@ -134,6 +138,7 @@ struct HistoryView: View {
         default: break
         }
         if let day { items = items.filter { cal.isDate($0.date, inSameDayAs: day) } }
+        if let subject { items = items.filter { subjects.contains($0.note.url, subject) } }
         if personality != "any" { items = items.filter { $0.note.personality == personality } }
         if flags.contains("sources") { items = items.filter(\.hasSources) }
         if flags.contains("files") { items = items.filter(\.hasFiles) }
@@ -164,6 +169,50 @@ struct HistoryView: View {
     private var filtersActive: Bool { range != "all" || personality != "any" || !flags.isEmpty || lengthFilter != "any" || day != nil }
 
     var body: some View {
+        Group {
+            if layout == "calendar" || layout == "timeline" {
+                // v0.17: the month calendar takes the whole width; each day lists that day's talks.
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        SubjectTabs(selection: $subject, total: store.entries.count)
+                        Spacer(minLength: 8)
+                        layoutPicker
+                    }
+                    .padding(.horizontal, 20).padding(.top, 14)
+                    HistoryMonthCalendar(entries: filtered) { u in selection = u; layout = "list" } showDay: { d in day = d; layout = "list" }
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                }
+                .surface(.background)
+            } else {
+                split
+            }
+        }
+        .onAppear {
+            store.reload(); refreshIndex()
+            // Test copies (-JunoHistoryFocus <note path>): open one talk for screenshots.
+            if store.focus == nil, let p = UserDefaults.standard.string(forKey: "JunoHistoryFocus") { store.focus = URL(fileURLWithPath: p) }
+            if let f = store.focus { selection = f; store.focus = nil; if layout == "calendar" || layout == "timeline" { layout = "list" } }
+            else if selection == nil { selection = filtered.first?.id }
+        }
+        .onChange(of: store.focus) { _, f in if let f { selection = f; store.focus = nil; if layout == "calendar" || layout == "timeline" { layout = "list" } } }
+        .onChange(of: model.sessionsChanged) { _, _ in store.reload(); refreshIndex() }
+    }
+
+    private func refreshIndex() {
+        index.refresh(store.entries)
+        subjects.refresh(index.infos)
+    }
+
+    private var layoutPicker: some View {
+        Picker("Layout", selection: Binding(get: { layout == "timeline" ? "calendar" : layout }, set: { layout = $0 })) {
+            Image(systemName: "list.bullet").tag("list").help("List")
+            Image(systemName: "square.grid.2x2").tag("cards").help("Cards")
+            Image(systemName: "calendar").tag("calendar").help("Calendar: each day lists its talks")
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
+    }
+
+    private var split: some View {
         // v0.10.4: the list's width is dragged from its edge and remembered; the detail keeps at least 340 pt.
         GeometryReader { g in
         let listW = max(240, min(sizes.width(.historyList), Double(g.size.width) - 340))
@@ -171,6 +220,7 @@ struct HistoryView: View {
             VStack(spacing: 0) {
                 StatsHeader(entries: store.entries)
                 toolbar
+                SubjectTabs(selection: $subject, total: store.entries.count).padding(.horizontal, 10).padding(.bottom, 8)
                 Divider()
                 let items = filtered
                 Group {
@@ -187,12 +237,6 @@ struct HistoryView: View {
                                 }
                             }
                             .padding(12)
-                        }
-                    } else if layout == "timeline" {
-                        VStack(spacing: 0) {
-                            CalendarStrip(entries: store.entries, day: $day)
-                            Divider()
-                            entryList(items)
                         }
                     } else {
                         entryList(items)
@@ -215,12 +259,6 @@ struct HistoryView: View {
             .surface(.background)
         }
         }
-        .onAppear {
-            store.reload()
-            if let f = store.focus { selection = f; store.focus = nil } else if selection == nil { selection = filtered.first?.id }
-        }
-        .onChange(of: store.focus) { _, f in if let f { selection = f; store.focus = nil } }
-        .onChange(of: model.sessionsChanged) { _, _ in store.reload() }
     }
 
     private func entryList(_ items: [HistoryEntry]) -> some View {
@@ -285,12 +323,7 @@ struct HistoryView: View {
                 Button("Clear Filters") { range = "all"; personality = "any"; flags = []; lengthFilter = "any"; day = nil }
             } label: { Image(systemName: filtersActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") }
                 .menuIndicator(.hidden).fixedSize().help("Filters and sorting")
-            Picker("Layout", selection: $layout) {
-                Image(systemName: "list.bullet").tag("list").help("List")
-                Image(systemName: "square.grid.2x2").tag("cards").help("Cards")
-                Image(systemName: "calendar").tag("timeline").help("Timeline")
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            layoutPicker
         }
         .padding(10)
     }
@@ -464,11 +497,11 @@ struct HistoryDetail: View {
     @State private var newTitle = ""
     @State private var confirmDelete = false
     @State private var error: String?
-    /// v0.13: Note (topic map + Recap) or the raw Transcript.
+    /// v0.17: Map (the Conversation map), Recap, or the raw Transcript (v0.13 had Note and Transcript).
     @State private var tab: Tab?
     @State private var flash: Int?
 
-    enum Tab: String, CaseIterable { case note = "Note", transcript = "Transcript" }
+    enum Tab: String, CaseIterable { case map = "Map", note = "Recap", transcript = "Transcript" }
 
     struct Line: Identifiable { let id: Int; let time: String; let speaker: String; let text: String; let blocks: [DisplayBlock] }
 
@@ -593,7 +626,9 @@ struct HistoryDetail: View {
         let noteText = (try? String(contentsOf: entry.note.url, encoding: .utf8)) ?? ""
         let parts = Self.parts(noteText)
         let all = lines
-        let shown = parts.hasStructure ? (tab ?? .note) : .transcript
+        let cmap = ConversationMap.parse(noteText, note: entry.note.url, date: entry.note.date)
+        let tabs = Tab.allCases.filter { $0 == .transcript || ($0 == .map && cmap.hasMap) || ($0 == .note && parts.hasStructure) }
+        let shown = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs.first ?? .transcript
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -619,14 +654,16 @@ struct HistoryDetail: View {
                     Text(entry.note.summary).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                         .panelBackground(in: RoundedRectangle(cornerRadius: 10))
                 }
-                if parts.hasStructure {
+                if tabs.count > 1 {
                     Picker("", selection: Binding(get: { shown }, set: { tab = $0 })) {
-                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(tabs, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .accessibilityLabel("Show the note or the transcript")
+                    .accessibilityLabel("Show the conversation map, the recap or the transcript")
                 }
-                if shown == .note {
+                if shown == .map {
+                    ConversationMapSection(map: cmap, title: store.title(entry))
+                } else if shown == .note {
                     noteView(parts, lineCount: all.count) { t in jump(to: t, in: all, proxy: proxy) }
                 } else {
                 VStack(alignment: .leading, spacing: 10) {
@@ -677,13 +714,19 @@ struct HistoryDetail: View {
 
     /// v0.13 (owner's pick B): the saved topic map, then the Recap Juno wrote after the talk; older notes show
     /// their map and Key points. Every time jumps to its line in the transcript.
+    /// v0.17: notes with a saved map state draw it natively in the Map tab; only older notes (Mermaid alone) keep
+    /// their diagram here.
+    private var hasNativeMap: Bool {
+        ((try? String(contentsOf: entry.note.url, encoding: .utf8)) ?? "").contains("%% juno-topics {")
+    }
+
     @ViewBuilder
     private func noteView(_ p: NoteParts, lineCount: Int, jump: @escaping (String) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let map = p.map {
+            if let map = p.map, !hasNativeMap {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Text("Topic map").font(.callout.weight(.semibold))
+                        Text("Conversation map").font(.callout.weight(.semibold))
                         Spacer()
                         Text("\(Self.count(p.talked)) talked · \(Self.count(p.open)) open").font(.caption).foregroundStyle(.secondary)
                     }

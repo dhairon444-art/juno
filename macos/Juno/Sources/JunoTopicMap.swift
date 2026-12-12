@@ -175,7 +175,7 @@ struct TopicMapPanel: View {
         .background(RoundedRectangle(cornerRadius: 7).fill(Mono.surface))
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Topic map diagram")
+        .accessibilityLabel("Conversation map diagram")
     }
 
     private func syncEngine() { web.sendToEngine(["type": "topics", "on": TopicMapStore.panelShowing]) }
