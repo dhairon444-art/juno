@@ -73,6 +73,7 @@ struct HistoryMonthCalendar: View {
     let showDay: (Date) -> Void
     @ObservedObject private var store = HistoryStore.shared
     @ObservedObject private var subjects = SubjectIndex.shared
+    @ObservedObject private var index = ConversationIndex.shared
     @State private var month = Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: Date())) ?? Date()
 
     private var cal: Calendar { Calendar.current }
@@ -145,11 +146,41 @@ struct HistoryMonthCalendar: View {
         .accessibilityLabel(d.formatted(date: .complete, time: .omitted) + ", \(talks.count) conversation\(talks.count == 1 ? "" : "s")")
     }
 
+    /// v0.17.2 (owner): a talk in a day cell is named by its topics in short, never by its date (the cell shows
+    /// the day): the map's topics, else the gist of its summary, else what you asked first.
+    private func topics(_ e: HistoryEntry) -> String {
+        if let t = index.infos[e.note.url]?.shortTopics, !t.isEmpty { return t.joined(separator: " · ") }
+        for src in [e.note.summary, e.firstLine] {
+            if let g = Self.gist(src) { return g }
+        }
+        return e.firstLine.isEmpty ? "Short talk" : "Small talk"
+    }
+
+    /// "The user asked Juno to recap today's reminders and tasks." -> "Recap today's reminders · tasks"
+    static func gist(_ s: String) -> String? {
+        var t = s.components(separatedBy: CharacterSet(charactersIn: ".?!\n")).first ?? ""
+        let lead = #"^\s*(the user|user)?\s*(asked|wanted|requested|inquired|enquired|confirmed|tested|checked|discussed|talked|said|was|is)?\s*(juno|the assistant)?\s*(to|about|for|whether|if|that|on)?\s*"#
+        t = t.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"^((hey|hi|hello|okay|ok|so|uh|um|yeah|juno|please)[,\s]+)+"#, with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"^(can|could|would|will) you (please )?(uh |um )?"#, with: "", options: [.regularExpression, .caseInsensitive])
+        let parts = t.components(separatedBy: CharacterSet(charactersIn: ",;")).first ?? t
+        var words = parts.split(separator: " ").map(String.init).filter { !["uh", "um", "like"].contains($0.lowercased()) }
+        let said = words.joined(separator: " ")
+        guard words.count >= 2, !CMText.smallTalk(said),
+              said.range(of: #"^(how are you|how's it going|how is it going|what's up|are you there|can you hear me|hear me)\W*$"#,
+                         options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        words = Array(words.prefix(5))
+        var g = words.joined(separator: " ").replacingOccurrences(of: " and ", with: " · ")
+        if g.lowercased().hasSuffix(" and") || g.lowercased().hasSuffix(" the") || g.lowercased().hasSuffix(" a") { g = String(g.split(separator: " ").dropLast().joined(separator: " ")) }
+        return CMText.short(g.prefix(1).uppercased() + g.dropFirst(), 30)
+    }
+
     private func talk(_ e: HistoryEntry) -> some View {
         let title = store.title(e)
+        let name = topics(e)
         let subs = subjects.subjects(for: e.note.url).filter { $0 != SubjectIndex.other }
         return Button { open(e.note.url) } label: {
-            Text(title).font(.system(size: 11)).lineLimit(1).foregroundStyle(Mono.text)
+            Text(name).font(.system(size: 11)).lineLimit(1).truncationMode(.tail).foregroundStyle(Mono.text)
                 .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 19, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 4).fill(Mono.raised))
                 .contentShape(Rectangle())
@@ -157,6 +188,6 @@ struct HistoryMonthCalendar: View {
         .buttonStyle(.plain)
         .help("\(e.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))) · \(e.note.timeLabel) · \(e.note.duration)\n\(title)"
               + (subs.isEmpty ? "" : "\n" + subs.joined(separator: " · ")))
-        .accessibilityLabel("\(title), \(e.note.timeLabel)")
+        .accessibilityLabel("\(name), \(e.note.timeLabel)")
     }
 }

@@ -390,6 +390,7 @@ struct CMNoteInfo {
     let subjects: [String]        // from the engine's extras, when it wrote them
     let recap: String             // one line: the talk's key figures or first question
     let comparisons: Int
+    var shortTopics: [String] = []   // v0.17.2: the calendar's name for a talk ("Employment market · News sources")
 }
 
 @MainActor
@@ -410,10 +411,22 @@ final class ConversationIndex: ObservableObject {
             next[u] = CMNoteInfo(url: u, date: e.note.date, labels: m.order.compactMap { m.topics[$0] }.filter(\.covered).map { CMText.norm($0.label) },
                                  multiWordIDs: Set(m.order.filter { $0.contains("_") }), roots: m.roots.compactMap { m.topics[$0]?.label },
                                  subjects: m.extra?.subjects ?? [], recap: recap.isEmpty ? CMText.short(e.firstLine, 90) : recap,
-                                 comparisons: m.comparisons().count)
+                                 comparisons: m.comparisons().count,
+                                 shortTopics: Self.shortTopics(m))
             stamps[u] = mod
         }
         infos = next
+    }
+
+    /// A talk in two short topics: its subjects first, then the topics under them that were talked about.
+    static func shortTopics(_ m: ConversationMap) -> [String] {
+        let main = m.covered.filter { $0.depth <= 1 }.sorted { ($0.depth, $0.turn) < ($1.depth, $1.turn) }
+        var out: [String] = []
+        for t in main where !out.contains(where: { CMText.norm($0) == CMText.norm(t.label) }) {
+            out.append(CMText.short(t.label, 24))
+            if out.count == 2 { break }
+        }
+        return out
     }
 
     /// Earlier talks that had this exact topic (same label, or the same multi-word topic key), newest first, at most two.
