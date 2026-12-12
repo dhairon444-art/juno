@@ -107,6 +107,7 @@ struct GeneralSettings: View {
     @EnvironmentObject var prefs: Prefs
     @State private var loginTick = false
     @AppStorage("junoNewConversationMinutes") private var newConvMinutes: Double = 30
+    @AppStorage(NoticeStore.hideSeriousKey) private var hideSeriousInTalk = false   // v0.18
     @EnvironmentObject var model: ModelProcess
     var body: some View {
         Form {
@@ -114,6 +115,11 @@ struct GeneralSettings: View {
                 Toggle("Global shortcut ⌃⌥Space to talk to \(AssistantName.current)", isOn: $prefs.globalHotkey)
                 Toggle("Show Juno in the menu bar", isOn: $prefs.menuBarIcon)
             }
+            Section {
+                Toggle("Show serious problems while talking", isOn: Binding(get: { !hideSeriousInTalk }, set: { hideSeriousInTalk = !$0 }))
+                Text("A model failing, memory running out or a voice falling back shows as a small card in Talk, even mid-conversation. Everything else waits until the turn ends. Either way it goes to the Notifications panel, which keeps 7 days.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } header: { Text("Notifications") }
             Section {
                 Picker("Orchestrator", selection: $prefs.orchestrator) {
                     Text("Auto").tag("auto"); Text("Ask first").tag("ask"); Text("Off").tag("off")

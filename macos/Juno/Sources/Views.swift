@@ -79,6 +79,8 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // v0.18: a serious problem during a conversation (a model failing, memory critical, a voice fallback).
+            .overlay(alignment: .bottom) { if ui.tab == .talk { SeriousTalkCard() } }
             if rightVisible {
                 Group {
                     PaneDivider(direction: .columns, sign: -1, current: { cols.right }, update: { v in

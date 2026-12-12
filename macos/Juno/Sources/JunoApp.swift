@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         installSignalHandlers()
+        NoticeStore.shared.start(web: web, model: model)   // v0.18: the Notifications panel listens from launch
+        if let d = UserDefaults.standard.string(forKey: "JunoNoticesDemo") { NoticeStore.shared.loadDemo(d) }   // screenshots
         AppearanceMode.apply()
         IconArt.applyDockIcon()
         ScreenLook.startTracking()

@@ -23,9 +23,10 @@ struct PanelID: RawRepresentable, Hashable, Codable, Identifiable {
                needs = PanelID(fixed: "needs"), day = PanelID(fixed: "day"), calendar = PanelID(fixed: "calendar"),
                habits = PanelID(fixed: "habits"), journal = PanelID(fixed: "journal"), sources = PanelID(fixed: "sources"),
                ram = PanelID(fixed: "ram"), thinking = PanelID(fixed: "thinking"), topics = PanelID(fixed: "topics"),
-               models = PanelID(fixed: "models")
+               models = PanelID(fixed: "models"),
+               notices = PanelID(fixed: "notices")   // v0.18: Notifications (Digest)
     private static let fixedRaw: Set<String> = ["sections", "working", "done", "needs", "day", "calendar", "habits", "journal",
-                                                "sources", "ram", "thinking", "topics", "models"]
+                                                "sources", "ram", "thinking", "topics", "models", "notices"]
     static let keptPrefix = "map:"
     /// A conversation map kept as a panel (v0.17).
     var isKeptMap: Bool { rawValue.hasPrefix(Self.keptPrefix) }
@@ -33,7 +34,7 @@ struct PanelID: RawRepresentable, Hashable, Codable, Identifiable {
     /// v0.11: "Working on", "Needs you" and "Done" became one Tasks panel (it keeps the "working" key, so saved
     /// layouts keep its place); the old two still decode from saved layouts but are folded into it.
     /// Kept maps are not listed here: they come from History and go away when removed.
-    static var allCases: [PanelID] { [.sections, .working, .topics, .models, .day, .calendar, .habits, .journal, .sources, .ram, .thinking] }
+    static var allCases: [PanelID] { [.sections, .notices, .working, .topics, .models, .day, .calendar, .habits, .journal, .sources, .ram, .thinking] }
     var title: String {
         if isKeptMap { return "Map · " + (KeptMapStore.titles[rawValue] ?? "conversation") }
         switch self {
@@ -50,6 +51,7 @@ struct PanelID: RawRepresentable, Hashable, Codable, Identifiable {
         case .thinking: return "Thinking log"
         case .topics: return "Conversation map"   // v0.17: the owner's rename of "Topic map"
         case .models: return "Model"
+        case .notices: return "Notifications"
         default: return rawValue
         }
     }
@@ -78,7 +80,7 @@ final class PanelLayout: ObservableObject {
         }
     }
     /// v0.14: the wide, short panels start in the bottom area (the owner's mock: Thinking log, Topic map, Sources).
-    static let standard = Layout(left: [.sections, .ram], right: [.working, .day], folded: [], bottom: [.thinking, .topics, .sources])
+    static let standard = Layout(left: [.sections, .ram], right: [.notices, .working, .day], folded: [], bottom: [.thinking, .topics, .sources])
 
     @Published private(set) var layout: Layout
 
@@ -130,6 +132,14 @@ final class PanelLayout: ObservableObject {
                     l.left.removeAll { $0 == id }; l.right.removeAll { $0 == id }
                     l.bottom.append(id)
                 }
+                if let d = try? JSONEncoder().encode(l) { UserDefaults.standard.set(d, forKey: Self.key) }
+            }
+        }
+        // v0.18: Notifications arrive once at the top of the right column (after that they're yours to move or remove).
+        if !UserDefaults.standard.bool(forKey: "junoNoticesAdded.v1") {
+            UserDefaults.standard.set(true, forKey: "junoNoticesAdded.v1")
+            if !l.left.contains(.notices) && !l.right.contains(.notices) && !l.bottom.contains(.notices) {
+                l.right.insert(.notices, at: 0)
                 if let d = try? JSONEncoder().encode(l) { UserDefaults.standard.set(d, forKey: Self.key) }
             }
         }
@@ -386,6 +396,7 @@ struct PanelCard: View {
     @ObservedObject private var store = AssistantStore.shared
     @ObservedObject private var sizes = PaneSizes.shared
     @ObservedObject private var book = TaskBook.shared
+    @ObservedObject private var notices = NoticeStore.shared   // v0.18: the "3 new" in the Notifications title
     @State private var hover = false
     @State private var targeted = false
     /// The body's natural height, where a drag starts from when no height is set yet.
@@ -526,6 +537,9 @@ struct PanelCard: View {
             let book = TaskBook.shared
             return book.needsCount > 0 ? "\(book.needsCount) needs you" : (book.runningCount > 0 ? "\(book.runningCount) running" : nil)
         case .done: return model.done.isEmpty ? nil : "\(model.done.count)"
+        case .notices:
+            let n = NoticeStore.shared.newCount, h = NoticeStore.shared.held.count
+            return n > 0 ? "\(n) new" : (h > 0 ? "\(h) held" : nil)
         case .needs: return model.needs > 0 ? "\(model.needs)" : nil
         case .sources:
             let n = web.turns.last(where: { !$0.sources.isEmpty })?.sources.count ?? 0
@@ -564,6 +578,7 @@ struct PanelContent: View {
             case .thinking: ThinkingLog()
             case .topics: EmptyView()   // drawn by PanelCard (TopicMapPanel)
             case .models: ModelPanel()   // v0.15: who answers (Auto or a pinned brain from the Brain map)
+            case .notices: NoticesPanel()   // v0.18: Notifications, the owner's pick B (Digest)
             default: if id.isKeptMap { KeptMapPanelBody(id: id) }   // v0.17: a conversation map kept from History
             }
         }

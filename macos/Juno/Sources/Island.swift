@@ -57,6 +57,8 @@ final class IslandController: ObservableObject {
         web.$confirm.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &bag)
         web.$choice.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &bag)
         web.$live.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &bag)
+        // v0.18: a notification shows the Island at rest (one pulse of the line, then a dot until the panel is seen).
+        NoticeStore.shared.$items.sink { [weak self] _ in DispatchQueue.main.async { self?.refresh() } }.store(in: &bag)
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
@@ -192,7 +194,7 @@ final class IslandController: ObservableObject {
             next = .hidden
         } else if hovering || typing {
             next = web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) ? .confirm : .expanded
-        } else if web.live || web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) {
+        } else if web.live || web.confirm != nil || (web.choice != nil && web.choice?.answered == nil) || NoticeStore.shared.islandDot {
             next = .compact
         } else {
             next = .hidden   // at rest: just the notch
@@ -336,6 +338,9 @@ struct IslandView: View {
     @Environment(\.junoTheme) private var theme
     @Environment(\.amoled) private var amoled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// v0.18: notifications (the line brightens once when one lands; the dot stays until the panel is seen).
+    @ObservedObject private var notices = NoticeStore.shared
+    @State private var flash = false
 
     /// What the Island shows, in priority order.
     private var look: (text: String, symbol: String, tint: Color) {
@@ -393,17 +398,28 @@ struct IslandView: View {
                 PresenceView(meter: web.meter, state: web.live ? (web.paused ? .paused : web.state) : .idle,
                              form: .line, compact: true)
                     .frame(width: w - 20, height: min(18, n.height * 0.45))
+                    // v0.18: at rest (shown only for a notification) the line is dim; it brightens once when one lands.
+                    .opacity(web.live || flash ? 1 : 0.4)
+                    .brightness(flash ? 0.25 : 0)
+                    .shadow(color: .white.opacity(flash ? 0.7 : 0), radius: flash ? 4 : 0)
                     .frame(width: w, height: n.height)
             }
             Color.clear.frame(width: n.width, height: n.height)
             if w > 0 {
                 // A fixed-size dot cannot truncate or compete with another app's label.
-                Circle().fill(.white.opacity(web.paused ? 0.35 : 0.8))
-                    .frame(width: 4, height: 4)
+                // v0.18: a notification not yet seen makes it a little larger and full white.
+                let dot = notices.islandDot
+                Circle().fill(.white.opacity(dot ? 1 : (web.paused ? 0.35 : 0.8)))
+                    .frame(width: dot ? 6 : 4, height: dot ? 6 : 4)
                     .frame(width: w, height: n.height)
             }
         }
         .frame(width: n.width + 2 * w, height: n.height)
+        .onChange(of: notices.pulse) { _, _ in
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 0.25)) { flash = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { withAnimation(.easeInOut(duration: 0.5)) { flash = false } }
+        }
         .accessibilityHidden(true)
     }
 

@@ -648,6 +648,9 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             autoFiled = []; canUndo = false
             showReceipt("Undone: removed \((e["count"] as? Int) ?? 0) item(s)")
             NotificationCenter.default.post(name: .junoFiled, object: nil)
+        case "voice_fallback":
+            // v0.18: the chosen voice didn't load and the engine uses the standard one (a serious notification).
+            NoticeStore.shared.voiceFallback(voice: (e["voice"] as? String) ?? "The chosen voice", reason: (e["reason"] as? String) ?? "it didn't load")
         case "checkin":
             if let k = e["kind"] as? String, let t = e["time"] as? String { onCheckin?(k, t) }
         case "assistant_mode":
