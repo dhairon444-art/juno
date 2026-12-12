@@ -1131,6 +1131,23 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             beginTurnWork(heard, continuing: false)
             for e in (r["events"] as? [[String: Any]]) ?? [] { handleEvent(e) }
         case "speaking": state = .speaking; turns = [you1, aria1, you2, aria2]; outLevel = 0.16
+        case "cycle":
+            // v0.16 presence checks: loop rest, listening, thinking, speaking (10 s) with a speech-like level at 16 Hz.
+            turns = [you1, aria1]; state = .idle
+            let start = Date()
+            Timer.scheduledTimer(withTimeInterval: 1.0 / 16, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let t = Date().timeIntervalSince(start), c = t.truncatingRemainder(dividingBy: 10)
+                    let s: TalkState = c < 1.5 ? .idle : c < 4 ? .listening : c < 6 ? .thinking : c < 9 ? .speaking : .idle
+                    if self.state != s { self.state = s }
+                    let env = max(0, sin(t * 7.5)) * (0.6 + 0.4 * sin(t * 0.9)), pitch = 2.5 + 2 * sin(t * 1.3)
+                    let voiced = s == .listening || s == .speaking
+                    self.bands = (0..<8).map { i in voiced ? max(0, env * exp(-pow(Double(i) - pitch, 2) / 3)) : 0 }
+                    self.micLevel = s == .listening ? env * 0.12 : 0
+                    self.outLevel = s == .speaking ? env * 0.15 : 0
+                }
+            }
         case "confirm":
             state = .listening
             turns = [Turn(speaker: .you, text: "Remind me to call Mum at six tonight."),
