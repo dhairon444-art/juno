@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juno Model Themes</title><style>
+:root{--pbg:#0A0A0A;--psurf:#121212;--pline:#262626;--ptext:#EDEDED;--pmuted:#8A8A8A}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--pbg:#FAFAFA;--psurf:#FFFFFF;--pline:#E4E4E4;--ptext:#111111;--pmuted:#6B6B6B}}
+:root[data-theme="light"]{--pbg:#FAFAFA;--psurf:#FFFFFF;--pline:#E4E4E4;--ptext:#111111;--pmuted:#6B6B6B}
+:root[data-theme="dark"]{--pbg:#0A0A0A;--psurf:#121212;--pline:#262626;--ptext:#EDEDED;--pmuted:#8A8A8A}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--pbg);color:var(--ptext);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased;padding:24px 16px 56px}
+main{max-width:1180px;margin:0 auto}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:46px 0 4px}h3{font-size:13.5px;margin:24px 0 6px}
+p.lead,p.why{color:var(--pmuted);margin:0 0 10px;max-width:840px}p.why{font-size:12.5px}
+.notes{border:1px solid var(--pline);border-radius:10px;background:var(--psurf);padding:12px 14px;margin-top:12px;max-width:860px}
+.notes ul,.notes ol{margin:0;padding-left:18px;color:var(--pmuted);font-size:12.5px}.notes li+li{margin-top:3px}
+.notes b{color:var(--ptext);font-weight:600}
+table.cmp{border-collapse:collapse;width:100%;max-width:900px;margin-top:8px;font-size:12px}
+table.cmp th,table.cmp td{border-bottom:1px solid var(--pline);text-align:left;padding:6px 8px;vertical-align:top}
+table.cmp th{color:var(--pmuted);font-weight:500}
+code{font:11.5px ui-monospace,Menlo,monospace}
+.cap{font-size:12px;color:var(--pmuted);margin:6px 2px 0}.cap b{color:var(--ptext)}
+.rec{border:1px solid var(--pline);border-left:3px solid #8B7CFF;border-radius:8px;padding:10px 12px;margin-top:12px;max-width:860px;background:var(--psurf);font-size:12.5px}
+.states{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:12px}
+@media (max-width:1000px){.states{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.states{grid-template-columns:1fr}}
+.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 16px;margin-top:10px}
+@media (max-width:860px){.gallery{grid-template-columns:1fr}}
+.gtitle{font-size:12px;margin:0 2px 5px;display:flex;justify-content:space-between;color:var(--pmuted)}.gtitle b{color:var(--ptext)}
+.trow{margin-top:26px}.trow h3{margin:0 0 2px}.trow>p{margin:0 0 4px;color:var(--pmuted);font-size:12.5px;max-width:840px}
+
+/* ===== theme tokens ===== */
+.app{
+  --bg:#0A0A0A;--surface:#121212;--raised:#1A1A1A;--line:#262626;--text:#EDEDED;--muted:#8A8A8A;--faint:#5A5A5A;
+  --sel:#232323;--hover:#1C1C1C;--you:#1F1F1F;--accent:#EDEDED;--accentInk:#0A0A0A;--accentSoft:#262626;
+  --vl:#EDEDED;--vlw:1.6;--glow:none;--radius:10px;--pborder:1px solid var(--line);--meta:inherit;--reply:inherit;--live:#EDEDED;
+  background:var(--bg);color:var(--text)
+}
+.app[data-mode="light"]{--bg:#FAFAFA;--surface:#FFFFFF;--raised:#F2F2F2;--line:#E4E4E4;--text:#111111;--muted:#6B6B6B;--faint:#A3A3A3;
+  --sel:#E9E9E9;--hover:#EFEFEF;--you:#ECECEC;--accent:#111111;--accentInk:#FFFFFF;--accentSoft:#E6E6E6;--vl:#111111;--live:#111111}
+/* Pulse: mono chrome, the line carries state colour */
+.app[data-juno="pulse"]{--bg:#0A0A0C;--surface:#111114;--raised:#18181C;--line:#25252B;--text:#ECECF1;--muted:#8B8B96;--faint:#55555E;
+  --sel:#202027;--hover:#1A1A20;--you:#1C1C22;--accent:#ECECF1;--accentInk:#0A0A0C;--accentSoft:#24242B;--vlw:2}
+.app[data-juno="pulse"][data-state="listening"]{--vl:#4FD6EC;--live:#4FD6EC}
+.app[data-juno="pulse"][data-state="thinking"]{--vl:#A08CFF;--live:#A08CFF}
+.app[data-juno="pulse"][data-state="speaking"]{--vl:#FFB45E;--live:#FFB45E}
+.app[data-juno="pulse"][data-mode="light"]{--bg:#FAFAFB;--surface:#FFFFFF;--raised:#F1F1F4;--line:#E3E3E8;--text:#121216;--muted:#676772;--faint:#A2A2AC;
+  --sel:#EAEAEF;--hover:#EFEFF3;--you:#ECECF0;--accent:#121216;--accentInk:#FFFFFF;--accentSoft:#E7E7EC}
+.app[data-juno="pulse"][data-mode="light"][data-state="listening"]{--vl:#0B8AA3;--live:#0B8AA3}
+.app[data-juno="pulse"][data-mode="light"][data-state="thinking"]{--vl:#5B46D6;--live:#5B46D6}
+.app[data-juno="pulse"][data-mode="light"][data-state="speaking"]{--vl:#C06A12;--live:#C06A12}
+/* Grid: restrained phosphor */
+.app[data-juno="grid"]{--bg:#050807;--surface:#0A0F0C;--raised:#0F1612;--line:#18271E;--text:#CFE9D6;--muted:#6F9079;--faint:#3E5747;
+  --sel:#10231A;--hover:#0D1A13;--you:#0E1B14;--accent:#3BE07E;--accentInk:#03140A;--accentSoft:rgba(59,224,126,.13);--vl:#3BE07E;--live:#3BE07E;
+  --glow:drop-shadow(0 0 3px rgba(59,224,126,.55));--radius:3px;--meta:ui-monospace,"SF Mono",Menlo,monospace}
+.app[data-juno="grid"][data-mode="light"]{--bg:#F3F6F3;--surface:#FBFDFB;--raised:#E9EFEA;--line:#D3DED5;--text:#0C1E12;--muted:#4D6654;--faint:#95A89A;
+  --sel:#DDEBE0;--hover:#E5EEE7;--you:#E3ECE5;--accent:#11753A;--accentInk:#FFFFFF;--accentSoft:rgba(17,117,58,.10);--vl:#11753A;--live:#11753A;--glow:none}
+/* Paper: minimal */
+.app[data-juno="paper"]{--bg:#161514;--surface:#161514;--raised:#1F1D1B;--line:#2B2926;--text:#E9E5DE;--muted:#9A948A;--faint:#5F5A53;
+  --sel:#22201D;--hover:#1D1B19;--you:#211F1C;--accent:#E9E5DE;--accentInk:#161514;--accentSoft:#24221F;--vl:#C9C3B9;--vlw:1.1;--live:#E9E5DE;
+  --radius:6px;--pborder:1px solid transparent;--reply:"New York","Iowan Old Style",Georgia,serif}
+.app[data-juno="paper"][data-mode="light"]{--bg:#F6F3EE;--surface:#F6F3EE;--raised:#ECE7E0;--line:#E0D9CF;--text:#1F1C18;--muted:#6E675E;--faint:#ABA398;
+  --sel:#EAE4DB;--hover:#EFEAE3;--you:#ECE6DD;--accent:#1F1C18;--accentInk:#F6F3EE;--accentSoft:#E6E0D6;--vl:#4A453E;--live:#1F1C18}
+.app[data-juno][data-amoled="1"]{--bg:#000;--surface:#000;--raised:#0B0B0B}
+
+/* ===== shared components ===== */
+.ic{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.panel{border:var(--pborder);border-radius:var(--radius);background:var(--bg);position:relative}
+.app[data-juno="paper"] .panel{background:transparent}
+.ph{display:flex;align-items:center;gap:6px;padding:6px 8px 4px;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-family:var(--meta)}
+.ph .grip{color:var(--faint);cursor:grab}.ph .sp{flex:1}.ph .x{color:var(--faint);cursor:pointer}
+.pb{padding:2px 8px 9px;font-size:12px}
+.resize{height:5px}.panel:hover .resize{border-top:1px solid var(--line)}
+.srow{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:calc(var(--radius) - 3px);font-size:12px;color:var(--muted)}
+.srow.on{background:var(--sel);color:var(--text)}
+.mrow{display:flex;gap:8px;align-items:flex-start;padding:5px 6px;border-radius:calc(var(--radius) - 3px);cursor:pointer}
+.mrow:hover{background:var(--hover)}
+.mrow.sel{background:var(--sel)}
+.mrow.dim{opacity:.5;cursor:default}
+.radio{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--faint);flex:none;margin-top:2px}
+.mrow.sel .radio{border-color:var(--accent);box-shadow:inset 0 0 0 2.5px var(--bg),inset 0 0 0 6px var(--accent)}
+.mrow.pending .radio{border-style:dashed;border-color:var(--accent)}
+.mmain{min-width:0;flex:1}
+.mtop{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mname{font-size:12px;color:var(--text)}
+.mnote{font-size:10.5px;color:var(--muted);margin-top:1px}
+.tier{font-size:9.5px;font-weight:600;letter-spacing:.03em;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--muted);font-family:var(--meta)}
+.role{font-size:10px;color:var(--faint);margin-left:auto;font-family:var(--meta)}
+.live{width:7px;height:7px;border-radius:50%;background:var(--live);box-shadow:0 0 0 3px color-mix(in srgb,var(--live) 22%,transparent)}
+.mfoot{border-top:1px solid var(--line);margin-top:6px;padding-top:6px;font-size:10.5px;color:var(--muted);font-family:var(--meta);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.mfoot b{color:var(--text);font-weight:600}
+.pendbar{margin:6px 0 0;border:1px dashed var(--accent);border-radius:calc(var(--radius) - 3px);padding:5px 7px;font-size:11px;display:flex;gap:6px;align-items:center}
+.pendbar .u{margin-left:auto;color:var(--muted);text-decoration:underline;cursor:pointer}
+.confirm{margin:6px 0 0;border:1px solid var(--line);background:var(--raised);border-radius:calc(var(--radius) - 3px);padding:7px;font-size:11px}
+.confirm .btns{display:flex;gap:6px;margin-top:6px}
+.btnA{background:var(--accent);color:var(--accentInk);border:0;border-radius:calc(var(--radius) - 4px);font:inherit;font-size:11px;padding:3px 9px}
+.btnB{background:none;color:var(--text);border:1px solid var(--line);border-radius:calc(var(--radius) - 4px);font:inherit;font-size:11px;padding:3px 9px}
+
+/* window */
+.win{display:grid;grid-template-columns:180px minmax(0,1fr) 290px;border:1px solid var(--line);border-radius:12px;overflow:hidden;height:560px;margin-top:10px}
+@media (max-width:900px){.win{grid-template-columns:1fr;height:auto}.win .left{display:none}.win .mid{height:340px}.win .right{border-left:none;border-top:1px solid var(--line)}}
+.left,.right{background:var(--surface);overflow:auto;padding:9px 8px 14px;min-width:0;display:flex;flex-direction:column;gap:9px}
+.left{border-right:1px solid var(--line)}.right{border-left:1px solid var(--line)}
+.mid{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.vlwrap{padding:12px 0 6px;border-bottom:1px solid var(--line)}
+.vl{height:40px;display:flex;align-items:center;justify-content:center}
+.vl svg{width:62%;height:36px;overflow:visible;filter:var(--glow)}
+.vl path{fill:none;stroke:var(--vl);stroke-width:var(--vlw);stroke-linecap:round;transition:stroke .3s}
+.headline{text-align:center;font-size:11px;color:var(--muted);font-family:var(--meta)}
+.feed{flex:1;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-height:0}
+.you{align-self:flex-end;max-width:80%;background:var(--you);border:1px solid var(--line);border-radius:14px;padding:5px 10px;font-size:12px}
+.app[data-juno="grid"] .you{border-radius:3px}
+.juno{font-size:12.5px;font-family:var(--reply)}.juno p{margin:0 0 6px}
+.bar{border-top:1px solid var(--line);background:var(--surface);padding:7px 9px;display:flex;gap:7px;align-items:center}
+.field{flex:1;height:24px;border-radius:12px;background:var(--raised);border:1px solid var(--line);font-size:10.5px;color:var(--faint);display:flex;align-items:center;padding:0 9px}
+.app[data-juno="grid"] .field{border-radius:3px;font-family:var(--meta)}
+.chipb{font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:2px 7px;white-space:nowrap;font-family:var(--meta)}
+.tbl{border-collapse:collapse;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:11px;margin-top:2px}
+.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:2px 10px 2px 0;text-align:left}
+.tbl th{color:var(--muted);font-weight:500}.tbl .num{font-variant-numeric:tabular-nums;font-family:var(--meta)}
+.task{display:flex;gap:6px;align-items:center;font-size:11.5px}.task .meta{margin-left:auto;color:var(--faint);font-family:var(--meta);font-size:10.5px}
+.tdot{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.prog{height:3px;background:var(--raised);border-radius:2px;margin:5px 0 7px;overflow:hidden}.prog i{display:block;height:100%;background:var(--accent)}
+.toggleRow{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted)}
+.tg{width:24px;height:14px;border-radius:7px;background:var(--accent);position:relative}
+.app[data-juno="grid"] .tg{border-radius:2px}
+.tg::after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;border-radius:50%;background:var(--accentInk)}
+.app[data-juno="grid"] .tg::after{border-radius:1px}
+.island{display:inline-flex;align-items:center;gap:6px;background:#000;color:#EDEDED;border-radius:12px;font-size:10px;padding:3px 10px;margin:0 auto 6px;font-family:-apple-system,sans-serif}
+.idot{width:5px;height:5px;border-radius:50%;background:#EDEDED}
+.app[data-juno="pulse"] .idot{background:var(--vl)}
+.gwin{border:1px solid var(--line);border-radius:10px;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 200px;height:300px}
+.gwin .right{padding:7px;gap:7px}
+.gwin .vl svg{width:72%}
+.app .island{display:flex;width:max-content}
+.gcell{background:var(--pbg);padding:0}
+.gcell .app{background:transparent;padding:0}
+.gcell .app>.gwin{background:var(--bg)}
+
+/* settings */
+.settings{display:grid;grid-template-columns:160px minmax(0,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:10px}
+@media (max-width:760px){.settings{grid-template-columns:1fr}.settings .snav{display:none}}
+.snav{background:var(--surface);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:2px}
+.sbody{padding:16px 18px 20px;background:var(--bg)}
+.sbody h4{margin:0 0 2px;font-size:13px}.sbody .sub{color:var(--muted);font-size:11.5px;margin:0 0 10px}
+.tcards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@media (max-width:820px){.tcards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tcard{border:1px solid var(--line);border-radius:11px;padding:7px;cursor:pointer;background:var(--bg)}
+.tcard.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.tcard .nm{font-size:12.5px;font-weight:600;margin-top:6px}.tcard .bl{font-size:10.5px;color:var(--muted)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.mini{border-radius:6px;border:1px solid rgba(128,128,128,.25);height:62px;padding:6px;display:flex;flex-direction:column;gap:4px;overflow:hidden}
+.mini svg{width:100%;height:14px;overflow:visible}.mini path{fill:none;stroke-width:1.6;stroke-linecap:round}
+.mini .r{height:5px;border-radius:2px}.mini .a{height:8px;width:40%;border-radius:4px;margin-top:auto}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{background:none;border:0;color:var(--muted);font:inherit;font-size:11.5px;padding:4px 12px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--sel);color:var(--text);font-weight:600}
+.srowS{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:12px}
+.srowS .d{color:var(--muted);font-size:11px}
+.flow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;max-width:900px}
+.step{flex:1 1 180px;border:1px solid var(--pline);border-radius:9px;padding:8px 10px;background:var(--psurf);font-size:12px}
+.step b{display:block;font-size:11px;color:var(--pmuted);font-weight:600;margin-bottom:2px}
+</style></head>
+<body><main>
+<h1>Juno: model selector and themes (revision 2)</h1>
+<p class="lead">This revision is built on the installed 0.12 and follows the owner's answer. There is one model selector panel that lists only models already assigned in the Brain map. Roles are still assigned only in Settings. The theme picker is in Settings only, and there are four themes, each in dark and light. This is a design file; no app code has changed.</p>
+
+<div class="notes"><ul>
+<li><b>Real data.</b> This Mac's brain map today is talker <b>Qwen3 4B</b> and thinker <b>Qwen3 8B</b>, with no heavy brain. Appearance follows the system and the background is AMOLED. The mocks use these values, and both settings are kept.</li>
+<li><b>Qwen variants.</b> Each assigned Qwen model gets its own row (Qwen3 4B and Qwen3 8B here, or Qwen3.5 9B under the Best preset). Models that can't hold a conversation, such as the 0.6B draft model and the bge-small router, never appear.</li>
+</ul></div>
+
+<h2>Part 1 · The Model panel</h2>
+<p class="why">This is one panel, called “Model”. Like every other panel it can be dragged between columns, resized from its bottom edge, removed with ✕ and added back from “+ Panel”. It doesn't assign roles; it chooses who answers. Auto, the default and today's behaviour, lets the router decide. Choosing a model pins that brain until you pick Auto again. The panel below works: click a row while Juno is speaking, then use the simulate link.</p>
+
+<div class="app" data-juno="mono" data-mode="dark" id="mainApp" data-state="speaking">
+<div class="win">
+  <aside class="left">
+    <div class="panel"><div class="ph"><span class="grip">⋮⋮</span>Sections<span class="sp"></span><span class="x">✕</span></div><div class="pb" style="display:flex;flex-direction:column;gap:2px">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div><div class="srow"><svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10.5" rx="2"/><path d="M2.5 6.5h11"/></svg>Calendar</div>
+      <div class="srow"><svg class="ic" viewBox="0 0 16 16"><path d="M4 3h8v10H4z"/><path d="M6 6h4M6 9h4"/></svg>Journal</div><div class="srow"><svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg>History</div></div></div>
+    <div class="panel"><div class="ph"><span class="grip">⋮⋮</span>Topic map<span class="sp"></span><span class="x">✕</span></div><div class="pb" style="color:var(--muted)">Flats → rent, bills, bond</div></div>
+    <div style="font-size:11px;color:var(--faint);padding:2px">+ Panel</div>
+  </aside>
+  <section class="mid">
+    <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20"/></svg></div><div class="headline" id="mainHead">Juno · speaking</div></div>
+    <div class="feed">
+      <div class="you">Compare the two flats for me.</div>
+      <div class="juno"><p>Flat B is cheaper overall once bills are in.</p></div>
+    </div>
+    <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><span class="chipb" id="chip">4B + 8B</span></div>
+  </section>
+  <aside class="right">
+    <div class="panel"><div class="ph"><span class="grip">⋮⋮</span>Tasks<span class="sp"></span><span class="x">✕</span></div><div class="pb" style="color:var(--muted)">Nothing running</div></div>
+    <div id="livePanel"><div class="panel mp"><div class="ph"><span class="grip">⋮⋮</span>Model<span class="sp"></span><span class="x">✕</span></div><div class="pb"><div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div><div class="mnote">The router picks per turn</div></div></div><div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live" title="answering now"></span><span class="tier t-light">Light</span><span class="role">Talker</span></div></div></div><div class="mrow "><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span><span class="role">Thinker</span></div><div class="mnote">Asleep, wakes on use</div></div></div><div class="pendbar" hidden></div><div class="mfoot"><span class='live'></span>Answering: <b>Qwen3 4B</b> · 5.1 GB in use</div></div><div class="resize"></div></div></div>
+  </aside>
+</div></div>
+
+<h3>States</h3>
+<div class="app" data-juno="mono" data-mode="dark" id="statesApp" style="background:transparent"><div class="states"><div><div class="gtitle"><b>Auto (today's behaviour)</b></div><div style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:9px"><div class="panel mp"><div class="ph"><span class="grip">⋮⋮</span>Model<span class="sp"></span><span class="x">✕</span></div><div class="pb"><div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div><div class="mnote">The router picks per turn</div></div></div><div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live" title="answering now"></span><span class="tier t-light">Light</span><span class="role">Talker</span></div><div class="mnote">Answered last turn</div></div></div><div class="mrow "><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span><span class="role">Thinker</span></div><div class="mnote">Asleep, wakes on use</div></div></div><div class="mfoot"><span class='live'></span>Answering: <b>Qwen3 4B</b> · 5.1 GB in use</div></div><div class="resize"></div></div></div><p class="cap">Auto is the default and matches 0.12. The filled dot is the engine's own report of who answered, taken from its <code>brain</code> event.</p></div><div><div class="gtitle"><b>Picked during a reply</b></div><div style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:9px"><div class="panel mp"><div class="ph"><span class="grip">⋮⋮</span>Model<span class="sp"></span><span class="x">✕</span></div><div class="pb"><div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div><div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live" title="answering now"></span><span class="tier t-light">Light</span><span class="role">Talker</span></div><div class="mnote">Speaking now</div></div></div><div class="mrow pending"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span><span class="role">Thinker</span></div><div class="mnote">Next turn</div></div></div><div class="pendbar"><span class="radio" style="border-style:dashed;border-color:var(--accent)"></span>From your next turn: Qwen3 8B<span class="u">Undo</span></div><div class="mfoot"><span class='live'></span>Answering: <b>Qwen3 4B</b></div></div><div class="resize"></div></div></div><p class="cap">The current reply finishes on Qwen3 4B. The pick waits, shown dashed, and applies when you next speak or type. Undo cancels it before then.</p></div><div><div class="gtitle"><b>Pinned, model waking</b></div><div style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:9px"><div class="panel mp"><div class="ph"><span class="grip">⋮⋮</span>Model<span class="sp"></span><span class="x">✕</span></div><div class="pb"><div class="mrow "><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div><div class="mrow "><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="tier t-light">Light</span><span class="role">Talker</span></div></div></div><div class="mrow sel active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="live" title="answering now"></span><span class="tier t-medium">Medium</span><span class="role">Thinker</span></div><div class="mnote">Waking… about 30 s</div></div></div><div class="mfoot"><span class='live'></span>Pinned: <b>Qwen3 8B</b> · 10.0 GB in use</div></div><div class="resize"></div></div></div><p class="cap">Pinning a sleeping thinker wakes it in the background while Juno is quiet. If you speak first, the talker answers that one turn and the row says so, as today. Nothing else reloads.</p></div><div><div class="gtitle"><b>Other brain-map set-ups</b></div><div style="background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:9px"><div class="panel mp"><div class="ph"><span class="grip">⋮⋮</span>Model<span class="sp"></span><span class="x">✕</span></div><div class="pb"><div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div><div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Gemma 4 E4B</span><span class="live" title="answering now"></span><span class="tier t-light">Light</span><span class="role">Talker</span></div></div></div><div class="mrow "><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3.5 9B</span><span class="tier t-medium">Medium</span><span class="role">Thinker</span></div></div></div><div class="mrow "><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Claude (cloud)</span><span class="tier t-ultra">Ultra</span><span class="role">Heavy</span></div><div class="mnote">Only with a key; asks first</div></div></div><div class="confirm">Pinning Claude sends every turn to the cloud until you switch back. <div class="btns"><button class="btnA">Pin Claude</button><button class="btnB">Cancel</button></div></div><div class="mfoot">Answering: <b>Gemma 4 E4B</b></div></div><div class="resize"></div></div></div><p class="cap">Rows always mirror the brain map. Here the map is the Best preset with a cloud heavy brain. A row is shown only for an assigned, installed model, or a cloud model with a key. Pinning the cloud asks once.</p></div></div></div>
+
+<h3>How the capacity label is set</h3>
+<table class="cmp">
+<tr><th style="width:90px">Label</th><th>Rule</th><th>Models today</th></tr>
+<tr><td><b>Light</b></td><td>About 4B active parameters or fewer, under about 6 GB loaded</td><td>Qwen3 4B (2.9 GB), Gemma 4 E4B (5.6 GB)</td></tr>
+<tr><td><b>Medium</b></td><td>About 8–9B parameters</td><td>Qwen3 8B (4.9 GB), Qwen3.5 9B (5.3 GB)</td></tr>
+<tr><td><b>High</b></td><td>Local, 14B parameters or more, including mixture-of-experts models</td><td>None assigned. Qwen3 14B and Qwen3 30B-A3B are on disk but not in the Brain map catalogue, so they would appear only once added there.</td></tr>
+<tr><td><b>Ultra</b></td><td>A cloud model (Claude or Gemini)</td><td>Shown only when the Brain map has a cloud heavy brain and its key is in the Keychain</td></tr>
+</table>
+<p class="why" style="margin-top:6px">The label is a fixed field on each model in the app's model list (<code>JunoModels.all</code>), set by parameter count and not by speed or quality tests. It tells you how big the brain is, not how well it ranks. Hovering over a label shows the exact size, RAM figure and role.</p>
+
+<h3>How switching works with the current engine</h3>
+<div class="flow">
+<div class="step"><b>1 · Pick</b>Only a click switches. Opening the panel, hovering or scrolling sends nothing. Clicking the row that is already chosen does nothing.</div>
+<div class="step"><b>2 · Send</b>The app sends <code>{"type":"route","route":"thinker"}</code> over the engine's existing control socket, the same path a live voice change uses since 0.10.1.</div>
+<div class="step"><b>3 · Wait for a safe point</b>The engine stores it as the wanted route. The reply in progress, its tools and its spoken sentences finish on the model that started them.</div>
+<div class="step"><b>4 · Apply</b>At the next turn's routing step (where <code>--route</code> is read now), the pin replaces Auto. The engine reports who answered through its existing <code>brain</code> event, and the dot moves.</div>
+<div class="step"><b>5 · Keep context</b>Both brains already share one conversation in one process. Nothing restarts, so history, tasks, the topic map and voice stay as they are.</div>
+</div>
+<div class="notes" style="margin-top:10px"><ul>
+<li><b>No reload in the usual case.</b> The talker is always loaded. The thinker is loaded or asleep after 5 idle minutes. Pinning a sleeping thinker wakes it in the background with the existing wake path, so the next turn doesn't wait the ~30 s.</li>
+<li><b>Changing roles still happens in Settings.</b> Swapping which model is the talker or thinker still restarts the engine as it does now. The Model panel never does that. When the brain map changes, the panel's rows follow it; if the pinned model is removed from the map, the pin falls back to Auto and the panel says so once.</li>
+<li><b>Pinning the cloud asks once,</b> because every turn would leave the Mac. The cloud pin is also cleared when Juno quits, so it never stays on silently.</li>
+<li><b>The pin persists</b> across launches for local models, and the brain chip by the text field shows it (for example “8B pinned”).</li>
+</ul></div>
+
+<h2>Part 2 · Theme picker in Settings › Appearance</h2>
+<p class="why">This is the only place to pick a theme, as the owner chose. There are four cards, each showing its dark and light halves. The existing Appearance (System / Light / Dark) and AMOLED rows stay as they are. Pulse is shown selected because it is the recommendation, but the default for existing installs stays Monochrome.</p>
+
+<div class="app" data-juno="mono" data-mode="dark" id="setApp">
+<div class="settings">
+  <nav class="snav"><div class="srow">General</div><div class="srow on">Appearance</div><div class="srow">Voice</div><div class="srow">Brain map</div><div class="srow">Assistant</div><div class="srow">Privacy</div></nav>
+  <div class="sbody">
+    <h4>Theme</h4><p class="sub">Colours and type for the window, panels and voice line. The island stays black.</p>
+    <div class="tcards"><div class="tcard" data-t="mono"><div class="pair"><div class="mini" style="background:#0A0A0A"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20" stroke="#EDEDED"/></svg><div class="r" style="background:#262626"></div><div class="r" style="background:#262626;width:70%"></div><div class="a" style="background:#EDEDED"></div></div><div class="mini" style="background:#FAFAFA"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20" stroke="#111111"/></svg><div class="r" style="background:#E4E4E4"></div><div class="r" style="background:#E4E4E4;width:70%"></div><div class="a" style="background:#111111"></div></div></div><div class="nm">Monochrome</div><div class="bl">Today's look</div></div><div class="tcard on" data-t="pulse"><div class="pair"><div class="mini" style="background:#0A0A0C"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20" stroke="#FFB45E"/></svg><div class="r" style="background:#25252B"></div><div class="r" style="background:#25252B;width:70%"></div><div class="a" style="background:#ECECF1"></div></div><div class="mini" style="background:#FAFAFB"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20" stroke="#C06A12"/></svg><div class="r" style="background:#E3E3E8"></div><div class="r" style="background:#E3E3E8;width:70%"></div><div class="a" style="background:#121216"></div></div></div><div class="nm">Pulse</div><div class="bl">The line shows state</div></div><div class="tcard" data-t="grid"><div class="pair"><div class="mini" style="background:#050807"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20" stroke="#3BE07E"/></svg><div class="r" style="background:#18271E"></div><div class="r" style="background:#18271E;width:70%"></div><div class="a" style="background:#3BE07E"></div></div><div class="mini" style="background:#F3F6F3"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20" stroke="#11753A"/></svg><div class="r" style="background:#D3DED5"></div><div class="r" style="background:#D3DED5;width:70%"></div><div class="a" style="background:#11753A"></div></div></div><div class="nm">Grid</div><div class="bl">Phosphor, mono type</div></div><div class="tcard" data-t="paper"><div class="pair"><div class="mini" style="background:#161514"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20" stroke="#C9C3B9"/></svg><div class="r" style="background:#2B2926"></div><div class="r" style="background:#2B2926;width:70%"></div><div class="a" style="background:#E9E5DE"></div></div><div class="mini" style="background:#F6F3EE"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20" stroke="#4A453E"/></svg><div class="r" style="background:#E0D9CF"></div><div class="r" style="background:#E0D9CF;width:70%"></div><div class="a" style="background:#1F1C18"></div></div></div><div class="nm">Paper</div><div class="bl">Quiet and bookish</div></div></div>
+    <div class="srowS" style="margin-top:14px"><div>Appearance<div class="d">System follows macOS, and changes at sunset if macOS does.</div></div><span class="seg"><button aria-pressed="true">System</button><button aria-pressed="false">Light</button><button aria-pressed="false">Dark</button></span></div>
+    <div class="srowS"><div>Background<div class="d">AMOLED: pure black in dark mode, for any theme. Your current setting is kept.</div></div><span class="seg"><button aria-pressed="false">Theme</button><button aria-pressed="true">AMOLED</button></span></div>
+  </div>
+</div></div>
+
+<h2>Part 3 · Four themes, dark and light</h2>
+<p class="why">Each mock shows the island, the voice line in a real state, a reply with a table, a pinned-model row, a task with progress, a toggle and the main button, so the differences are visible beyond a colour swatch.</p>
+<div class="trow"><h3>Monochrome</h3><p>Classic. Greys only, and the accent is the text colour. Exactly today's 0.12 look.</p><div class="gallery"><div><div class="gtitle"><b>Monochrome</b><span>dark · speaking</span></div>
+<div class="app" data-juno="mono" data-mode="dark" data-state="speaking">
+  <div class="island"><span class="idot"></span>Juno · speaking</div>
+  <div class="gwin">
+    <section class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20"/></svg></div><div class="headline">Juno · speaking</div></div>
+      <div class="feed">
+        <div class="you">Compare the two flats for me.</div>
+        <div class="juno"><p>Flat B is cheaper overall once bills are in.</p>
+          <table class="tbl"><tr><th></th><th>Rent</th><th>Bills</th></tr><tr><td>A</td><td class="num">$520</td><td class="num">$60</td></tr><tr><td>B</td><td class="num">$495</td><td class="num">$45</td></tr></table>
+        </div>
+      </div>
+      <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><button class="btnA">Send</button></div>
+    </section>
+    <aside class="right">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div>
+      <div class="panel"><div class="ph">Model</div><div class="pb">
+        <div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div>
+        <div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live"></span><span class="tier t-light">Light</span></div></div></div>
+        <div class="mrow"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span></div></div></div>
+      </div></div>
+      <div class="panel"><div class="ph">Tasks</div><div class="pb">
+        <div class="task"><span class="tdot"></span>Checking bond rules<span class="meta">2/4</span></div>
+        <div class="prog"><i style="width:50%"></i></div>
+        <div class="toggleRow"><span>Speak replies</span><span class="tg"></span></div>
+      </div></div>
+    </aside>
+  </div>
+</div></div><div><div class="gtitle"><b>Monochrome</b><span>light · speaking</span></div>
+<div class="app" data-juno="mono" data-mode="light" data-state="speaking">
+  <div class="island"><span class="idot"></span>Juno · speaking</div>
+  <div class="gwin">
+    <section class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20"/></svg></div><div class="headline">Juno · speaking</div></div>
+      <div class="feed">
+        <div class="you">Compare the two flats for me.</div>
+        <div class="juno"><p>Flat B is cheaper overall once bills are in.</p>
+          <table class="tbl"><tr><th></th><th>Rent</th><th>Bills</th></tr><tr><td>A</td><td class="num">$520</td><td class="num">$60</td></tr><tr><td>B</td><td class="num">$495</td><td class="num">$45</td></tr></table>
+        </div>
+      </div>
+      <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><button class="btnA">Send</button></div>
+    </section>
+    <aside class="right">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div>
+      <div class="panel"><div class="ph">Model</div><div class="pb">
+        <div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div>
+        <div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live"></span><span class="tier t-light">Light</span></div></div></div>
+        <div class="mrow"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span></div></div></div>
+      </div></div>
+      <div class="panel"><div class="ph">Tasks</div><div class="pb">
+        <div class="task"><span class="tdot"></span>Checking bond rules<span class="meta">2/4</span></div>
+        <div class="prog"><i style="width:50%"></i></div>
+        <div class="toggleRow"><span>Speak replies</span><span class="tg"></span></div>
+      </div></div>
+    </aside>
+  </div>
+</div></div></div></div><div class="trow"><h3>Pulse</h3><p>Signature. The window stays monochrome, and only the voice line has colour. It shows Juno's state: cyan while listening, violet while thinking, amber while speaking.</p><div class="gallery"><div><div class="gtitle"><b>Pulse</b><span>dark · thinking</span></div>
+<div class="app" data-juno="pulse" data-mode="dark" data-state="thinking">
+  <div class="island"><span class="idot"></span>Juno · thinking</div>
+  <div class="gwin">
+    <section class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 L300 20"/></svg></div><div class="headline">Juno · thinking</div></div>
+      <div class="feed">
+        <div class="you">Compare the two flats for me.</div>
+        <div class="juno"><p>Flat B is cheaper overall once bills are in.</p>
+          <table class="tbl"><tr><th></th><th>Rent</th><th>Bills</th></tr><tr><td>A</td><td class="num">$520</td><td class="num">$60</td></tr><tr><td>B</td><td class="num">$495</td><td class="num">$45</td></tr></table>
+        </div>
+      </div>
+      <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><button class="btnA">Send</button></div>
+    </section>
+    <aside class="right">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div>
+      <div class="panel"><div class="ph">Model</div><div class="pb">
+        <div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div>
+        <div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live"></span><span class="tier t-light">Light</span></div></div></div>
+        <div class="mrow"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span></div></div></div>
+      </div></div>
+      <div class="panel"><div class="ph">Tasks</div><div class="pb">
+        <div class="task"><span class="tdot"></span>Checking bond rules<span class="meta">2/4</span></div>
+        <div class="prog"><i style="width:50%"></i></div>
+        <div class="toggleRow"><span>Speak replies</span><span class="tg"></span></div>
+      </div></div>
+    </aside>
+  </div>
+</div></div><div><div class="gtitle"><b>Pulse</b><span>light · listening</span></div>
+<div class="app" data-juno="pulse" data-mode="light" data-state="listening">
+  <div class="island"><span class="idot"></span>Juno · listening</div>
+  <div class="gwin">
+    <section class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C40 20 60 15 90 15 S130 25 150 25 S190 16 220 16 S270 20 300 20"/></svg></div><div class="headline">Juno · listening</div></div>
+      <div class="feed">
+        <div class="you">Compare the two flats for me.</div>
+        <div class="juno"><p>Flat B is cheaper overall once bills are in.</p>
+          <table class="tbl"><tr><th></th><th>Rent</th><th>Bills</th></tr><tr><td>A</td><td class="num">$520</td><td class="num">$60</td></tr><tr><td>B</td><td class="num">$495</td><td class="num">$45</td></tr></table>
+        </div>
+      </div>
+      <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><button class="btnA">Send</button></div>
+    </section>
+    <aside class="right">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div>
+      <div class="panel"><div class="ph">Model</div><div class="pb">
+        <div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div>
+        <div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live"></span><span class="tier t-light">Light</span></div></div></div>
+        <div class="mrow"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span></div></div></div>
+      </div></div>
+      <div class="panel"><div class="ph">Tasks</div><div class="pb">
+        <div class="task"><span class="tdot"></span>Checking bond rules<span class="meta">2/4</span></div>
+        <div class="prog"><i style="width:50%"></i></div>
+        <div class="toggleRow"><span>Speak replies</span><span class="tg"></span></div>
+      </div></div>
+    </aside>
+  </div>
+</div></div></div><div class="gallery" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="app" data-juno="pulse" data-mode="dark" data-state="listening" style="border:1px solid var(--line);border-radius:10px;padding:8px 0 6px"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C40 20 60 15 90 15 S130 25 150 25 S190 16 220 16 S270 20 300 20"/></svg></div><div class="headline">listening</div></div><div class="app" data-juno="pulse" data-mode="dark" data-state="thinking" style="border:1px solid var(--line);border-radius:10px;padding:8px 0 6px"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 L300 20"/></svg></div><div class="headline">thinking</div></div><div class="app" data-juno="pulse" data-mode="dark" data-state="speaking" style="border:1px solid var(--line);border-radius:10px;padding:8px 0 6px"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20"/></svg></div><div class="headline">speaking</div></div></div><p class="cap">The line keeps its single-stroke shape and motion. Only its colour changes, and the island dot uses the same colour.</p></div><div class="trow"><h3>Grid</h3><p>A restrained Matrix feel. Phosphor green on near-black, monospaced labels and numbers, square corners and a faint glow on the line, with no rain and no scanlines.</p><div class="gallery"><div><div class="gtitle"><b>Grid</b><span>dark · speaking</span></div>
+<div class="app" data-juno="grid" data-mode="dark" data-state="speaking">
+  <div class="island"><span class="idot"></span>Juno · speaking</div>
+  <div class="gwin">
+    <section class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20"/></svg></div><div class="headline">Juno · speaking</div></div>
+      <div class="feed">
+        <div class="you">Compare the two flats for me.</div>
+        <div class="juno"><p>Flat B is cheaper overall once bills are in.</p>
+          <table class="tbl"><tr><th></th><th>Rent</th><th>Bills</th></tr><tr><td>A</td><td class="num">$520</td><td class="num">$60</td></tr><tr><td>B</td><td class="num">$495</td><td class="num">$45</td></tr></table>
+        </div>
+      </div>
+      <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><button class="btnA">Send</button></div>
+    </section>
+    <aside class="right">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div>
+      <div class="panel"><div class="ph">Model</div><div class="pb">
+        <div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div>
+        <div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live"></span><span class="tier t-light">Light</span></div></div></div>
+        <div class="mrow"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span></div></div></div>
+      </div></div>
+      <div class="panel"><div class="ph">Tasks</div><div class="pb">
+        <div class="task"><span class="tdot"></span>Checking bond rules<span class="meta">2/4</span></div>
+        <div class="prog"><i style="width:50%"></i></div>
+        <div class="toggleRow"><span>Speak replies</span><span class="tg"></span></div>
+      </div></div>
+    </aside>
+  </div>
+</div></div><div><div class="gtitle"><b>Grid</b><span>light · speaking</span></div>
+<div class="app" data-juno="grid" data-mode="light" data-state="speaking">
+  <div class="island"><span class="idot"></span>Juno · speaking</div>
+  <div class="gwin">
+    <section class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20"/></svg></div><div class="headline">Juno · speaking</div></div>
+      <div class="feed">
+        <div class="you">Compare the two flats for me.</div>
+        <div class="juno"><p>Flat B is cheaper overall once bills are in.</p>
+          <table class="tbl"><tr><th></th><th>Rent</th><th>Bills</th></tr><tr><td>A</td><td class="num">$520</td><td class="num">$60</td></tr><tr><td>B</td><td class="num">$495</td><td class="num">$45</td></tr></table>
+        </div>
+      </div>
+      <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><button class="btnA">Send</button></div>
+    </section>
+    <aside class="right">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div>
+      <div class="panel"><div class="ph">Model</div><div class="pb">
+        <div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div>
+        <div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live"></span><span class="tier t-light">Light</span></div></div></div>
+        <div class="mrow"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span></div></div></div>
+      </div></div>
+      <div class="panel"><div class="ph">Tasks</div><div class="pb">
+        <div class="task"><span class="tdot"></span>Checking bond rules<span class="meta">2/4</span></div>
+        <div class="prog"><i style="width:50%"></i></div>
+        <div class="toggleRow"><span>Speak replies</span><span class="tg"></span></div>
+      </div></div>
+    </aside>
+  </div>
+</div></div></div></div><div class="trow"><h3>Paper</h3><p>Minimal. Warm paper or graphite, no panel borders, panels separated by space, replies set in a serif and a thinner voice line.</p><div class="gallery"><div><div class="gtitle"><b>Paper</b><span>dark · speaking</span></div>
+<div class="app" data-juno="paper" data-mode="dark" data-state="speaking">
+  <div class="island"><span class="idot"></span>Juno · speaking</div>
+  <div class="gwin">
+    <section class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20"/></svg></div><div class="headline">Juno · speaking</div></div>
+      <div class="feed">
+        <div class="you">Compare the two flats for me.</div>
+        <div class="juno"><p>Flat B is cheaper overall once bills are in.</p>
+          <table class="tbl"><tr><th></th><th>Rent</th><th>Bills</th></tr><tr><td>A</td><td class="num">$520</td><td class="num">$60</td></tr><tr><td>B</td><td class="num">$495</td><td class="num">$45</td></tr></table>
+        </div>
+      </div>
+      <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><button class="btnA">Send</button></div>
+    </section>
+    <aside class="right">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div>
+      <div class="panel"><div class="ph">Model</div><div class="pb">
+        <div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div>
+        <div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live"></span><span class="tier t-light">Light</span></div></div></div>
+        <div class="mrow"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span></div></div></div>
+      </div></div>
+      <div class="panel"><div class="ph">Tasks</div><div class="pb">
+        <div class="task"><span class="tdot"></span>Checking bond rules<span class="meta">2/4</span></div>
+        <div class="prog"><i style="width:50%"></i></div>
+        <div class="toggleRow"><span>Speak replies</span><span class="tg"></span></div>
+      </div></div>
+    </aside>
+  </div>
+</div></div><div><div class="gtitle"><b>Paper</b><span>light · speaking</span></div>
+<div class="app" data-juno="paper" data-mode="light" data-state="speaking">
+  <div class="island"><span class="idot"></span>Juno · speaking</div>
+  <div class="gwin">
+    <section class="mid">
+      <div class="vlwrap"><div class="vl"><svg viewBox="0 0 300 40" preserveAspectRatio="none"><path d="M0 20 C30 20 40 6 60 6 S90 34 110 34 S140 4 160 4 S190 32 210 32 S240 12 260 12 S290 20 300 20"/></svg></div><div class="headline">Juno · speaking</div></div>
+      <div class="feed">
+        <div class="you">Compare the two flats for me.</div>
+        <div class="juno"><p>Flat B is cheaper overall once bills are in.</p>
+          <table class="tbl"><tr><th></th><th>Rent</th><th>Bills</th></tr><tr><td>A</td><td class="num">$520</td><td class="num">$60</td></tr><tr><td>B</td><td class="num">$495</td><td class="num">$45</td></tr></table>
+        </div>
+      </div>
+      <div class="bar"><div class="field">Type or hold ⌃⌥Space…</div><button class="btnA">Send</button></div>
+    </section>
+    <aside class="right">
+      <div class="srow on"><svg class="ic" viewBox="0 0 16 16"><path d="M3 8c2-4 4 4 6 0s3 0 4 0"/></svg>Talk</div>
+      <div class="panel"><div class="ph">Model</div><div class="pb">
+        <div class="mrow sel"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Auto</span></div></div></div>
+        <div class="mrow active"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 4B</span><span class="live"></span><span class="tier t-light">Light</span></div></div></div>
+        <div class="mrow"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">Qwen3 8B</span><span class="tier t-medium">Medium</span></div></div></div>
+      </div></div>
+      <div class="panel"><div class="ph">Tasks</div><div class="pb">
+        <div class="task"><span class="tdot"></span>Checking bond rules<span class="meta">2/4</span></div>
+        <div class="prog"><i style="width:50%"></i></div>
+        <div class="toggleRow"><span>Speak replies</span><span class="tg"></span></div>
+      </div></div>
+    </aside>
+  </div>
+</div></div></div></div>
+
+<div class="rec"><b>Recommendation: Pulse as Juno's signature theme.</b> It keeps the calm monochrome window that the owner already uses and gives colour only to the voice line. That makes the colour useful, because you can see at a glance whether Juno is listening, thinking or speaking. It is original to Juno rather than a generic accent colour. It also needs the fewest code changes: the existing <code>Mono</code> tokens stay, and only the line's stroke and the island dot read the state. Grid and Paper change type and corners as well, so they need more surfaces touched and more QA.</div>
+
+<h3>Limitations and open points</h3>
+<div class="notes"><ul>
+<li>The live route message (step 2) is new engine work. Today <code>--route</code> is only read when the engine starts. The change is small and fits the voice-switch pattern, but the timing above hasn't been measured.</li>
+<li>Grid's monospaced labels and Paper's serif replies affect wrapping in narrow panels and tables, so each needs a layout pass at 0.12's minimum panel widths.</li>
+<li>In Pulse, the light-mode line colours are darker so they read on white; they are for the line only and aren't used as text colours. The dark-mode line colours aren't used for body text.</li>
+<li>The older saved theme value (<code>junoTheme = aurora</code> on this Mac) maps to Monochrome, so nothing changes until the owner picks a theme.</li>
+<li>Quick Look and static previews don't run the page's script; the Part 1 panel works in a browser.</li>
+</ul></div>
+</main>
+<script>
+const ROWS=[{id:"auto",name:"Auto",tier:"",role:"",note:"The router picks per turn"},
+ {id:"talker",name:"Qwen3 4B",tier:"Light",role:"Talker",ram:2.9},
+ {id:"thinker",name:"Qwen3 8B",tier:"Medium",role:"Thinker",ram:4.9}];
+let pinned="auto", pending=null, answering="talker", busy=true, asleep=true;
+const panelRoot=document.getElementById("livePanel");
+function draw(){
+  const mem=(2.9+(asleep?0:4.9)+2.2).toFixed(1);
+  let h='<div class="panel mp"><div class="ph"><span class="grip">⋮⋮</span>Model<span class="sp"></span><span class="x">✕</span></div><div class="pb">';
+  for(const r of ROWS){
+    const f=[]; if((pending??pinned)===r.id && !pending) f.push("sel"); if(pinned===r.id && pending) f.push("sel");
+    if(pending===r.id) f.push("pending"); if(r.id===answering) f.push("active");
+    let note=r.note||""; if(r.id==="thinker") note=asleep?"Asleep, wakes on use":(answering==="thinker"?"":"Loaded");
+    if(pending===r.id) note="Next turn"; if(r.id===answering && busy) note="Speaking now";
+    h+=`<div class="mrow ${f.join(" ")}" data-id="${r.id}"><span class="radio"></span><div class="mmain"><div class="mtop"><span class="mname">${r.name}</span>${r.id===answering?'<span class="live"></span>':''}${r.tier?`<span class="tier">${r.tier}</span>`:''}${r.role?`<span class="role">${r.role}</span>`:''}</div>${note?`<div class="mnote">${note}</div>`:''}</div></div>`;
+  }
+  if(pending) h+=`<div class="pendbar"><span class="radio" style="border-style:dashed;border-color:var(--accent)"></span>From your next turn: ${ROWS.find(r=>r.id===pending).name}<span class="u" id="undo">Undo</span></div>`;
+  const ans=ROWS.find(r=>r.id===answering).name;
+  h+=`<div class="mfoot"><span class="live"></span>${pinned==="auto"?"Answering":"Pinned"}: <b>${ans}</b> · ${mem} GB in use</div>`;
+  h+=`<div class="mfoot" style="border:0;margin:0;padding:0"><a style="cursor:pointer;text-decoration:underline" id="sim">${busy?"Simulate: reply ends, you speak again":"Simulate: start a reply"}</a></div>`;
+  h+='</div><div class="resize"></div></div>';
+  panelRoot.innerHTML=h;
+  document.getElementById("mainHead").textContent="Juno · "+(busy?"speaking":"ready");
+  document.getElementById("chip").textContent=pinned==="auto"?"4B + 8B":(pinned==="talker"?"4B only":"8B pinned");
+  panelRoot.querySelectorAll(".mrow").forEach(el=>el.onclick=()=>pick(el.dataset.id));
+  const u=document.getElementById("undo"); if(u) u.onclick=e=>{e.stopPropagation();pending=null;draw();};
+  document.getElementById("sim").onclick=sim;
+}
+function pick(id){
+  if(id===pinned && !pending) return;            // same choice: nothing happens
+  if(busy){ pending = id===pinned ? null : id; draw(); return; }
+  pinned=id; if(id==="thinker" && asleep){ setTimeout(()=>{asleep=false;draw();},1500); } draw();
+}
+function sim(){
+  if(busy){ busy=false; if(pending){ pinned=pending; pending=null; if(pinned==="thinker") asleep=false; } }
+  else { busy=true; answering = pinned==="auto" ? "talker" : pinned; if(answering==="thinker") asleep=false; }
+  draw();
+}
+draw();
+</script>
+</body></html>

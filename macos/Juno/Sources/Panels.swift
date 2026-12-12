@@ -11,11 +11,11 @@ import UniformTypeIdentifiers
 enum PanelSide: String, Codable, CaseIterable { case left, right, bottom }
 
 enum PanelID: String, CaseIterable, Codable, Identifiable {
-    case sections, working, done, needs, day, calendar, habits, journal, sources, ram, thinking, topics
+    case sections, working, done, needs, day, calendar, habits, journal, sources, ram, thinking, topics, models
     var id: String { rawValue }
     /// v0.11: "Working on", "Needs you" and "Done" became one Tasks panel (it keeps the "working" key, so saved
     /// layouts keep its place); the old two still decode from saved layouts but are folded into it.
-    static var allCases: [PanelID] { [.sections, .working, .topics, .day, .calendar, .habits, .journal, .sources, .ram, .thinking] }
+    static var allCases: [PanelID] { [.sections, .working, .topics, .models, .day, .calendar, .habits, .journal, .sources, .ram, .thinking] }
     var title: String {
         switch self {
         case .sections: return "Sections"
@@ -30,6 +30,7 @@ enum PanelID: String, CaseIterable, Codable, Identifiable {
         case .ram: return "Memory"
         case .thinking: return "Thinking log"
         case .topics: return "Topic map"
+        case .models: return "Model"
         }
     }
 }
@@ -352,7 +353,7 @@ struct PanelCard: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 9).fill(Mono.bg))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Mono.line))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Mono.panelLine))   // v0.15: none under Paper
         .overlay(alignment: .top) {
             // Where a dragged panel will land: above this one.
             if targeted && side != .bottom { Capsule().fill(Mono.text).frame(height: 2).offset(y: -4).padding(.horizontal, 4) }
@@ -502,6 +503,7 @@ struct PanelContent: View {
             case .ram: RAMMeter(label: false)
             case .thinking: ThinkingLog()
             case .topics: EmptyView()   // drawn by PanelCard (TopicMapPanel)
+            case .models: ModelPanel()   // v0.15: who answers (Auto or a pinned brain from the Brain map)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

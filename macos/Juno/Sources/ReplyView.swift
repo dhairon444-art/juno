@@ -44,6 +44,7 @@ struct ReplyWebView: NSViewRepresentable {
         cfg.userContentController.add(WeakHandler(context.coordinator), name: "juno")
         let v = NoScrollWebView(frame: .zero, configuration: cfg)
         v.setValue(false, forKey: "drawsBackground")
+        JunoPalette.attach(v)   // v0.15: the theme's colours and type
         v.keepPaintingInBackgroundTest()
         v.navigationDelegate = context.coordinator
         context.coordinator.view = v

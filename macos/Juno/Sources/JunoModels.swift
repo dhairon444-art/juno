@@ -115,3 +115,64 @@ extension Prefs {
         UserDefaults.standard.string(forKey: role.key) ?? JunoModels.defaults[role] ?? ""
     }
 }
+
+// MARK: - v0.15 Model panel: capacity labels and the pinned brain
+
+/// How big a brain is, by parameter count (not a speed or quality score). Shown on the Model panel's rows.
+enum ModelTier: String {
+    case light = "Light", medium = "Medium", high = "High", ultra = "Ultra"
+    var help: String {
+        switch self {
+        case .light: return "About 4B active parameters or fewer"
+        case .medium: return "About 8 to 9B parameters"
+        case .high: return "A local model of 14B parameters or more"
+        case .ultra: return "A cloud model"
+        }
+    }
+}
+
+extension JunoModels {
+    /// Light: ~4B active or fewer; Medium: 8-9B; High: local 14B+ (mixture-of-experts included); Ultra: cloud.
+    static func tier(_ id: String) -> ModelTier {
+        if id.hasPrefix("cloud:") { return .ultra }
+        let s = id.lowercased()
+        // The first "<n>b" in the repo name: Gemma "e4b" is 4B effective, "30b-a3b" counts its total size.
+        if let r = s.range(of: #"\d+(\.\d+)?b"#, options: .regularExpression), let n = Double(s[r].dropLast()) {
+            return n <= 4.5 ? .light : (n < 14 ? .medium : .high)
+        }
+        return .medium
+    }
+}
+
+/// Who answers: Auto (the router decides each turn, as before) or one brain from the Brain map, pinned until Auto is
+/// picked again. Roles themselves are only set in Settings › Brain map. A pin reaches the running engine as a
+/// {"type":"route"} message and takes effect from the next turn; the reply in progress is never switched.
+enum RoutePin: String, CaseIterable {
+    case auto, talker, thinker, heavy
+    static let key = "junoRoutePin"
+
+    /// The cloud pin lasts only while Juno runs (every turn would leave the Mac); local pins are kept.
+    nonisolated(unsafe) static var heavyThisRun = false
+
+    static var chosen: RoutePin {
+        if heavyThisRun { return .heavy }
+        let p = RoutePin(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .auto
+        return p == .heavy ? .auto : p
+    }
+
+    static func choose(_ p: RoutePin) {
+        heavyThisRun = p == .heavy
+        UserDefaults.standard.set(p == .heavy ? RoutePin.auto.rawValue : p.rawValue, forKey: key)
+    }
+
+    /// The pin that can actually apply with the current Brain map (a pinned role that is gone falls back to Auto).
+    static func effective() -> RoutePin {
+        switch chosen {
+        case .thinker: return ModelProcess.thinkerArgs().isEmpty ? .auto : .thinker
+        case .heavy: return ModelProcess.heavyArgs().isEmpty ? .auto : .heavy
+        case let p: return p
+        }
+    }
+
+    static func launchValue() -> String { effective().rawValue }
+}

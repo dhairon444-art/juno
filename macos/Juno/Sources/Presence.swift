@@ -27,6 +27,7 @@ struct PresenceView: View {
     var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.pulse.rawValue
     @State private var level: Double = 0
 
     private var moving: Bool { state != .idle && state != .paused }
@@ -38,7 +39,7 @@ struct PresenceView: View {
                 let t = tl.date.timeIntervalSinceReferenceDate
                 let raw = state == .listening || state == .hearing ? meter.mic : state == .speaking ? meter.out : 0
                 let a = reduceMotion ? 0 : min(1, raw * 1.8)
-                let ink = Mono.text
+                let ink = inkColor
                 switch form {
                 case .line: drawLine(&ctx, size, t, a, ink)
                 case .dots: drawDots(&ctx, size, t, a, ink)
@@ -53,12 +54,25 @@ struct PresenceView: View {
         .accessibilityLabel("\(AssistantName.current), \(state.title)")
     }
 
+    /// v0.15: the theme's voice ink (Pulse: by state). The shape and motion never change with the theme.
+    private var palette: JunoPalette { JunoPalette(rawValue: paletteID) ?? .pulse }
+    private var tone: PresenceTone {
+        switch state {
+        case .listening, .hearing: return .listening
+        case .thinking, .checking, .working, .connecting: return .thinking
+        case .speaking: return .speaking
+        case .idle, .paused: return .rest
+        }
+    }
+    private var inkColor: Color { Color(nsColor: JunoPalette.nsColor(palette.voiceInk(tone, dark: scheme == .dark))) }
+
     private var thinking: Bool { state == .thinking || state == .checking || state == .working || state == .connecting }
 
     // MARK: voice line: flat at rest, a tapered waveform with the voice, a dot travelling while thinking
     private func drawLine(_ ctx: inout GraphicsContext, _ s: CGSize, _ t: Double, _ a: Double, _ ink: Color) {
         let w = s.width, h = s.height, mid = h / 2
-        let lw = max(1.5, h / (compact ? 14 : 40)) * (reduceMotion ? 1 + a : 1)
+        let lw = max(1.5, h / (compact ? 14 : 40)) * (reduceMotion ? 1 + a : 1) * (palette == .paper ? 0.75 : 1)
+        if palette == .grid && scheme == .dark { ctx.addFilter(.shadow(color: ink.opacity(0.6), radius: 3)) }
         var p = Path()
         let n = compact ? 60 : 140
         for i in 0...n {
@@ -160,14 +174,19 @@ struct AppearancePresenceSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("Theme", selection: $mode) {
+                ThemePicker()
+            } header: { Text("Theme") } footer: {
+                Text("Each theme has a dark and a light mode. Pulse keeps the grey window and colours only the voice line by state: cyan listening, violet thinking, amber speaking. The island stays black.")
+            }
+            Section {
+                Picker("Mode", selection: $mode) {
                     Text("Light").tag("light"); Text("Dark").tag("dark"); Text("Match the Mac").tag("system")
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: mode) { _, _ in AppearanceMode.apply() }
                 Toggle("Pure black when dark", isOn: Binding(get: { background == "amoled" }, set: { background = $0 ? "amoled" : "theme"; AppearanceMode.apply() }))
             } header: { Text("Appearance") } footer: {
-                Text("Monochrome: greys only, the accent is the text colour. Reduce Motion follows the Mac (System Settings, Accessibility, Display).")
+                Text("Match the Mac follows macOS light and dark. Pure black works with every theme. Reduce Motion follows the Mac (System Settings, Accessibility, Display).")
             }
             Section {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 10) {   // all five forms on one row

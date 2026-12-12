@@ -388,7 +388,7 @@ def main() -> None:
     p.add_argument("--heavy", default="", help="heavy brain for deep tasks: cloud:anthropic:<model> or cloud:google:<model> "
                    "(the key comes from JUNO_CLOUD_KEY_ANTHROPIC / JUNO_CLOUD_KEY_GOOGLE); Juno asks before each use")
     p.add_argument("--cloud-context", action="store_true", help="the owner allowed sending the profile and recalled notes")
-    p.add_argument("--route", default="auto", choices=["auto", "talker", "thinker"],
+    p.add_argument("--route", default="auto", choices=["auto", "talker", "thinker", "heavy"],
                    help="which brain answers when a thinker is loaded (auto: by the request)")
     p.add_argument("--silence-ms", type=int, default=600, help="pause that ends your turn")
     p.add_argument("--vad-margin-db", type=float, default=14.0, help="speech must be this far above the noise floor")
@@ -1017,6 +1017,9 @@ def main() -> None:
         gpu_jobs.put(lambda: None)   # wake the GPU thread if it's waiting with nothing queued
 
     brains: dict = {"thinker": None, "heavy": None}
+    # v0.15: the Model panel's pin (auto, talker, thinker or heavy). It starts from --route and changes live with a
+    # {"type":"route"} message; each turn reads it once, at its routing step, so a reply in progress never switches.
+    route_pin = {"v": args.route}
     from cloud import CloudBrain, display_name, parse_ref, plain_history
     heavy_cloud = parse_ref(args.heavy)
     cloud_key = os.environ.pop(f"JUNO_CLOUD_KEY_{heavy_cloud[0].upper()}", "") if heavy_cloud else ""
@@ -2905,12 +2908,13 @@ def main() -> None:
                     # v0.10 orchestrator: classify first (rules, then one talker pass when unclear), then route.
                     # Simple facts, chit-chat, quick actions, Reminders and Calendar: the talker alone; the
                     # thinker is not loaded or woken. Reasoning, research, planning, long writing: the thinker.
-                    if args.route in ("talker", "thinker"):
-                        route_ = {"route": args.route, "kind": "setting", "why": "forced in Settings", "by": "setting", "ms": 0.0, "p": None}
+                    pin_ = route_pin["v"]
+                    if pin_ in ("talker", "thinker"):
+                        route_ = {"route": pin_, "kind": "setting", "why": "pinned in the Model panel", "by": "setting", "ms": 0.0, "p": None}
                     else:
                         route_ = orch_classify(text, act_req["on"], talker_judge if thinker_on() else None)
                     lens_ = st.pop("lens_on", None)
-                    if lens_ and route_["route"] == "talker" and not act_req["on"] and args.route == "auto":
+                    if lens_ and route_["route"] == "talker" and not act_req["on"] and pin_ in ("auto", "heavy"):
                         route_.update(route="thinker", why=f"the {lens_} lens")
                     who_ = route_["route"] if thinker_on() else "talker"
                     why_ = route_["why"] if thinker_on() else route_["why"] + " (no thinker set)"
@@ -2942,7 +2946,9 @@ def main() -> None:
                 ask_cloud = ""
                 if heavy_cloud is not None and not internal:
                     hv_, named_ = wants_heavy(text) if not (cloud_go or local_go) else (False, False)
-                    if cloud_go or (hv_ and named_):
+                    if route_pin["v"] == "heavy" and not act_req["on"] and not local_go:
+                        st["use"] = "cloud"   # v0.15: pinned in the Model panel (the owner agreed there); actions stay local
+                    elif cloud_go or (hv_ and named_):
                         st["use"] = "cloud"
                     elif local_go:
                         st["use"] = "thinker" if thinker_on() else None
@@ -3396,6 +3402,23 @@ def main() -> None:
                         topics_on["on"] = bool(data.get("on"))
                         if topics_on["on"] and topics_on["pending"] and not st["busy"]:
                             gpu_jobs.put(topic_later)
+                    elif data.get("type") == "route":
+                        # v0.15: the Model panel pinned a brain (or Auto). It applies from the next turn: this turn's
+                        # route was already read. A pinned thinker that is asleep starts waking now, in the background.
+                        r_new = str(data.get("route") or "auto")
+                        if r_new not in ("auto", "talker", "thinker", "heavy"):
+                            r_new = "auto"
+                        if r_new == "thinker" and not thinker_on():
+                            r_new = "auto"
+                        if r_new == "heavy" and heavy_cloud is None:
+                            r_new = "auto"
+                        if r_new != route_pin["v"]:
+                            route_pin["v"] = r_new
+                            emit("ROUTE", f"pinned in the Model panel: {r_new} (from the next turn)")
+                            trace("route", "Auto: the router picks each turn" if r_new == "auto" else f"Pinned: the {r_new} answers from your next turn")
+                            if r_new == "thinker" and brains["thinker"] is None:
+                                wake_thinker(messages)
+                        event(t="route", route=route_pin["v"], requested=str(data.get("route") or ""))
                     elif data.get("type") == "voice":
                         # v0.10.1: Settings > Voice (or the menu bar) picked a voice mid-conversation. It applies
                         # from the next sentence; when Juno is quiet, it loads now so the next reply doesn't wait.

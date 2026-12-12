@@ -178,6 +178,8 @@ struct StepLine: View {
     var labels = true
     var height: CGFloat = 44
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.pulse.rawValue
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || !card.active)) { tl in
@@ -188,12 +190,15 @@ struct StepLine: View {
                 func x(_ i: Int) -> CGFloat { x0 + (x1 - x0) * CGFloat(i) / CGFloat(n - 1) }
                 let cur = min(card.done, n - 1)
                 let ink = Mono.text
+                // v0.15: the line takes the theme's voice ink (Pulse: violet while thinking); labels stay text colour.
+                let line = Color(nsColor: JunoPalette.nsColor((JunoPalette(rawValue: paletteID) ?? .pulse)
+                    .voiceInk(card.active ? .thinking : .rest, dark: scheme == .dark)))
                 // The line ahead, dimmed.
                 var ahead = Path(); ahead.move(to: CGPoint(x: x(cur), y: y)); ahead.addLine(to: CGPoint(x: x1, y: y))
-                ctx.stroke(ahead, with: .color(ink.opacity(0.18)), lineWidth: 1.5)
+                ctx.stroke(ahead, with: .color(line.opacity(0.18)), lineWidth: 1.5)
                 // The line behind, bright.
                 var behind = Path(); behind.move(to: CGPoint(x: x0, y: y)); behind.addLine(to: CGPoint(x: x(cur), y: y))
-                ctx.stroke(behind, with: .color(ink.opacity(0.9)), lineWidth: 2)
+                ctx.stroke(behind, with: .color(line.opacity(0.9)), lineWidth: 2)
                 // The glow travelling from the last finished step into the current one.
                 if card.active && cur > 0 {
                     let t = tl.date.timeIntervalSinceReferenceDate
@@ -201,18 +206,18 @@ struct StepLine: View {
                     let gx = x(cur - 1) + (x(cur) - x(cur - 1)) * f
                     let r: CGFloat = 9
                     ctx.fill(Path(ellipseIn: CGRect(x: gx - r, y: y - r, width: 2 * r, height: 2 * r)),
-                             with: .radialGradient(Gradient(colors: [ink.opacity(0.55), ink.opacity(0)]), center: CGPoint(x: gx, y: y), startRadius: 0, endRadius: r))
+                             with: .radialGradient(Gradient(colors: [line.opacity(0.55), line.opacity(0)]), center: CGPoint(x: gx, y: y), startRadius: 0, endRadius: r))
                 }
                 for i in 0..<n {
                     let p = CGPoint(x: x(i), y: y)
                     if i < cur || !card.active && i <= cur {
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7)), with: .color(ink))
+                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7)), with: .color(line))
                     } else if i == cur && card.active {
                         let pulse = reduceMotion ? 0 : 1.5 * sin(tl.date.timeIntervalSinceReferenceDate * 4)
                         let r = 5.5 + pulse
-                        ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)), with: .color(ink), lineWidth: 2)
+                        ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)), with: .color(line), lineWidth: 2)
                     } else {
-                        ctx.stroke(Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7)), with: .color(ink.opacity(0.35)), lineWidth: 1.2)
+                        ctx.stroke(Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7)), with: .color(line.opacity(0.35)), lineWidth: 1.2)
                     }
                     // Labels: 2-3 words under each point; where points are close, only the first, the current
                     // and the last, so they never collide. The end labels align with the ends of the line.

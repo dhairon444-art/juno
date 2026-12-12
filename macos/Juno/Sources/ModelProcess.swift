@@ -78,6 +78,7 @@ final class ModelProcess: ObservableObject {
             "--text-prompt", persona,
             "--name", AssistantName.current,
         ] + (chat != nil ? ["--chat"] : Self.thinkerArgs()) + Self.heavyArgs()
+            + (chat != nil ? [] : ["--route", RoutePin.launchValue()])   // v0.15: the Model panel's pin
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONNOUSERSITE"] = "1"

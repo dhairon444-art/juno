@@ -65,13 +65,15 @@ extension EnvironmentValues {
 struct Themed: ViewModifier {
     @AppStorage("junoTheme") private var themeID = JunoTheme.aurora.rawValue
     @AppStorage("junoBackground") private var background = "theme"
+    @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.pulse.rawValue
     func body(content: Content) -> some View {
         let theme = JunoTheme.mono
         let amoled = background == "amoled"
         content
             .environment(\.junoTheme, theme)
             .environment(\.amoled, amoled)
-            .tint(theme.accent)
+            .tint(Mono.accent)
+            .fontDesign(paletteID == JunoPalette.grid.rawValue ? .monospaced : .default)
             .background(amoled ? Color.black : Color.clear)
             .toolbarBackground(amoled ? AnyShapeStyle(Color.black) : AnyShapeStyle(.bar), for: .windowToolbar)
             .toolbarBackground(amoled ? .visible : .automatic, for: .windowToolbar)
@@ -115,24 +117,144 @@ extension View {
     func junoThemed() -> some View { modifier(Themed()) }
 }
 
-/// Monochrome tokens (dark and light follow the window's appearance). Greys only; accent = text.
+/// The window's colour tokens (dark and light follow the window's appearance). The names are historical: since
+/// v0.15 they follow the chosen palette (Settings › Appearance › Theme); under Monochrome and Pulse they are the
+/// original greys, and the accent is the text colour.
 enum Mono {
-    private static func dyn(_ dark: CGFloat, _ light: CGFloat) -> Color {
+    private static func dyn(_ pick: @escaping (JunoPalette.Tokens) -> UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { a in
-            NSColor(white: a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light, alpha: 1)
+            let dark = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return JunoPalette.nsColor(pick(JunoPalette.current.tokens(dark: dark)))
         })
     }
-    static let bg = dyn(0x0A / 255, 0xFA / 255)
-    static let surface = dyn(0x12 / 255, 1)
-    static let raised = dyn(0x1A / 255, 0xF2 / 255)
-    static let line = dyn(0x26 / 255, 0xE4 / 255)
-    static let text = dyn(0xED / 255, 0x11 / 255)
-    static let muted = dyn(0x8A / 255, 0x6B / 255)
-    static let faint = dyn(0x5A / 255, 0xA3 / 255)
-    static let you = dyn(0x1F / 255, 0xEC / 255)
-    static let hover = dyn(0x1C / 255, 0xEF / 255)
-    static let sel = dyn(0x23 / 255, 0xE9 / 255)
+    static let bg = dyn { $0.bg }
+    static let surface = dyn { $0.surface }
+    static let raised = dyn { $0.raised }
+    static let line = dyn { $0.line }
+    static let text = dyn { $0.text }
+    static let muted = dyn { $0.muted }
+    static let faint = dyn { $0.faint }
+    static let you = dyn { $0.you }
+    static let hover = dyn { $0.hover }
+    static let sel = dyn { $0.sel }
+    /// Controls (toggles, the selected radio, focus): the text colour except under Grid.
+    static let accent = dyn { $0.accent }
+    /// A panel card's outline: the line colour, or none under Paper (panels are set apart by space).
+    static let panelLine = Color(nsColor: NSColor(name: nil) { a in
+        let dark = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return JunoPalette.current == .paper ? .clear : JunoPalette.nsColor(JunoPalette.current.tokens(dark: dark).line)
+    })
 }
+
+/// v0.15 (owner's pick, 12 Dec 2026): four colour themes, each with a dark and a light mode, chosen only in
+/// Settings › Appearance. Pulse is the default. The island always stays black.
+/// - Monochrome: the classic greys of 0.14.
+/// - Pulse: the same grey window; only the voice line has colour, and it shows the state
+///   (cyan listening, violet thinking, amber speaking).
+/// - Grid: a restrained phosphor green, monospaced type and a faint glow on the line.
+/// - Paper: warm paper or graphite, no panel outlines, serif replies, a thinner line.
+enum JunoPalette: String, CaseIterable, Identifiable {
+    case mono, pulse, grid, paper
+    var id: String { rawValue }
+    static let key = "junoPalette"
+    static let changed = Notification.Name("junoPaletteChanged")
+
+    var name: String {
+        switch self {
+        case .mono: return "Monochrome"
+        case .pulse: return "Pulse"
+        case .grid: return "Grid"
+        case .paper: return "Paper"
+        }
+    }
+    var blurb: String {
+        switch self {
+        case .mono: return "Greys only"
+        case .pulse: return "The line shows state"
+        case .grid: return "Phosphor, mono type"
+        case .paper: return "Quiet and bookish"
+        }
+    }
+
+    struct Tokens {
+        var bg, surface, raised, line, text, muted, faint, you, hover, sel, accent: UInt32
+    }
+
+    private static let monoDark = Tokens(bg: 0x0A0A0A, surface: 0x121212, raised: 0x1A1A1A, line: 0x262626, text: 0xEDEDED,
+                                         muted: 0x8A8A8A, faint: 0x5A5A5A, you: 0x1F1F1F, hover: 0x1C1C1C, sel: 0x232323, accent: 0xEDEDED)
+    private static let monoLight = Tokens(bg: 0xFAFAFA, surface: 0xFFFFFF, raised: 0xF2F2F2, line: 0xE4E4E4, text: 0x111111,
+                                          muted: 0x6B6B6B, faint: 0xA3A3A3, you: 0xECECEC, hover: 0xEFEFEF, sel: 0xE9E9E9, accent: 0x111111)
+
+    func tokens(dark: Bool) -> Tokens {
+        switch (self, dark) {
+        case (.mono, true), (.pulse, true): return Self.monoDark
+        case (.mono, false), (.pulse, false): return Self.monoLight
+        case (.grid, true):
+            return Tokens(bg: 0x050807, surface: 0x0A0F0C, raised: 0x0F1612, line: 0x18271E, text: 0xCFE9D6, muted: 0x6F9079,
+                          faint: 0x4A6553, you: 0x0E1B14, hover: 0x0D1A13, sel: 0x10231A, accent: 0x3BE07E)
+        case (.grid, false):
+            return Tokens(bg: 0xF3F6F3, surface: 0xFBFDFB, raised: 0xE9EFEA, line: 0xD3DED5, text: 0x0C1E12, muted: 0x4D6654,
+                          faint: 0x8EA393, you: 0xE3ECE5, hover: 0xE5EEE7, sel: 0xDDEBE0, accent: 0x11753A)
+        case (.paper, true):
+            return Tokens(bg: 0x161514, surface: 0x1A1917, raised: 0x211F1C, line: 0x2B2926, text: 0xE9E5DE, muted: 0x9A948A,
+                          faint: 0x67615A, you: 0x221F1C, hover: 0x1E1C1A, sel: 0x25231F, accent: 0xE9E5DE)
+        case (.paper, false):
+            return Tokens(bg: 0xF6F3EE, surface: 0xF1EDE6, raised: 0xEAE5DD, line: 0xDDD6CB, text: 0x1F1C18, muted: 0x6E675E,
+                          faint: 0xA39B90, you: 0xEAE4DB, hover: 0xEEE9E2, sel: 0xE7E0D6, accent: 0x1F1C18)
+        }
+    }
+
+    /// The voice line's colour. Pulse: by state; Grid: phosphor; Paper: soft ink; Monochrome: the text colour.
+    func voiceInk(_ tone: PresenceTone, dark: Bool) -> UInt32 {
+        switch self {
+        case .pulse:
+            switch tone {
+            case .listening: return dark ? 0x4FD6EC : 0x0B8AA3
+            case .thinking: return dark ? 0xA08CFF : 0x5B46D6
+            case .speaking: return dark ? 0xFFB45E : 0xC06A12
+            case .rest: return tokens(dark: dark).text
+            }
+        case .grid: return tokens(dark: dark).accent
+        case .paper: return dark ? 0xC9C3B9 : 0x4A453E
+        case .mono: return tokens(dark: dark).text
+        }
+    }
+
+    static func nsColor(_ hex: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+    static func css(_ hex: UInt32) -> String { String(format: "#%06X", hex) }
+
+    /// The chosen palette, cached (the colour providers read it on every draw). Pulse unless the owner picked another.
+    nonisolated(unsafe) private static var cache: JunoPalette?
+    static var current: JunoPalette {
+        if let c = cache { return c }
+        let p = JunoPalette(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .pulse
+        cache = p
+        return p
+    }
+
+    /// Choose a palette: saved, then every open window redraws with it.
+    @MainActor static func set(_ p: JunoPalette) {
+        guard p != current else { return }
+        UserDefaults.standard.set(p.rawValue, forKey: key)
+        cache = p
+        refreshWindows()
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+
+    /// The colour tokens are dynamic NSColors: AppKit and SwiftUI resolve them again when the appearance changes, so
+    /// a palette change re-applies the appearance (the opposite one for a moment, then the chosen one).
+    @MainActor static func refreshWindows() {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        NSApp.appearance = NSAppearance(named: dark ? .aqua : .darkAqua)
+        AppearanceMode.apply()
+    }
+}
+
+/// What the voice line is showing, for its colour (Pulse).
+enum PresenceTone { case rest, listening, thinking, speaking }
 
 /// Light/dark: follow the system, or force one (Settings › Appearance).
 enum AppearanceMode: String, CaseIterable, Identifiable {
