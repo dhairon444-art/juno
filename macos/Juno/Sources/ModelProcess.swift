@@ -80,6 +80,7 @@ final class ModelProcess: ObservableObject {
             "--text-prompt", persona,
             "--name", AssistantName.current,
         ] + (chat != nil ? ["--chat"] : Self.thinkerArgs()) + Self.heavyArgs()
+            + (chat != nil ? [] : Self.analystArgs())   // v0.18: who writes the conversation notes
             + (chat != nil ? [] : ["--route", RoutePin.launchValue()])   // v0.15: the Model panel's pin
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
@@ -100,6 +101,10 @@ final class ModelProcess: ObservableObject {
         if let ref = CloudRef(UserDefaults.standard.string(forKey: ModelRole.heavy.key) ?? ""),
            let key = Keychain.get(ref.provider.rawValue) {
             env["JUNO_CLOUD_KEY_" + ref.provider.rawValue.uppercased()] = key
+        }
+        // v0.18: the analyst's key (Settings > Brain > Conversation notes), under its own name, for the notes only.
+        if chat == nil, let a = Self.analystProvider(), let key = Keychain.get(a.rawValue) {
+            env["JUNO_ANALYST_KEY_" + a.rawValue.uppercased()] = key
         }
         env.removeValue(forKey: "HF_TOKEN")
         env.removeValue(forKey: "HUGGING_FACE_HUB_TOKEN")
@@ -178,6 +183,22 @@ final class ModelProcess: ObservableObject {
             out += ["--thinker-draft", "mlx-community/Qwen3-0.6B-4bit"]
         }
         return out
+    }
+
+    /// v0.18 conversation notes: the cloud analyst behind the talker (on by default since the owner allowed it on
+    /// 12 Dec 2026; Settings > Brain turns it off). Claude Haiku 5.5 by default, Gemini as the alternative; the
+    /// provider with a key is used when the chosen one has none. nil: the talker writes the notes on the Mac.
+    nonisolated static func analystProvider() -> CloudProvider? {
+        let d = UserDefaults.standard
+        guard d.object(forKey: "junoCloudNotes") == nil || d.bool(forKey: "junoCloudNotes") else { return nil }
+        let want = CloudProvider(rawValue: d.string(forKey: "junoCloudNotesProvider") ?? "anthropic") ?? .anthropic
+        if Keychain.get(want.rawValue) != nil { return want }
+        return CloudProvider.allCases.first { $0 != want && Keychain.get($0.rawValue) != nil }
+    }
+
+    nonisolated static func analystArgs() -> [String] {
+        guard let p = analystProvider() else { return [] }
+        return ["--analyst", CloudRef.id(p, p == .anthropic ? "claude-haiku-5-5" : "default")]
     }
 
     /// A cloud heavy brain with a key in the Keychain (local heavy brains come later).
