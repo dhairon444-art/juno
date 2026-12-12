@@ -355,14 +355,25 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         js("window.junoStart && window.junoStart(\(Self.json(["resume": note ?? "", "mode": mode])))")
     }
     /// "New conversation": end this one and start a fresh note.
+    /// v0.14 (owner, 12 Dec 2026): New Talk resets the Talk screen. Everything from the previous talk leaves the
+    /// screen (transcript, replies and their tables, the thinking trace, the topic map, open cards); the talk itself
+    /// stays saved in History and the vault as before (the engine writes the note when it ends). Same window.
     func newConversation() {
         currentNote = nil
         draftImage = nil
-        trace = []; heading = nil   // the screen clears too; the talk itself is saved in History and the vault
+        trace = []; heading = nil
+        if mode == "" {
+            endTurnWork(); turnTask = nil   // finish its task now (the end event must not finish it again empty)
+            turns = []
+            pastTalks = []   // earlier talks of this session are in History; the screen starts empty
+            junoOpen = false
+            confirm = nil; choice = nil; research = nil; doItText = nil; filePlan = nil
+            TopicMapStore.shared.apply(["reset": true])
+        }
         if live {
             stop()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.start(fresh: true) }
-        } else {
+        } else if mode != "" {
             archiveTurns()
             turns = []
         }
@@ -977,6 +988,12 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             if let pairs = TopicMapStore.shared.loadDemo() {
                 turns = pairs.flatMap { [Turn(speaker: .you, text: $0.0), Turn(speaker: .juno, text: $0.1)] }
             }
+            // v0.14: a few trace lines for the Thinking log in the bottom area.
+            trace = [TraceItem(kind: "heard", text: turns.first?.text ?? ""),
+                     TraceItem(kind: "route", text: "Talker: travel planning (48 ms)"),
+                     TraceItem(kind: "memory", text: "Recalled: 2026-11-30: wants to see temples in spring"),
+                     TraceItem(kind: "heard", text: turns.count > 2 ? turns[2].text : ""),
+                     TraceItem(kind: "route", text: "Talker: a plan, no tools needed (52 ms)")]
         case "hearing": state = .hearing; turns = [you1, aria1, Turn(speaker: .you, text: "Okay, and what about the pyramids")]; micLevel = 0.18
         case "thinking":
             state = .thinking; turns = [you1]

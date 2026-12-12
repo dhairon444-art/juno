@@ -228,6 +228,7 @@ struct MermaidWebView: NSViewRepresentable {
         let v = WKWebView(frame: .zero, configuration: cfg)
         v.setValue(false, forKey: "drawsBackground")
         v.allowsMagnification = zoomable
+        v.keepPaintingInBackgroundTest()
         v.navigationDelegate = context.coordinator
         load(v)
         return v

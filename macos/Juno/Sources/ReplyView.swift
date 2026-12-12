@@ -44,6 +44,7 @@ struct ReplyWebView: NSViewRepresentable {
         cfg.userContentController.add(WeakHandler(context.coordinator), name: "juno")
         let v = NoScrollWebView(frame: .zero, configuration: cfg)
         v.setValue(false, forKey: "drawsBackground")
+        v.keepPaintingInBackgroundTest()
         v.navigationDelegate = context.coordinator
         context.coordinator.view = v
         context.coordinator.onLink = onLink
@@ -131,6 +132,16 @@ struct ReplyWebView: NSViewRepresentable {
 }
 
 /// The reply scrolls with its conversation, not inside itself.
+extension WKWebView {
+    /// Test copies screenshotted behind other windows (-JunoBackgroundTest): WebKit stops painting an occluded
+    /// window, so replies and maps came out blank. Only in that mode; the app itself is unchanged.
+    func keepPaintingInBackgroundTest() {
+        guard UserDefaults.standard.bool(forKey: "JunoBackgroundTest"),
+              responds(to: Selector(("_setWindowOcclusionDetectionEnabled:"))) else { return }
+        setValue(false, forKey: "windowOcclusionDetectionEnabled")
+    }
+}
+
 final class NoScrollWebView: WKWebView {
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 }

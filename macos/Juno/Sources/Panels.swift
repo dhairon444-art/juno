@@ -6,7 +6,9 @@ import UniformTypeIdentifiers
 // the right, be reordered by dragging, folded, removed (x) and added back from "+ Add panel". The voice line in
 // the middle is fixed. The layout is saved per Mac; "Reset layout" brings back the default.
 
-enum PanelSide: String, Codable { case left, right }
+// v0.14 (owner's pick A, 12 Dec 2026): a third place, the bottom area: full width under all three columns, like a
+// code editor's terminal. Its panels sit side by side; it hides when empty.
+enum PanelSide: String, Codable, CaseIterable { case left, right, bottom }
 
 enum PanelID: String, CaseIterable, Codable, Identifiable {
     case sections, working, done, needs, day, calendar, habits, journal, sources, ram, thinking, topics
@@ -40,8 +42,22 @@ final class PanelLayout: ObservableObject {
         var left: [PanelID]
         var right: [PanelID]
         var folded: [PanelID]
+        /// v0.14: the bottom area (layouts saved before it have no key: decoded as empty).
+        var bottom: [PanelID] = []
+
+        init(left: [PanelID], right: [PanelID], folded: [PanelID], bottom: [PanelID] = []) {
+            self.left = left; self.right = right; self.folded = folded; self.bottom = bottom
+        }
+        init(from d: Decoder) throws {
+            let c = try d.container(keyedBy: CodingKeys.self)
+            left = try c.decodeIfPresent([PanelID].self, forKey: .left) ?? []
+            right = try c.decodeIfPresent([PanelID].self, forKey: .right) ?? []
+            folded = try c.decodeIfPresent([PanelID].self, forKey: .folded) ?? []
+            bottom = try c.decodeIfPresent([PanelID].self, forKey: .bottom) ?? []
+        }
     }
-    static let standard = Layout(left: [.sections, .ram], right: [.working, .topics, .day], folded: [])
+    /// v0.14: the wide, short panels start in the bottom area (the owner's mock: Thinking log, Topic map, Sources).
+    static let standard = Layout(left: [.sections, .ram], right: [.working, .day], folded: [], bottom: [.thinking, .topics, .sources])
 
     @Published private(set) var layout: Layout
 
@@ -53,7 +69,7 @@ final class PanelLayout: ObservableObject {
         // Each panel at most once (a hand-edited or older file can't duplicate one).
         var seen = Set<PanelID>()
         // v0.11: Needs you and Done live inside Tasks now; Tasks takes the place of the first of the three.
-        for side in [\Layout.left, \Layout.right] {
+        for side in [\Layout.left, \Layout.right, \Layout.bottom] {
             if let i = l[keyPath: side].firstIndex(where: { [.working, .needs, .done].contains($0) }) {
                 l[keyPath: side][i] = .working
             }
@@ -62,21 +78,36 @@ final class PanelLayout: ObservableObject {
         l.folded.removeAll { $0 == .needs || $0 == .done }
         l.left = l.left.filter { seen.insert($0).inserted }
         l.right = l.right.filter { seen.insert($0).inserted }
+        l.bottom = l.bottom.filter { seen.insert($0).inserted }
         // v0.12: the Topic map arrives once on the right, under Tasks (after that it's yours to move or remove).
         if !UserDefaults.standard.bool(forKey: "junoTopicMapAdded.v1") {
             UserDefaults.standard.set(true, forKey: "junoTopicMapAdded.v1")
-            if !l.left.contains(.topics) && !l.right.contains(.topics) {
+            if !l.left.contains(.topics) && !l.right.contains(.topics) && !l.bottom.contains(.topics) {
                 if let i = l.right.firstIndex(of: .working) { l.right.insert(.topics, at: i + 1) } else { l.right.insert(.topics, at: 0) }
+                if let d = try? JSONEncoder().encode(l) { UserDefaults.standard.set(d, forKey: Self.key) }
+            }
+        }
+        // v0.14: the bottom area arrives once with the panels the owner's pick put there: the Thinking log and
+        // Sources if they were hidden, and the Topic map (it moves down from its column; it wants width).
+        if !UserDefaults.standard.bool(forKey: "junoBottomAreaAdded.v1") {
+            UserDefaults.standard.set(true, forKey: "junoBottomAreaAdded.v1")
+            if l.bottom.isEmpty {
+                // (A Topic map the owner removed stays removed; panels already in a column other than the map stay.)
+                let shown = { (id: PanelID) in l.left.contains(id) || l.right.contains(id) }
+                for id in [PanelID.thinking, .topics, .sources] where id == .topics ? shown(id) : !shown(id) {
+                    l.left.removeAll { $0 == id }; l.right.removeAll { $0 == id }
+                    l.bottom.append(id)
+                }
                 if let d = try? JSONEncoder().encode(l) { UserDefaults.standard.set(d, forKey: Self.key) }
             }
         }
         layout = l
     }
 
-    func panels(_ side: PanelSide) -> [PanelID] { side == .left ? layout.left : layout.right }
-    func side(of id: PanelID) -> PanelSide? {
-        layout.left.contains(id) ? .left : layout.right.contains(id) ? .right : nil
+    func panels(_ side: PanelSide) -> [PanelID] {
+        switch side { case .left: return layout.left; case .right: return layout.right; case .bottom: return layout.bottom }
     }
+    func side(of id: PanelID) -> PanelSide? { PanelSide.allCases.first { panels($0).contains(id) } }
     var hidden: [PanelID] { PanelID.allCases.filter { side(of: $0) == nil } }
     func isFolded(_ id: PanelID) -> Bool { layout.folded.contains(id) }
 
@@ -86,9 +117,10 @@ final class PanelLayout: ObservableObject {
         var l = layout
         l.left.removeAll { $0 == id }
         l.right.removeAll { $0 == id }
-        var list = side == .left ? l.left : l.right
+        l.bottom.removeAll { $0 == id }
+        var list = Self.list(l, side)
         if let b = before, let i = list.firstIndex(of: b) { list.insert(id, at: i) } else { list.append(id) }
-        if side == .left { l.left = list } else { l.right = list }
+        Self.setList(&l, side, list)
         set(l)
     }
 
@@ -98,7 +130,7 @@ final class PanelLayout: ObservableObject {
         guard let i = list.firstIndex(of: id), list.indices.contains(i + delta) else { return }
         list.swapAt(i, i + delta)
         var l = layout
-        if s == .left { l.left = list } else { l.right = list }
+        Self.setList(&l, s, list)
         set(l)
     }
 
@@ -106,7 +138,15 @@ final class PanelLayout: ObservableObject {
         var l = layout
         l.left.removeAll { $0 == id }
         l.right.removeAll { $0 == id }
+        l.bottom.removeAll { $0 == id }
         set(l)
+    }
+
+    private static func list(_ l: Layout, _ side: PanelSide) -> [PanelID] {
+        switch side { case .left: return l.left; case .right: return l.right; case .bottom: return l.bottom }
+    }
+    private static func setList(_ l: inout Layout, _ side: PanelSide, _ list: [PanelID]) {
+        switch side { case .left: l.left = list; case .right: l.right = list; case .bottom: l.bottom = list }
     }
 
     func toggleFold(_ id: PanelID) {
@@ -124,7 +164,7 @@ final class PanelLayout: ObservableObject {
     /// Is this panel on screen and open (for things that show elsewhere when it isn't, like the "Needs you" cards)?
     func showing(_ id: PanelID, rightVisible: Bool) -> Bool {
         guard let s = side(of: id), !isFolded(id) else { return false }
-        return s == .left || rightVisible
+        return s == .left || (s == .right && rightVisible) || s == .bottom
     }
 
     private func set(_ l: Layout) {
@@ -176,8 +216,67 @@ struct PanelColumn: View {
     }
 }
 
+// MARK: - The bottom area (v0.14, layout A)
+
+/// Full width under the three columns. Its panels sit side by side and split the width evenly; the "+" at the end
+/// adds a hidden panel. Its height is set from the thin line above it (ContentView).
+struct BottomPanelArea: View {
+    let height: Double
+    @ObservedObject private var layout = PanelLayout.shared
+    @State private var endTargeted = false
+
+    var body: some View {
+        let ids = layout.panels(.bottom)
+        let body = max(30, height - 16 - 30)   // padding and the panel title
+        HStack(alignment: .top, spacing: 6) {
+            ForEach(ids) { id in
+                PanelCard(id: id, side: .bottom, fill: body)
+                    .frame(maxWidth: layout.isFolded(id) ? 170 : .infinity, alignment: .top)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+            AddPanelMenu(side: .bottom, compact: true)
+                .overlay(alignment: .leading) {
+                    if endTargeted { Capsule().fill(Mono.text).frame(width: 2).offset(x: -4).padding(.vertical, 4) }
+                }
+                .dropDestination(for: String.self) { items, _ in
+                    guard let id = items.first.flatMap(PanelID.init(rawValue:)) else { return false }
+                    layout.move(id, to: .bottom)
+                    return true
+                } isTargeted: { endTargeted = $0 }
+        }
+        .padding(8)
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
+        .background(Mono.surface)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Bottom panels")
+    }
+}
+
+/// While the bottom area is empty (hidden): a thin strip along the window's bottom edge takes a dragged panel
+/// and brings the area back (a line shows where it will open).
+struct BottomDropStrip: View {
+    @ObservedObject private var layout = PanelLayout.shared
+    @State private var targeted = false
+    var body: some View {
+        Color.clear
+            .frame(height: 8)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .overlay(alignment: .top) { if targeted { Rectangle().fill(Mono.text).frame(height: 2) } }
+            .dropDestination(for: String.self) { items, _ in
+                guard let id = items.first.flatMap(PanelID.init(rawValue:)) else { return false }
+                layout.move(id, to: .bottom)
+                return true
+            } isTargeted: { targeted = $0 }
+            .accessibilityHidden(true)
+    }
+}
+
 struct AddPanelMenu: View {
     let side: PanelSide
+    /// The bottom area's narrow "+" at its end, instead of the full-width "+ Add panel".
+    var compact = false
     @ObservedObject private var layout = PanelLayout.shared
 
     var body: some View {
@@ -195,10 +294,17 @@ struct AddPanelMenu: View {
             Divider()
             Button("Reset layout") { layout.reset() }
         } label: {
-            Text("+ Add panel").font(.system(size: 11.5)).foregroundStyle(Mono.muted)
-                .frame(maxWidth: .infinity).frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 7).strokeBorder(Mono.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                .contentShape(Rectangle())
+            if compact {
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(Mono.muted)
+                    .frame(width: 26).frame(maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 7).strokeBorder(Mono.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                    .contentShape(Rectangle())
+            } else {
+                Text("+ Add panel").font(.system(size: 11.5)).foregroundStyle(Mono.muted)
+                    .frame(maxWidth: .infinity).frame(height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7).strokeBorder(Mono.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                    .contentShape(Rectangle())
+            }
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -213,6 +319,8 @@ struct AddPanelMenu: View {
 struct PanelCard: View {
     let id: PanelID
     let side: PanelSide
+    /// In the bottom area: the body's height (the area's height less the title); the body scrolls inside it.
+    var fill: Double? = nil
     @ObservedObject private var layout = PanelLayout.shared
     @EnvironmentObject var web: WebController
     @ObservedObject private var store = AssistantStore.shared
@@ -234,7 +342,8 @@ struct PanelCard: View {
         }
         .overlay(alignment: .bottom) {
             // v0.10.4: drag the bottom edge to make the panel taller or shorter; double-click for its natural height.
-            if !folded {
+            // (In the bottom area the area's own divider sets the height.)
+            if !folded && fill == nil {
                 PaneDivider(direction: .rows, sign: 1, current: { sizes.height(id) ?? natural },
                             update: { sizes.setHeight(id, $0) }, onEnd: sizes.save,
                             onDoubleClick: { sizes.setHeight(id, nil); sizes.save() }, line: false)
@@ -246,7 +355,11 @@ struct PanelCard: View {
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Mono.line))
         .overlay(alignment: .top) {
             // Where a dragged panel will land: above this one.
-            if targeted { Capsule().fill(Mono.text).frame(height: 2).offset(y: -4).padding(.horizontal, 4) }
+            if targeted && side != .bottom { Capsule().fill(Mono.text).frame(height: 2).offset(y: -4).padding(.horizontal, 4) }
+        }
+        .overlay(alignment: .leading) {
+            // In the bottom area a dragged panel lands to the left of this one.
+            if targeted && side == .bottom { Capsule().fill(Mono.text).frame(width: 2).offset(x: -4).padding(.vertical, 4) }
         }
         .onHover { hover = $0 }
         .dropDestination(for: String.self) { items, _ in
@@ -259,7 +372,15 @@ struct PanelCard: View {
     }
 
     @ViewBuilder private var panelBody: some View {
-        if id == .topics {
+        if id == .topics, let fill {
+            // v0.14: in the bottom area the map and its topic list sit side by side (the area is wide and short).
+            TopicMapPanel(height: max(60, fill - 10), sideBySide: true)
+                .padding(.horizontal, 10).padding(.bottom, 10)
+        } else if let fill {
+            ScrollView { PanelContent(id: id).padding(.horizontal, id == .sections ? 2 : 10).padding(.bottom, 10) }
+                .frame(height: max(30, fill))
+                .clipped()
+        } else if id == .topics {
             // v0.12: the map fills the panel's height (its own web view and list scroll inside).
             TopicMapPanel(height: sizes.height(id) ?? 380)
                 .padding(.horizontal, 10).padding(.bottom, 10)
@@ -289,7 +410,8 @@ struct PanelCard: View {
     private func header(folded: Bool) -> some View {
         let list = layout.panels(side)
         let i = list.firstIndex(of: id) ?? 0
-        let other: PanelSide = side == .left ? .right : .left
+        let others = PanelSide.allCases.filter { $0 != side }
+        let across = side == .bottom   // the bottom area runs left to right
         return HStack(spacing: 4) {
             Button { layout.toggleFold(id) } label: {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
@@ -303,9 +425,9 @@ struct PanelCard: View {
             Spacer(minLength: 4)
             if let c = count { Text(c).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted).lineLimit(1) }
             Menu {
-                Button("Move to the \(other.rawValue)") { layout.move(id, to: other) }
-                if i > 0 { Button("Move up") { layout.shift(id, by: -1) } }
-                if i < list.count - 1 { Button("Move down") { layout.shift(id, by: 1) } }
+                ForEach(others, id: \.self) { o in Button("Move to the \(o.rawValue)") { layout.move(id, to: o) } }
+                if i > 0 { Button(across ? "Move left" : "Move up") { layout.shift(id, by: -1) } }
+                if i < list.count - 1 { Button(across ? "Move right" : "Move down") { layout.shift(id, by: 1) } }
                 Button(folded ? "Unfold" : "Fold") { layout.toggleFold(id) }
                 Divider()
                 Button("Remove") { layout.remove(id) }

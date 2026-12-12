@@ -123,6 +123,8 @@ struct TopicMapPanel: View {
     @ObservedObject private var store = TopicMapStore.shared
     @AppStorage("junoTopicListHeight") private var listHeight: Double = 150
     let height: Double
+    /// v0.14: in the bottom area (wide and short) the topic list sits to the right of the map, not under it.
+    var sideBySide = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -140,25 +142,38 @@ struct TopicMapPanel: View {
                 Text(store.reason).font(.system(size: 10.5)).foregroundStyle(Mono.faint).lineLimit(1)
                     .padding(.bottom, 4)
             }
-            TopicMapWebView(source: store.maps[store.style],
-                            empty: store.isEmpty ? nil : TopicMapStore.emptyText[store.style]) { label in
-                store.goInto(label, web: web)
+            if sideBySide {
+                GeometryReader { g in
+                    HStack(spacing: 8) {
+                        map
+                        outline.frame(width: min(260, g.size.width * 0.42))
+                    }
+                }
+            } else {
+                map
+                PaneDivider(direction: .rows, sign: -1, current: { listHeight },
+                            update: { listHeight = min(max($0, 44), max(60, height - 120)) },
+                            onDoubleClick: { listHeight = 150 })
+                    .padding(.vertical, 3)
+                outline.frame(height: min(listHeight, max(44, height - 120)))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Mono.surface))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Topic map diagram")
-            PaneDivider(direction: .rows, sign: -1, current: { listHeight },
-                        update: { listHeight = min(max($0, 44), max(60, height - 120)) },
-                        onDoubleClick: { listHeight = 150 })
-                .padding(.vertical, 3)
-            outline.frame(height: min(listHeight, max(44, height - 120)))
         }
         .frame(height: height)
         .onAppear { TopicMapStore.setOnScreen(true); syncEngine() }
         .onDisappear { TopicMapStore.setOnScreen(false); web.sendToEngine(["type": "topics", "on": false]) }
         .onChange(of: web.live) { _, _ in syncEngine() }
+    }
+
+    private var map: some View {
+        TopicMapWebView(source: store.maps[store.style],
+                        empty: store.isEmpty ? nil : TopicMapStore.emptyText[store.style]) { label in
+            store.goInto(label, web: web)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Mono.surface))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Topic map diagram")
     }
 
     private func syncEngine() { web.sendToEngine(["type": "topics", "on": TopicMapStore.panelShowing]) }
@@ -299,6 +314,7 @@ struct TopicMapWebView: NSViewRepresentable {
         let v = WKWebView(frame: .zero, configuration: cfg)
         v.setValue(false, forKey: "drawsBackground")
         v.allowsMagnification = true   // pinch to zoom a big map
+        v.keepPaintingInBackgroundTest()
         v.navigationDelegate = context.coordinator
         context.coordinator.view = v
         if let page = Bundle.main.url(forResource: "topicmap", withExtension: "html", subdirectory: "ui/vendor") {

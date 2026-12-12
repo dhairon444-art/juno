@@ -14,8 +14,11 @@ final class PaneSizes: ObservableObject {
         case left, right, calendarDay, calendarDrawer, journalList, historyList
         /// v0.11: the height of Talk's voice-line area above the conversation history.
         case talkVisual
+        /// v0.14: the height of the bottom panel area (layout A, under all three columns).
+        case bottom
         var standard: Double {
             switch self {
+            case .bottom: return 170
             case .talkVisual: return 290
             case .left, .right: return 232
             case .calendarDay: return 300
@@ -27,6 +30,7 @@ final class PaneSizes: ObservableObject {
         var range: ClosedRange<Double> {
             switch self {
             case .talkVisual: return 190...560
+            case .bottom: return 90...420
             case .left: return 170...440
             // v0.12.1 (owner): "the right panel to work for a longer distance". It can now take most of the window;
             // the drag and columnWidths still keep the middle (voice line) at least middleMin wide.
@@ -40,6 +44,14 @@ final class PaneSizes: ObservableObject {
     }
     /// A panel's body height when the owner has set one (otherwise it takes its natural height).
     static let panelRange: ClosedRange<Double> = 40...900
+    /// v0.14: the columns above the bottom area keep at least this much height (the voice line and type box).
+    static let aboveBottomMin: Double = 300
+
+    /// The bottom area as drawn: its set height, giving way in a short window so the columns keep aboveBottomMin.
+    func bottomHeight(total: Double) -> Double {
+        max(Pane.bottom.range.lowerBound, min(width(.bottom), total - Self.aboveBottomMin))
+    }
+
     /// The middle (the voice line's area) never gets narrower than this.
     static let middleMin: Double = 400
 

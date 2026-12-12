@@ -134,6 +134,17 @@ struct JunoControlBar: View {
             }
             }
             HStack(spacing: 6) {
+                if fieldOnly {
+                    // v0.14: attach moved here from the Talk icon row.
+                    Button { web.pickDraftImage() } label: {
+                        Image(systemName: "paperclip").font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(web.draftImage == nil ? Mono.muted : Mono.text)
+                            .frame(width: 18, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(web.draftImage == nil ? "Attach an image" : "Image attached: \(web.draftImage!.lastPathComponent)")
+                    .accessibilityLabel("Attach an image")
+                }
                 if let image = web.draftImage {
                     Label(image.lastPathComponent, systemImage: "photo").font(.caption).lineLimit(1)
                         .foregroundStyle(Mono.muted)

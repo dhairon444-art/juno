@@ -327,8 +327,9 @@ struct TalkHome: View {
             .padding(.bottom, -30)   // the line keeps its full swing; the heading and icons sit close under it
             .animation(.easeInOut(duration: 0.35), value: model.current == nil)
             // v0.10 layout C: what Juno is doing, then the controls, right under the line.
-            ThinkingPop().frame(height: 22)
-            TalkIconRow().padding(.top, 4).padding(.bottom, docked ? 6 : 14)
+            ThinkingPop().frame(height: 20)
+            // v0.14: the icons sit a little higher, nearer the line (was 22 + 4 pt below it).
+            TalkIconRow().padding(.top, -4).padding(.bottom, docked ? 6 : 14)
             if !docked {
                 Text(web.live ? web.state.hint : "Press Space, or click the line.")
                     .font(.system(size: 12.5)).foregroundStyle(Mono.muted)
@@ -344,64 +345,77 @@ struct TalkHome: View {
     private var showMark: Bool { markStyle > 0 }
 }
 
-/// The Talk screen's controls, centred under the voice line (v0.10 layout C): mic, voice, start fresh, attach, pause,
-/// plus interrupt and end while they apply.
+/// The Talk screen's controls, centred under the voice line. v0.14 (owner, 12 Dec 2026): only three, icons only,
+/// black and white: New Talk (plus), mute (the mic) and talk / pause. The rest moved, each still one step away:
+/// Juno's voice, interrupt and end are in the toolbar's Talk menu (and the Conversation menu, with their keys);
+/// attach is in the type box.
 struct TalkIconRow: View {
     @EnvironmentObject var web: WebController
     var body: some View {
-        HStack(spacing: 8) {
-            MonoIconButton(symbol: web.micMuted ? "mic.slash.fill" : "mic.fill", on: web.micMuted,
-                           help: web.micMuted ? "Unmute mic (⇧⌘M)" : "Mute mic (⇧⌘M)") { web.toggleMicMute() }
-            MonoIconButton(symbol: web.voiceMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", on: web.voiceMuted,
-                           help: web.voiceMuted ? "Unmute voice (⇧⌘V)" : "Mute voice (⇧⌘V)") { web.toggleVoiceMute() }
-            NewTalkPill { web.newConversation() }
-                .disabled(!web.live && web.turns.isEmpty)
-            MonoIconButton(symbol: "paperclip", on: web.draftImage != nil,
-                           help: web.draftImage == nil ? "Attach an image" : "Image attached: \(web.draftImage!.lastPathComponent)") {
-                web.pickDraftImage()
-            }
-            if web.state == .speaking {
-                MonoIconButton(symbol: "hand.raised.fill", help: "Interrupt (⌘.)") { web.interrupt() }
-                    .transition(.opacity)
-            }
-            if web.live {
-                MonoIconButton(symbol: "xmark", help: "End the conversation (Esc)") { web.stop() }
-                    .transition(.opacity)
-            }
-            MonoIconButton(symbol: web.live && !web.paused ? "pause.fill" : "play.fill", on: !web.live || web.paused,
-                           help: !web.live ? "Talk (Space)" : (web.paused ? "Carry on (Space)" : "Pause (Space)")) { web.orbAction() }
+        HStack(spacing: 10) {
+            TalkRoundButton(symbol: "plus", help: "New Talk (⌘K): clears the screen; this talk stays in History") { web.newConversation() }
+                .disabled(!web.live && web.turns.isEmpty && web.pastTalks.isEmpty && web.trace.isEmpty)
+                .accessibilityLabel("New Talk")
+                .accessibilityHint("Clears the screen and starts a new talk; this one stays in History.")
+            TalkRoundButton(symbol: web.micMuted ? "mic.slash.fill" : "mic.fill", on: web.micMuted,
+                            help: web.micMuted ? "Unmute (⇧⌘M)" : "Mute (⇧⌘M)") { web.toggleMicMute() }
+            TalkRoundButton(symbol: web.live && !web.paused ? "pause.fill" : "play.fill", on: !web.live || web.paused,
+                            help: !web.live ? "Talk (Space)" : (web.paused ? "Carry on (Space)" : "Pause (Space)")) { web.orbAction() }
                 .disabled(!web.engineReady || web.state == .connecting)
         }
-        .animation(.snappy(duration: 0.25), value: web.state == .speaking)
-        .animation(.snappy(duration: 0.25), value: web.live)
     }
 }
 
-/// v0.10.2: the start-fresh control is a small pill with a plus and the words "New talk" (the owner's pick: the arrow
-/// alone was unclear). The only button in the row with words; monochrome, thin border, 12 pt; same action as ⌘K.
-struct NewTalkPill: View {
+/// One of the three centre controls: a round monochrome icon (filled black or white when on).
+struct TalkRoundButton: View {
+    let symbol: String
+    var on = false
+    let help: String
     let action: () -> Void
     @State private var hover = false
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: "plus").font(.system(size: 10.5, weight: .semibold))
-                Text("New talk").font(.system(size: 12))
-            }
-            .foregroundStyle(Mono.text)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(Capsule().fill(hover ? Mono.hover : Color.clear))
-            .overlay(Capsule().strokeBorder(Mono.line, lineWidth: 1))
-            .opacity(enabled ? 1 : 0.45)
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(on ? Mono.bg : Mono.text)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(on ? Mono.text : (hover ? Mono.hover : Mono.raised)))
+                .overlay(Circle().strokeBorder(on ? Color.clear : Mono.line))
+                .opacity(enabled ? 1 : 0.4)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help("New talk ⌘K")
-        .accessibilityLabel("New talk")
-        .accessibilityHint("Clears the screen and starts a new talk; this one stays in History.")
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// v0.14: the controls that left the centre row, in the Talk toolbar (icons in the menu, words only as labels).
+struct TalkMoreMenu: View {
+    @EnvironmentObject var web: WebController
+    var body: some View {
+        Menu {
+            Button { web.toggleVoiceMute() } label: {
+                Label(web.voiceMuted ? "Unmute \(AssistantName.current)'s voice (⇧⌘V)" : "Mute \(AssistantName.current)'s voice (⇧⌘V)",
+                      systemImage: web.voiceMuted ? "speaker.wave.2" : "speaker.slash")
+            }
+            Button { web.interrupt() } label: { Label("Interrupt (⌘.)", systemImage: "hand.raised") }
+                .disabled(web.state != .speaking)
+            Button { web.stop() } label: { Label("End the conversation (⌘T or Esc)", systemImage: "xmark") }
+                .disabled(!web.live)
+            Divider()
+            Button { web.pickDraftImage() } label: { Label("Attach an image…", systemImage: "paperclip") }
+            Divider()
+            Button { PanelLayout.shared.reset() } label: { Label("Reset layout", systemImage: "rectangle.3.group") }
+        } label: {
+            Image(systemName: web.voiceMuted ? "speaker.slash" : "ellipsis.circle")
+        }
+        .menuIndicator(.hidden)
+        .help(web.voiceMuted ? "Juno's voice is off. Voice, interrupt, end, attach" : "Voice, interrupt, end, attach")
+        .accessibilityLabel("Talk options")
     }
 }
 
@@ -869,21 +883,51 @@ final class RAMMonitor: ObservableObject {
     static let shared = RAMMonitor()
     @Published private(set) var reading = MemoryReading.now()
     @Published private(set) var pressure = false
+    /// v0.14 (owner, 12 Dec 2026): how hard memory is being used, for the meter's colour. From real pressure, not the
+    /// percent used: macOS's pressure level (kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical),
+    /// and swap growing while little memory is free.
+    enum Level: String { case normal, tight, heavy }
+    @Published private(set) var level: Level = .normal
     private var timer: Timer?
     private var source: DispatchSourceMemoryPressure?
+    /// Swap readings of the last minute (time, GB), to see it growing.
+    private var swapLog: [(Date, Double)] = []
 
     private init() {
         // host_statistics64 every 1.5 s: a few microseconds, no heavy API.
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.reading = MemoryReading.now() }
+            Task { @MainActor in self?.tick() }
         }
         let src = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         src.setEventHandler { [weak self] in
             let e = src.data
-            Task { @MainActor in self?.pressure = e.contains(.warning) || e.contains(.critical) }
+            Task { @MainActor in self?.pressure = e.contains(.warning) || e.contains(.critical); self?.tick() }
         }
         src.resume()
         source = src
+        tick()
+    }
+
+    private func tick() {
+        let r = MemoryReading.now()
+        reading = r
+        let now = Date()
+        swapLog.append((now, r.swapGB))
+        swapLog.removeAll { now.timeIntervalSince($0.0) > 60 }
+        let swapGrowth = r.swapGB - (swapLog.first?.1 ?? r.swapGB)
+        let free = max(0, r.totalGB - r.usedGB)
+        let littleFree = free < max(1.0, r.totalGB * 0.08)
+        let swapping = swapGrowth > 0.25 && littleFree
+        var lvl = 1
+        var size = MemoryLayout<Int32>.size
+        var v: Int32 = 1
+        if sysctlbyname("kern.memorystatus_vm_pressure_level", &v, &size, nil, 0) == 0 { lvl = Int(v) }
+        var next: Level = .normal
+        if lvl >= 4 || (lvl >= 2 && swapping) { next = .heavy }
+        else if lvl >= 2 || swapping || pressure { next = .tight }
+        // Screenshots and UI checks: -JunoRAMLevelTest normal|tight|heavy.
+        if let t = UserDefaults.standard.string(forKey: "JunoRAMLevelTest"), let forced = Level(rawValue: t) { next = forced }
+        if next != level { level = next }
     }
 
     /// Physical footprint of a process (what Activity Monitor calls Memory), in GB.
@@ -903,6 +947,16 @@ struct RAMMeter: View {
     /// The panel already says "Memory" in its title.
     var label = true
 
+    /// v0.14: the bar turns amber when memory is tight and red when it is used heavily, then back to normal.
+    private var barColor: Color {
+        switch ram.level {
+        case .heavy: return Color(nsColor: .systemRed)
+        case .tight: return Color(nsColor: .systemOrange)
+        case .normal: return Mono.text.opacity(ram.pressure ? 1 : 0.75)
+        }
+    }
+    private var strained: Bool { ram.pressure || ram.level != .normal }
+
     var body: some View {
         let r = ram.reading
         let f = min(1, r.usedGB / max(r.totalGB, 1))
@@ -910,25 +964,28 @@ struct RAMMeter: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(label ? "Memory" : String(format: "%.1f / %.0f GB", r.usedGB, r.totalGB))
-                        .font(.system(size: 10.5, weight: ram.pressure ? .bold : .regular).monospacedDigit())
+                        .font(.system(size: 10.5, weight: strained ? .bold : .regular).monospacedDigit())
                     Spacer()
-                    if ram.pressure { Text("running low").font(.system(size: 10, weight: .bold)) }
+                    if ram.level == .heavy { Text("heavy use").font(.system(size: 10, weight: .bold)).foregroundStyle(barColor) }
+                    else if strained { Text("running low").font(.system(size: 10, weight: .bold)) }
                 }
-                .foregroundStyle(ram.pressure ? Mono.text : Mono.muted)
+                .foregroundStyle(strained ? Mono.text : Mono.muted)
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Mono.line).frame(height: ram.pressure ? 3 : 2)
-                        Capsule().fill(Mono.text.opacity(ram.pressure ? 1 : 0.75)).frame(width: g.size.width * f, height: ram.pressure ? 3 : 2)
+                        Capsule().fill(Mono.line).frame(height: strained ? 3 : 2)
+                        Capsule().fill(barColor).frame(width: g.size.width * f, height: strained ? 3 : 2)
                     }
                 }
                 .frame(height: 3)
                 .animation(.easeOut(duration: 0.6), value: f)
+                .animation(.easeOut(duration: 0.4), value: ram.level)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(String(format: "%.1f / %.0f GB in use", r.usedGB, r.totalGB) + (ram.pressure ? ". macOS reports memory pressure: closing apps or a smaller brain helps." : ". Click for the breakdown."))
-        .accessibilityLabel(String(format: "Memory %.1f of %.0f gigabytes used", r.usedGB, r.totalGB))
+        .help(String(format: "%.1f / %.0f GB in use", r.usedGB, r.totalGB) + (strained ? ". macOS reports memory pressure: closing apps or a smaller brain helps." : ". Click for the breakdown."))
+        .accessibilityLabel(String(format: "Memory %.1f of %.0f gigabytes used", r.usedGB, r.totalGB)
+                            + (ram.level == .heavy ? ", heavy use" : (ram.level == .tight ? ", running low" : "")))
         .popover(isPresented: $open, arrowEdge: .trailing) { breakdown.padding(14).frame(width: 290) }
     }
 

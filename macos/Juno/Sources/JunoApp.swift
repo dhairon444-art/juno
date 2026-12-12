@@ -121,9 +121,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.setFrameAutosaveName("JunoMain")
         if !window.setFrameUsingName("JunoMain") { window.center() }
         window.isReleasedWhenClosed = false
-        window.makeKeyAndOrderFront(nil)
-        AppearanceMode.apply()  // window colour for AMOLED, now that the window exists
-        NSApp.activate(ignoringOtherApps: true)
+        if UserDefaults.standard.bool(forKey: "JunoBackgroundTest") {
+            // Test copies screenshotted in the background: behind every other window, never active or key.
+            window.orderBack(nil)
+            AppearanceMode.apply()
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            AppearanceMode.apply()  // window colour for AMOLED, now that the window exists
+            NSApp.activate(ignoringOtherApps: true)
+        }
 
         installEngineHost()
         NotificationCenter.default.addObserver(self, selector: #selector(conversationWindowClosed(_:)),

@@ -37,10 +37,16 @@ struct ContentView: View {
 
     /// The right column: on Talk when it's shown (toolbar button), and on every page while it holds the sections.
     private var rightVisible: Bool { (ui.tab == .talk && prefs.showThinking) || layout.side(of: .sections) == .right }
+    /// v0.14 bottom area: on Talk while it holds a panel (and on every page while it holds the sections).
+    private var bottomVisible: Bool {
+        !layout.panels(.bottom).isEmpty && (ui.tab == .talk || layout.side(of: .sections) == .bottom)
+    }
 
     var body: some View {
         GeometryReader { g in
         let cols = sizes.columnWidths(total: Double(g.size.width), rightShown: rightVisible)
+        let bottomH = sizes.bottomHeight(total: Double(g.size.height))
+        VStack(spacing: 0) {
         HStack(spacing: 0) {
             // v0.9: panels on both sides; only the voice line in the middle stays put.
             // v0.10.4: both columns resize from the thin line on their inner edge; the middle takes the rest.
@@ -72,8 +78,25 @@ struct ContentView: View {
                 .transition(.move(edge: .trailing))
             }
         }
+        .frame(maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            // Hidden when empty: drag a panel to the window's bottom edge to bring the area back.
+            if !bottomVisible && ui.tab == .talk { BottomDropStrip() }
+        }
+        if bottomVisible {
+            // v0.14 (owner's pick A): full width under all three columns; the line on top sets its height.
+            Group {
+                PaneDivider(direction: .rows, sign: -1, current: { bottomH }, update: { v in
+                    sizes.setWidth(.bottom, min(v, Double(g.size.height) - PaneSizes.aboveBottomMin))
+                }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.bottom) })
+                BottomPanelArea(height: bottomH)
+            }
+            .transition(.move(edge: .bottom))
+        }
+        }
         }
         .animation(.snappy(duration: 0.25), value: rightVisible)
+        .animation(.snappy(duration: 0.25), value: bottomVisible)
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 640, minHeight: 560)
         .background(Mono.bg)
@@ -83,6 +106,7 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 10) {
                     if ui.tab == .talk {
+                        TalkMoreMenu()
                         Toggle(isOn: $prefs.showThinking) { Image(systemName: "sidebar.right") }
                             .toggleStyle(.button)
                             .help(prefs.showThinking ? "Fold away the panels on the right (⌥⌘T)" : "Show the panels on the right (⌥⌘T)")
