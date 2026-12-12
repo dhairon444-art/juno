@@ -95,6 +95,10 @@ struct TraceItem: Identifiable, Equatable {
     let kind: String   // heard, reasoning, call, result, research, sources, memory
     var text: String
     let time = Date()
+    /// v0.17.1: the tool behind a "call" row ("web_search"); the text itself is plain words.
+    var tool: String? = nil
+    /// v0.17.1: which generation a "reasoning" row belongs to (the engine resends it whole, cleaned).
+    var thoughtID: Int64? = nil
 }
 
 struct ResearchProgress: Equatable {
@@ -711,12 +715,21 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             else { research?.step = step; research?.text = text }
         case "thought":
             let t = e["text"] as? String ?? ""
-            if let last = trace.last, last.kind == "reasoning" { trace[trace.count - 1].text += t }
+            let id = (e["id"] as? NSNumber)?.int64Value
+            if e["replace"] as? Bool == true {
+                // v0.17.1: the engine sends the reasoning so far, cleaned of tags and drafted tool calls.
+                if let last = trace.last, last.kind == "reasoning", last.thoughtID == id { trace[trace.count - 1].text = t }
+                else if !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { appendTrace("reasoning", t, thoughtID: id) }
+            } else if let last = trace.last, last.kind == "reasoning" { trace[trace.count - 1].text += t }
             else if !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { appendTrace("reasoning", t) }
         case "trace":
-            appendTrace(e["kind"] as? String ?? "", e["text"] as? String ?? "")
             if (e["kind"] as? String) == "route", let t = e["text"] as? String, t.hasPrefix("Thinker") || t.contains("thinker wakes") {
                 thinkerWork(t)
+            }
+            // v0.17.1 (owner, 12 Dec): the thinking shows thoughts, not commands. Engine notes (route, detector,
+            // guards, settings) stay in the session note's Engine log and never reach the pop-up or Thinking log.
+            if e["engine"] as? Bool != true {
+                appendTrace(e["kind"] as? String ?? "", e["text"] as? String ?? "", tool: e["tool"] as? String)
             }
         case "heading":
             if let t = e["text"] as? String, !t.isEmpty { heading = t }
@@ -743,8 +756,8 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
         }
     }
 
-    private func appendTrace(_ kind: String, _ text: String) {
-        trace.append(TraceItem(kind: kind, text: text))
+    private func appendTrace(_ kind: String, _ text: String, tool: String? = nil, thoughtID: Int64? = nil) {
+        trace.append(TraceItem(kind: kind, text: text, tool: tool, thoughtID: thoughtID))
         if trace.count > 200 { trace.removeFirst(trace.count - 200) }
     }
 
@@ -990,17 +1003,23 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             }
             // v0.14: a few trace lines for the Thinking log in the bottom area.
             trace = [TraceItem(kind: "heard", text: turns.first?.text ?? ""),
-                     TraceItem(kind: "route", text: "Talker: travel planning (48 ms)"),
                      TraceItem(kind: "memory", text: "Recalled: 2026-11-30: wants to see temples in spring"),
-                     TraceItem(kind: "heard", text: turns.count > 2 ? turns[2].text : ""),
-                     TraceItem(kind: "route", text: "Talker: a plan, no tools needed (52 ms)")]
+                     TraceItem(kind: "heard", text: turns.count > 2 ? turns[2].text : "")]
         case "hearing": state = .hearing; turns = [you1, aria1, Turn(speaker: .you, text: "Okay, and what about the pyramids")]; micLevel = 0.18
         case "thinking":
             state = .thinking; turns = [you1]
             heading = UserDefaults.standard.string(forKey: "JunoDemoHeading") ?? "Searching the web: Great Wall from orbit"
-            trace = [TraceItem(kind: "heard", text: you1.text),
-                     TraceItem(kind: "route", text: "Thinker: reasoning, the talker judged it needs reasoning (61 ms, by the talker)"),
-                     TraceItem(kind: "call", text: "web_search({\"query\": \"Great Wall visible from orbit\"})")]
+            trace = []
+            // v0.17.1: events as the engine sends them, through the real handler (engine notes are dropped,
+            // reasoning arrives cleaned, a tool step is one plain line). -JunoDemoEvents <file.json> replaces them.
+            var evs: [[String: Any]] = [
+                ["t": "trace", "kind": "heard", "text": you1.text],
+                ["t": "trace", "kind": "route", "engine": true, "text": "Thinker: reasoning, the talker judged it needs reasoning (61 ms, by the talker)"],
+                ["t": "thought", "replace": true, "id": 1, "text": "It's a popular claim that the wall can be seen from space. I think it's a myth, but I should check what astronauts actually reported rather than rely on memory."],
+                ["t": "trace", "kind": "call", "tool": "web_search", "text": "Searching the web for Great Wall visible from orbit"]]
+            if let p = UserDefaults.standard.string(forKey: "JunoDemoEvents"), let d = FileManager.default.contents(atPath: p),
+               let a = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] { evs = a }
+            evs.forEach(handleEvent)
         case "day":
             state = .listening
             habits = [HabitInfo(["id": "run", "name": "Run", "per_week": 3, "today": true, "streak": 2, "week": [true, false, true, false, false, false, false]]),
@@ -1014,7 +1033,7 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
                      Turn(speaker: .juno, text: "Let me research that. It takes about fifteen seconds.")]
             research = ResearchProgress(step: "read", text: "Reading 6 pages: britannica.com, nasa.gov, wikipedia.org, scientificamerican.com…")
             trace = [TraceItem(kind: "heard", text: "Research whether the Great Wall is visible from space."),
-                     TraceItem(kind: "call", text: "research({\"question\": \"Is the Great Wall of China visible from space?\"})"),
+                     TraceItem(kind: "call", text: "Researching Is the Great Wall of China visible from space?", tool: "research"),
                      TraceItem(kind: "research", text: "Searching: Is the Great Wall of China visible from space; Great Wall visible from orbit astronaut; Great Wall space myth fact check"),
                      TraceItem(kind: "research", text: "Reading 6 pages: britannica.com, nasa.gov, wikipedia.org, scientificamerican.com, skyatnightmagazine.com, sciencefocus.com")]
         case "rich":
@@ -1052,8 +1071,8 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             turns = [you1, aria1]
             trace = [TraceItem(kind: "heard", text: "Is the Great Wall of China visible from space?"),
                      TraceItem(kind: "reasoning", text: "The user is asking about a well-known claim. I recall it's a myth, but I should check sources rather than rely on memory, and say how sure I am."),
-                     TraceItem(kind: "call", text: "web_search({\"query\": \"Great Wall of China visible from space\"})"),
-                     TraceItem(kind: "result", text: "web_search: 6 sources in 820 ms"),
+                     TraceItem(kind: "call", text: "Searching the web for Great Wall of China visible from space", tool: "web_search"),
+                     TraceItem(kind: "result", text: "6 sources in 820 ms"),
                      TraceItem(kind: "sources", text: "britannica.com, nasa.gov, en.wikipedia.org, scientificamerican.com"),
                      TraceItem(kind: "memory", text: "Recalled: 2026-11-20: talked about space photography and the ISS")]
         case "working":
@@ -1062,13 +1081,13 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
             turns = [you1, aria1, Turn(speaker: .you, text: "Find Power BI analyst jobs in Sydney."),
                      Turn(speaker: .juno, text: "On it. I'll search the job sites and compare what fits you.")]
             trace = [TraceItem(kind: "heard", text: "Is the Great Wall of China visible from space?"),
-                     TraceItem(kind: "call", text: "web_search({\"query\": \"Great Wall of China visible from space\"})"),
-                     TraceItem(kind: "result", text: "web_search: 6 sources in 820 ms"),
+                     TraceItem(kind: "call", text: "Searching the web for Great Wall of China visible from space", tool: "web_search"),
+                     TraceItem(kind: "result", text: "6 sources in 820 ms"),
                      TraceItem(kind: "heard", text: "Find Power BI analyst jobs in Sydney"),
-                     TraceItem(kind: "call", text: "web_search({\"query\": \"Power BI analyst jobs Sydney\"})"),
-                     TraceItem(kind: "result", text: "web_search: 12 results in 1.1 s"),
-                     TraceItem(kind: "call", text: "read_page({\"url\": \"https://www.seek.com.au\"})"),
-                     TraceItem(kind: "call", text: "save_as({\"format\": \"xlsx\"})")]
+                     TraceItem(kind: "call", text: "Searching the web for Power BI analyst jobs Sydney", tool: "web_search"),
+                     TraceItem(kind: "result", text: "12 results in 1.1 s"),
+                     TraceItem(kind: "call", text: "Reading seek.com.au", tool: "read_page"),
+                     TraceItem(kind: "call", text: "Saving the file", tool: "save_as")]
         case "tasks", "tasks-answered":
             // v0.11: the task list and the transcript rows (layout B), with an open question.
             state = .listening

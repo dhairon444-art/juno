@@ -130,7 +130,7 @@ struct WorkModel {
         for item in t.items {
             switch item.kind {
             case "call":
-                let name = item.text.split(whereSeparator: { $0 == "(" || $0 == " " || $0 == ":" }).first.map(String.init) ?? item.text
+                let name = item.tool ?? item.text.split(whereSeparator: { $0 == "(" || $0 == " " || $0 == ":" }).first.map(String.init) ?? item.text
                 steps.append(WorkStep(id: steps.count, label: Self.label(name), detail: item.text))
             case "research" where !(steps.last?.label == "Researched"):
                 steps.append(WorkStep(id: steps.count, label: "Researched", detail: item.text))

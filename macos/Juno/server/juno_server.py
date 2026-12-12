@@ -66,6 +66,7 @@ NOT_FILING = re.compile(r"^\W*(please |juno,? |can you |could you )*(open|close|
                         r"speak|talk|new topic|start over)\b", re.I)
 from orchestrator import (classify as orch_classify, TalkerClassifier, override_only, heading_for_call, heading_for_result,
                           thought_headings, web_ack, web_query, wants_comparison, wants_figures)
+from thinking_log import clean_thought, is_engine, plain_call, plain_result
 from juno_tools import (net_denial, NET_NUDGE, parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
                         describe, parse_tool_calls, announces_action, claims_action, NUDGE, HONEST,
                         looks_like_tool_text, asks_choice_in_speech, CHOICE_NUDGE, is_writing_request, strip_internal,
@@ -1450,10 +1451,12 @@ def main() -> None:
                 out_[k_] = v_ if isinstance(v_, (int, float, bool)) else str(v_)[:160]
             return out_
 
-        def trace(kind: str, text_: str) -> None:
+        def trace(kind: str, text_: str, **extra) -> None:
             """Activity trace: a few words on screen while Juno works; the whole trace is kept in the session
-            note (a folded Thinking section, linked from the day's journal), not on screen."""
-            event(t="trace", kind=kind, text=str(text_)[:600])
+            note (a folded Thinking section, linked from the day's journal), not on screen. v0.17.1: engine notes
+            (route, detector, guards, settings) are flagged so the app keeps them out of the thinking pop-up;
+            the note files them under a separate Engine log, not under Thinking."""
+            event(t="trace", kind=kind, text=str(text_)[:600], **({"engine": True} if is_engine(kind) else {}), **extra)
             recorder.thinking.append((time.strftime("%H:%M:%S"), kind, str(text_)[:1500]))
 
         def heading(text_: str) -> None:
@@ -1850,7 +1853,7 @@ def main() -> None:
             recorder.tool_log.append({"time": t, "tool": name, "args": clean, "confirm": confirm,
                                       "result": ("ok: " if result.get("ok") else "failed: ") + str(summary)})
             emit("TOOLCALL", f"{name} {json.dumps(clean)} -> {str(summary)[:200]}")
-            trace("result", f"{name}: {str(summary)[:300]}")
+            trace("result", plain_result(name, summary, bool(result.get("ok"))), tool=name)
             event(t="tool", phase="end", name=name, ok=bool(result.get("ok")), summary=str(summary)[:160], args=short_args(clean))
             if name in WEB_TOOLS and result.get("ok") and web.last_sources:
                 trace("sources", ", ".join(urlparse(s_["url"]).hostname or s_["url"] for s_ in web.last_sources[:10]))
@@ -2545,6 +2548,7 @@ def main() -> None:
                 think_line = [""]
                 drafting = [False]
                 think_buf: list[str] = []
+                think_id = time.monotonic_ns()   # v0.17.1: one reasoning row per generation in the app
                 think_flush = [time.monotonic()]
                 while segments:
                     seg = segments.pop(0)
@@ -2593,9 +2597,12 @@ def main() -> None:
                                 for h_ in thought_headings(line_):
                                     heading(h_)
                             if closer or time.monotonic() - think_flush[0] > 0.15:
-                                event(t="thought", text="".join(think_buf))
                                 think_text.append("".join(think_buf))
                                 think_buf.clear()
+                                # v0.17.1: the whole reasoning so far, cleaned of tags and drafted calls (a tag
+                                # can span chunks, so the cleaning runs on all of it); the app replaces its row.
+                                if (clean_ := clean_thought("".join(think_text))):
+                                    event(t="thought", text=clean_, replace=True, id=think_id)
                                 think_flush[0] = time.monotonic()
                             if closer:
                                 in_think = False
@@ -2729,10 +2736,11 @@ def main() -> None:
                     if offset is None:
                         B["cache"] = make_prompt_cache(B["lm"]) + (make_prompt_cache(B["draft"]) if B["draft"] is not None else [])
                 if think_buf:
-                    event(t="thought", text="".join(think_buf))
                     think_text.append("".join(think_buf))
-                if think_text:
-                    recorder.thinking.append((time.strftime("%H:%M:%S"), "reasoning", "".join(think_text).strip()[:4000]))
+                    if (clean_ := clean_thought("".join(think_text))):
+                        event(t="thought", text=clean_, replace=True, id=think_id)
+                if think_text and (clean_ := clean_thought("".join(think_text))):
+                    recorder.thinking.append((time.strftime("%H:%M:%S"), "reasoning", clean_[:4000]))
                 think_text.clear()
                 if env("DEBUG_GEN") == "1":
                     emit("GEN", repr(full[:400]))
@@ -3197,7 +3205,7 @@ def main() -> None:
                         emit("TOOLCALL", f"top-N request: {call['name']} became web_search_and_open {re_['arguments']}")
                         call = re_
                     name, targs = call["name"], dict(call["arguments"])
-                    trace("call", f"{name}({json.dumps(call['arguments'], ensure_ascii=False)})")
+                    trace("call", plain_call(name, call["arguments"]), tool=name)   # v0.17.1: plain words, not the call
                     messages.append({"role": "assistant", "content": reply_text,
                                      "tool_calls": [{"type": "function",
                                                      "function": {"name": name, "arguments": targs}}]})

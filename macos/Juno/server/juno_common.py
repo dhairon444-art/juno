@@ -434,11 +434,24 @@ class SessionRecorder:
                     body.append(f"    - \"{q}\"")
             body.append("")
         if self.thinking:
-            body += ["> [!abstract]- Thinking", "> What Juno heard, reasoned, called and read in this session.", ">"]
-            for t_, kind, text in self.thinking:
-                body.append(f"> **{t_} {kind}:** " + text.replace("\n", " ").strip())
-                body.append(">")
-            body.append("")
+            # v0.17.1 (owner, 12 Dec 2026): Thinking holds Juno's thoughts in plain words, not commands. Tool steps
+            # read "Searching the web for X"; router, detector and guard notes go to a separate folded Engine log
+            # (plain list lines, so History's Thinking view does not count them as steps).
+            from thinking_log import is_engine, plain_entry
+            thoughts = [(t_, k_, plain_entry(k_, x_)) for t_, k_, x_ in self.thinking if not is_engine(k_)]
+            thoughts = [(t_, k_, x_) for t_, k_, x_ in thoughts if x_]
+            engine = [(t_, k_, x_) for t_, k_, x_ in self.thinking if is_engine(k_)]
+            if thoughts:
+                body += ["> [!abstract]- Thinking", "> What Juno heard, thought, did and found in this session.", ">"]
+                for t_, kind, text in thoughts:
+                    label = {"call": "doing", "result": "found", "reasoning": "thinking"}.get(kind, kind)
+                    body.append(f"> **{t_} {label}:** " + text.replace("\n", " ").strip())
+                    body.append(">")
+                body.append("")
+            if engine:
+                body += ["> [!info]- Engine log", "> How the turn was routed and checked (for debugging).", ">"]
+                body += [f"> - {t_} {kind}: " + str(text).replace("\n", " ").strip() for t_, kind, text in engine]
+                body.append("")
         if self.watched:
             body += ["## Screen", ""] + [f"- watched: {a}" + (f" - {w}" if w else "") for a, w in self.watched] + [""]
         if self.web_log:
