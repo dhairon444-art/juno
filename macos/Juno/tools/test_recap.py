@@ -174,6 +174,10 @@ def main() -> None:
     assert "09:59" not in recap and "invented" not in recap
     assert "- [[#^t1420|14:20]] Decided" in recap
     assert linked == ["00:02", "02:40", "05:12", "14:20"], linked
+    shuffled = MODEL_OUT.replace("### Rainy days (11:10)", "### Zzz (00:01)\n- early\n\n### Rainy days (11:10)")
+    r2, _ = finalize_recap(shuffled, times)
+    heads = [l for l in r2.splitlines() if l.startswith("### ")]
+    assert heads[0] == "### Zzz (00:02)" and heads[-1] == "### Key moments", heads
     assert finalize_recap("SKIP", times) == ("", [])
     assert finalize_recap("<think>x</think>\nSKIP.", times) == ("", [])
 

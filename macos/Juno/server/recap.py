@@ -24,7 +24,7 @@ Write Markdown only, in exactly this structure, with nothing before or after it:
 | --- | --- |
 | Decided | what the user decided, or "nothing yet" |
 | Still open | questions or tasks left open, separated by " · ", or "nothing" |
-| Key numbers | the most useful numbers that were said, separated by " · ", or "none" |
+| Key numbers | at most 4 of the most useful numbers that were said, separated by " · ", or "none" |
 
 ### <topic> (mm:ss)
 - 1 to 4 short bullets with the points, numbers, reasons and open questions said about this topic
@@ -182,7 +182,21 @@ def finalize_recap(out: str, times: list[str]) -> tuple[str, list[str]]:
         lines_out.append(ln.rstrip())
     out = re.sub(r"\n{3,}", "\n\n", "\n".join(lines_out)).strip()
     out = out.replace("%%", "%")
-    return out, linked
+    return _topics_in_time_order(out), linked
+
+
+def _topics_in_time_order(md: str) -> str:
+    """Topic sections in the order they came up (by the time on each heading); Key moments stays last."""
+    parts = re.split(r"(?m)^(?=### )", md)
+    head, secs = parts[0], parts[1:]
+    topics = [x for x in secs if not re.match(r"### key moments", x, re.I)]
+    rest = [x for x in secs if re.match(r"### key moments", x, re.I)]
+
+    def when(sec: str) -> int:
+        m = re.match(r"### .*\((\d+:\d\d)\)\s*$", sec.splitlines()[0])
+        return _secs(m.group(1)) if m else 10 ** 6
+    topics.sort(key=when)   # stable: sections without a time keep their place at the end
+    return "".join([head] + [x.rstrip("\n") + "\n\n" for x in topics + rest]).strip()
 
 
 def add_block_ids(text: str, times: list[str]) -> str:
