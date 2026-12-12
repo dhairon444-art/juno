@@ -58,7 +58,7 @@ struct SubjectTabs: View {
             .foregroundStyle(on ? Mono.bg : Mono.text)
             .padding(.horizontal, 10).frame(height: 24)
             .background(Capsule().fill(on ? Mono.text : .clear))
-            .overlay(Capsule().strokeBorder(on ? .clear : Mono.line))
+            .overlay(Capsule().strokeBorder(on ? .clear : Mono.faint.opacity(0.45)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -101,20 +101,20 @@ struct HistoryMonthCalendar: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.vertical, 7)
                     }
                 }
-                Rectangle().fill(Mono.line).frame(height: 1)
+                Rectangle().fill(Mono.faint.opacity(0.45)).frame(height: 1)
                 ForEach(0..<weeks, id: \.self) { w in
                     HStack(spacing: 0) {
                         ForEach(0..<7, id: \.self) { i in
                             let d = days[w * 7 + i]
                             cell(d, byDay[cal.startOfDay(for: d)] ?? [])
-                            if i < 6 { Rectangle().fill(Mono.line).frame(width: 1) }
+                            if i < 6 { Rectangle().fill(Mono.faint.opacity(0.45)).frame(width: 1) }
                         }
                     }
                     .frame(maxHeight: .infinity)
-                    if w < weeks - 1 { Rectangle().fill(Mono.line).frame(height: 1) }
+                    if w < weeks - 1 { Rectangle().fill(Mono.faint.opacity(0.45)).frame(height: 1) }
                 }
             }
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Mono.line))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Mono.faint.opacity(0.45)))
             .frame(maxHeight: .infinity)
         }
     }
