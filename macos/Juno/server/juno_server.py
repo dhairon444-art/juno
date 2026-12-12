@@ -67,7 +67,7 @@ from orchestrator import (classify as orch_classify, TalkerClassifier, override_
                           thought_headings, web_ack, web_query, wants_comparison, wants_figures)
 from juno_tools import (net_denial, NET_NUDGE, parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
                         describe, parse_tool_calls, announces_action, claims_action, NUDGE, HONEST,
-                        looks_like_tool_text, asks_choice_in_speech, CHOICE_NUDGE,
+                        looks_like_tool_text, asks_choice_in_speech, CHOICE_NUDGE, is_writing_request, strip_internal,
                         ACTION_TOOLS)
 
 # Juno has one assistant (no personalities). Its name is one setting (--name / the app's Assistant name),
@@ -2093,6 +2093,9 @@ def main() -> None:
             def send_text(seg: str) -> None:
                 """Chat: raw Markdown to the screen (no speech clean-up)."""
                 nonlocal first_audio
+                seg = strip_internal(seg)   # v0.15.0: an echoed turn hint is never shown
+                if not seg.strip() and seg != "\n" and "\n" not in seg:
+                    return
                 if first_audio is None:
                     first_audio = time.monotonic()
                     marks.setdefault("chunk1", first_audio)
@@ -2102,7 +2105,7 @@ def main() -> None:
 
             def speak(chunk: str) -> bool:
                 nonlocal first_audio
-                chunk = clean_for_speech(chunk)
+                chunk = clean_for_speech(strip_internal(chunk))   # v0.15.0: an echoed turn hint is never spoken
                 if not spoken:
                     # Anti-sycophancy guard: never open a reply with flattery or reflexive agreement.
                     chunk = SYCOPHANTIC_OPENER.sub("", chunk).strip()
@@ -2363,7 +2366,8 @@ def main() -> None:
                     if bad_:
                         line_ += " Not filed: " + "; ".join(f"{it_['text']} ({str(r_.get('error', 'failed'))[:80]})" for it_, r_ in bad_[:3]) + "."
                     return finish(line_)
-                if asst.looks_like_question(text_) or NOT_FILING.search(text_) or not CAPTURE.search(text_):
+                if (asst.looks_like_question(text_) or NOT_FILING.search(text_) or is_writing_request(text_)
+                        or not CAPTURE.search(text_)):
                     return False   # a question, a command, or nothing to capture: the normal reply handles it
                 if not spoken and not args.chat:
                     # v0.10.3: working out what to file takes the talker ~3-4 s: say so at once instead of silence.
@@ -2724,7 +2728,7 @@ def main() -> None:
                 answer = re.sub(r"<think>.*?</think>|<\|channel>.*?<channel\|>", "", full, flags=re.S)
                 calls = parse_tool_calls(answer) or (parse_tool_calls(full) if tool_start_ in full else [])
                 text = answer
-                text = re.sub(r"<\|?[a-z_\"]+\|?>", "", text.split(tool_start_, 1)[0]).strip()
+                text = strip_internal(re.sub(r"<\|?[a-z_\"]+\|?>", "", text.split(tool_start_, 1)[0])).strip()
                 return text, calls
 
             def tool_message(payload: dict) -> dict:

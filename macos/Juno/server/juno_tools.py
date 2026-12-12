@@ -967,3 +967,37 @@ def parse_speed(text: str, current: float) -> float | None:
     if re.search(r"\b(speak|talk|go|read)\b.{0,12}\b(slower|more slowly)\b|^(please |juno,? )?slow (it )?down\b", t):
         return max(0.5, round(current - 0.25, 2))
     return None
+
+
+# ---------------- v0.15.0: writing requests are not filing; internal notes are never said or shown ----------------
+# "Help me write an email to the recruiter" names an email, but it asks for writing, not a reminder.
+_WRITING = re.compile(r"^\W*(?:(?:please|juno|ok(?:ay)?|hey|so)\W+)*(?:(?:can|could|would|will) you\s+|i(?: want| need|'d like| would like) "
+                      r"(?:you )?to\s+|let'?s\s+|help me\s+)*(?:help me\s+)?(?:write|draft|compose|rewrite|re-?word|proofread|polish|"
+                      r"edit|reply to|respond to|word)\b", re.I)
+
+
+def is_writing_request(text: str) -> bool:
+    """A request to write, draft or reword something (goes to the normal reply, never to filing)."""
+    return bool(_WRITING.search(text or ""))
+
+
+# The turn hints (fact-check needed / not needed, offline) are for the model. Small models sometimes echo them.
+_INTERNAL_NOTE = re.compile(
+    # A whole bracketed hint, as the turn note writes it.
+    r"[(\[][ \t]*(?:no[ \t]+)?(?:fact-check(?:[ \t]+is)?(?:[ \t]+not)?[ \t]+needed[ \t]+here|web[ \t]+search[ \t]+needed[ \t]+for[ \t]+this[ \t]+turn|"
+    r"offline[ \t]+right[ \t]+now:[ \t]+web[ \t]+tools)[^)\]\n]*[)\]][ \t]*[.!?]*[ \t]*"
+    # A short echo: "No fact-check needed here.", "Fact-check not needed - ...".
+    r"|[(\[]?[ \t]*(?:(?:no|not|a|an)[ \t]+)?(?:smart[ \t]+)?(?:fact[- ]?check(?:ing)?|web[ \t]+search(?:es)?|"
+    r"online[ \t]+(?:check|lookup|search)s?)(?:[ \t]+(?:is|was|isn't|wasn't|not|really))*[ \t]+(?:needed|required|necessary|skipped)"
+    r"(?:[ \t]+(?:here|for[ \t]+this(?:[ \t]+(?:turn|one|question))?|this[ \t]+time|right[ \t]+now|now))?"
+    r"(?:[ \t]*\([^)\n]*\))?[ \t]*[.!?:;,—–-]*[ \t]*[)\]]?[ \t]*[.!?:;,—–-]*[ \t]*"
+    # The trace wording.
+    r"|\bfact-check:[ \t]*(?:checking|skipped)\b[^.!?\n]*[.!?]?[ \t]*", re.I)
+
+
+def strip_internal(text: str) -> str:
+    """Remove echoed internal notes ("No fact-check needed here.") from a reply; keeps line breaks."""
+    if not text or not _INTERNAL_NOTE.search(text):
+        return text
+    out = _INTERNAL_NOTE.sub("", text)
+    return re.sub(r"^[ \t]*[,;:—–-][ \t]*", "", out, flags=re.M)
