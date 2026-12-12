@@ -113,9 +113,10 @@ TOOLS = [
         "watch for something they asked about ('tell me when the download finishes'): you'll be told when it seems true.",
         {"on": {"type": "boolean"}, "watch_for": {"type": "string", "description": "optional condition to watch for"}},
         ["on"]),
-    _fn("ask_choice", "Ask the user a multiple-choice question with clickable options: to clarify what they mean, "
-        "to let them pick between plans or options, or for a quiz question. The app shows the options and reads them "
-        "out; the answer comes back to you. For a quiz, give the correct option number and a one-line explanation.",
+    _fn("ask_choice", "Ask the user to pick, with a card of clickable options (they can also answer by voice or in their "
+        "own words): when the request is ambiguous, when they must choose between options you found or plans, or for a "
+        "quiz question. Use it instead of asking 'X, Y or Z?' in speech. Always set recommended to the option you'd pick. "
+        "For a quiz, give the correct option number and a one-line explanation instead.",
         {"question": S, "options": {"type": "array", "items": S, "description": "2 to 6 short options"},
          "quiz": {"type": "boolean"}, "correct": {"type": "integer", "description": "quiz only: 1-based number of the right option"},
          "explanation": S, "allow_other": {"type": "boolean", "description": "also accept a free answer"},
@@ -210,8 +211,14 @@ TOOL_GUIDE = (
     "turn on Juno.' If something is truly impossible, say exactly why in one sentence and offer the "
     "closest thing you can do. When the turn includes 'On screen now' context, use it to answer questions about "
     "what the user is looking at; for visual questions (a chart, photo, layout or diagram) call look_at_screen. "
-    "For a clarifying question with a few clear options, a choice between plans, or a "
-    "quiz question, call ask_choice instead of listing options in speech. When the user mentions their own document (my resume, my CV, my "
+    "ASKING: when you genuinely need the user to choose before you can go on (an ambiguous request with a few clear "
+    "readings, which of the options or sites you found to act on, plans that differ in cost, time or scope), call "
+    "ask_choice instead of asking in speech: 2 to 4 short options, recommended set to the one you'd pick, and the "
+    "question can carry your reason in a few words ('Which should I open? Finder compares the most plans.'). Example: "
+    "User: compare SIM deals and open the best site -> after the search, ask_choice(question='Which site should I open? "
+    "Finder lists the most plans.', options=['Finder', 'Canstar Blue', 'Both'], recommended=1, allow_other=true). Never end a reply with "
+    "'X, Y or Z?' in words. Don't ask when the request is clear or you can pick sensibly yourself, in chit-chat, or "
+    "to confirm an action (the app confirms those); at most one question per turn. When the user mentions their own document (my resume, my CV, my "
     "report, that PDF), find it with find_files and read it with read_file before answering; never "
     "ask them to paste or describe it first. 'Open the one you mentioned' means open it now: "
     "open_source with its number, web_search_and_open with its name, or open_file for a local file. "
@@ -482,6 +489,50 @@ def announces_plan(text: str) -> bool:
 
 ACT_NUDGE = ("(System note for the assistant, not from the user: you described what you would do but didn't call a "
              "tool. Call the right tool NOW, with no preamble; after the result, say one short line about what happened.)")
+
+
+# v0.14.1: the small talker almost never called ask_choice (0 calls in 85 of the owner's sessions); it asked in speech
+# instead ("Which of those four sites should I check first?", "Are you referring to the job applications, the
+# fitness goal, or something else?"), so no option card ever showed. A reply that ends by asking the user to pick
+# gets one quiet follow-up asking for the same question as ask_choice; the card then shows under the spoken question.
+_Q_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+_Q_OPEN = re.compile(r"^\W*(which|what|would you|want me|do you want|do you|did you|should i|shall i|are you|is it|did you mean|"
+                     r"do you mean|whose|where|when)\b", re.I)
+_Q_YESNO = re.compile(r"\b(yes or no|or not|say yes|go ahead|anything|something specific)\b", re.I)
+_Q_LIST = re.compile(r"(?:^|\s)(?:\d[.)]|[-*•])\s+\S")
+
+
+def asks_choice_in_speech(reply: str) -> bool:
+    """The reply asks the user to pick between options it names (or listed just before), in words rather than
+    with ask_choice. Open questions ('What would you like me to do?') and yes/no checks are not."""
+    t = re.sub(r"```.*?(```|$)", " ", reply or "", flags=re.S).strip()
+    parts = [p.strip() for p in _Q_SPLIT.split(t) if p.strip()]
+    # The question is the last sentence, or one of the last three when a line or two follows it
+    # ("...food, hiking, beaches? This will help me suggest a well-matched option.").
+    k = next((i for i in range(len(parts) - 1, max(-1, len(parts) - 4), -1) if parts[i].endswith("?")), None)
+    if k is None:
+        return False
+    q, prev = parts[k], (parts[k - 1] if k else "")
+    if _Q_YESNO.search(q) or len(q) > 320:
+        return False
+    if re.search(r"\bor\b", q) and (_Q_OPEN.search(q) or "," in q or re.search(r"\b(prefer|rather|between|either|like)\b", q, re.I)):
+        return True
+    if re.match(r"^\W*which\b", q, re.I):
+        return True
+    items = [x for x in re.split(r"[,:]", q) if x.strip()]
+    if len(items) >= 4 and sum(len(x.split()) for x in items) / len(items) <= 4:
+        return True   # "Travel style: relaxing, active, family-friendly, romantic?"
+    # "We could look at Officeworks or JB Hi-Fi. What would you like to look at next?" / a numbered list, then "Which...?"
+    if re.match(r"^\W*(what|which)\b", q, re.I):
+        return bool(re.search(r"\bor\b", prev) and re.search(r"\b(could|can|either|options?)\b", prev, re.I)
+                    or len(_Q_LIST.findall(t)) >= 2)
+    return False
+
+
+CHOICE_NUDGE = ("(System note for the assistant, not from the user: you just asked the user to choose, in speech. Call "
+                "ask_choice NOW with that same question: 2 to 4 short options (a few words each, the ones you named), "
+                "recommended = the number of the option you'd pick, and allow_other true (if you asked several things, ask the "
+                "one that matters most). Write nothing else. If it wasn't really a choice between options, reply with just: no)")
 
 
 _TOOL_RE = None

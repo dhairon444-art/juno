@@ -1118,7 +1118,18 @@ final class WebController: NSObject, ObservableObject, WKUIDelegate, WKNavigatio
                 t(5, "Evening wrap-up", "checkin", .closed, ago(1000), result: "Wrap-up shown"),
                 t(4, "Find Power BI analyst jobs in Sydney", "web", .closed, ago(2900), steps: ["Searched the web: Power BI analyst jobs Sydney"]),
             ])
-        case "checking": state = .checking; turns = [you1, Turn(speaker: .juno, text: "Let me check that.")]; activeTool = "web_search"
+        case "replay":
+            // v0.14.1: a turn the engine really produced (-JunoDemoReplay <file.json>: prompt, said, events), played
+            // through the live event handler, so the question card shows exactly as a model-made one does.
+            state = .listening
+            TaskBook.shared.demo([])
+            guard let p = UserDefaults.standard.string(forKey: "JunoDemoReplay"),
+                  let d = try? Data(contentsOf: URL(fileURLWithPath: p)),
+                  let r = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { break }
+            let heard = r["prompt"] as? String ?? ""
+            turns = [Turn(speaker: .you, text: heard), Turn(speaker: .juno, text: r["said"] as? String ?? "")]
+            beginTurnWork(heard, continuing: false)
+            for e in (r["events"] as? [[String: Any]]) ?? [] { handleEvent(e) }
         case "speaking": state = .speaking; turns = [you1, aria1, you2, aria2]; outLevel = 0.16
         case "confirm":
             state = .listening

@@ -67,7 +67,7 @@ from orchestrator import (classify as orch_classify, TalkerClassifier, override_
                           thought_headings, web_ack, web_query, wants_comparison, wants_figures)
 from juno_tools import (net_denial, NET_NUDGE, parse_speed, wants_heavy, route_brain, top_n_rewrite, read_url_request, match_choice, spoken_choice, refusal_phrase, claims_source, SOURCE_NUDGE, claims_private, PRIVATE_NUDGE, ACT_ASK, ACT_NUDGE, announces_plan, factcheck_decision, topic_words, merge_calls, open_targets, OPEN_ASK, MULTI_OPEN, VISION_TOOLS, WEB_TOOLS, NEEDS_CONFIRMATION, ON_HOLD, TOOL_GUIDE, TOOL_NAMES, TOOLS, classify_reply,
                         describe, parse_tool_calls, announces_action, claims_action, NUDGE, HONEST,
-                        looks_like_tool_text,
+                        looks_like_tool_text, asks_choice_in_speech, CHOICE_NUDGE,
                         ACTION_TOOLS)
 
 # Juno has one assistant (no personalities). Its name is one setting (--name / the app's Assistant name),
@@ -2897,6 +2897,7 @@ def main() -> None:
                 plan_nudged = False
                 shown_nudged = False
                 net_nudged = False
+                choice_fix = None   # v0.14.1: a choice asked in speech, being turned into an ask_choice card (quietly)
                 act_req["on"] = bool(args.tools and ACT_ASK.search(text or ""))
                 acted = confirmed_ok
                 st["use"] = None
@@ -3041,6 +3042,17 @@ def main() -> None:
                     before = len(spoken)
                     if queued:
                         reply_text, calls = "", [queued.pop(0)]
+                    elif choice_fix is not None:
+                        # The question was already spoken: this pass only writes the ask_choice call, nothing is said.
+                        reply_text, calls = generate(False, cap=200)
+                        del messages[-2:]   # the spoken reply and the note: the call goes back on the reply itself
+                        if not calls or calls[0]["name"] != "ask_choice":
+                            emit("TOOLCALL", f"choice asked in speech: no ask_choice on the follow-up ({reply_text[:80]!r})")
+                            trace("act", "Asked a choice in words; no option card this time")
+                            messages.append({"role": "assistant", "content": choice_fix})
+                            break
+                        reply_text, calls = choice_fix, calls[:1]
+                        emit("TOOLCALL", "choice asked in speech: shown as an option card")
                     elif web_turn and not webstat["calls"] and _round == 0:
                         # The talker only writes the search call here (nothing is spoken; the "checking" line was).
                         reply_text, calls = generate(False, cap=96)
@@ -3152,6 +3164,14 @@ def main() -> None:
                             break
                         if not live and reply_text:
                             say(reply_text)
+                        if (reply_text and args.tools and choice_fix is None and not internal and not cancelled()
+                                and _round < rounds - 1 and asks_choice_in_speech(reply_text)):
+                            # v0.14.1: asked the user to pick in words: one quiet pass turns it into an option card.
+                            choice_fix = reply_text
+                            emit("TOOLCALL", f"choice asked in speech: asking for ask_choice ({reply_text[-120:]!r})")
+                            messages.append({"role": "assistant", "content": reply_text})
+                            messages.append({"role": "user", "content": CHOICE_NUDGE})
+                            continue
                         if reply_text:
                             messages.append({"role": "assistant", "content": reply_text})
                         break
@@ -3184,8 +3204,12 @@ def main() -> None:
                                                     "allow_other": bool(targs.get("allow_other"))}
                             event(t="choice", question=q, options=opts, quiz=bool(targs.get("quiz")),
                                   allow_other=bool(targs.get("allow_other")), recommended=rec_)
-                            say(spoken_choice(q, opts))
+                            if choice_fix is None:   # a choice asked in speech was already heard
+                                say(spoken_choice(q, opts))
                             emit("TOOLCALL", f"ask_choice {json.dumps(targs)[:200]} awaiting an answer")
+                            break
+                        if choice_fix is not None:   # the spoken question stays as it was, without a card
+                            messages[-1] = {"role": "assistant", "content": choice_fix}
                             break
                         # Not enough options: tell the model, never forward it to the app.
                         messages.append(tool_message({"ok": False, "error": "ask_choice needs a question and 2 to 6 different options."}))
