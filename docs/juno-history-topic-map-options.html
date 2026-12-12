@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juno Conversation Map</title>
+<style>
+/* Page chrome follows the system; each mock window carries its own Mono tokens (.dark / .light). */
+:root{--pbg:#0A0A0A;--ptext:#EDEDED;--pmuted:#8A8A8A;--pline:#262626;--psurf:#121212}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--pbg:#FAFAFA;--ptext:#111;--pmuted:#6B6B6B;--pline:#E4E4E4;--psurf:#fff}}
+:root[data-theme="light"]{--pbg:#FAFAFA;--ptext:#111;--pmuted:#6B6B6B;--pline:#E4E4E4;--psurf:#fff}
+:root[data-theme="dark"]{--pbg:#0A0A0A;--ptext:#EDEDED;--pmuted:#8A8A8A;--pline:#262626;--psurf:#121212}
+.dark{--bg:#0A0A0A;--surface:#121212;--raised:#1A1A1A;--line:#262626;--text:#EDEDED;--muted:#8A8A8A;--faint:#5A5A5A;--hover:#1C1C1C;--sel:#232323;--shadow:rgba(0,0,0,.55);--edge:#3A3A3A;--dot:#1E1E1E}
+.light{--bg:#FAFAFA;--surface:#FFFFFF;--raised:#F2F2F2;--line:#E4E4E4;--text:#111111;--muted:#6B6B6B;--faint:#A3A3A3;--hover:#EFEFEF;--sel:#E9E9E9;--shadow:rgba(0,0,0,.12);--edge:#C9C9C9;--dot:#E9E9E9}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--pbg);color:var(--ptext);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased;padding:28px 16px 60px}
+main{max-width:1220px;margin:0 auto}
+h1{font-size:22px;margin:0 0 6px;letter-spacing:-.01em}
+.lead{color:var(--pmuted);max-width:860px;margin:0 0 6px}
+.opt{margin-top:56px}
+.opt>h2{font-size:17px;margin:0 0 4px}
+.opt>.sum{color:var(--pmuted);max-width:900px;margin:0 0 12px}
+.notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0 4px}
+.notes div{border:1px solid var(--pline);border-radius:10px;padding:10px 12px;background:var(--psurf)}
+.notes b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--pmuted);margin-bottom:4px;font-weight:600}
+@media (max-width:860px){.notes{grid-template-columns:1fr}}
+.pair{display:grid;gap:18px}
+.label{font-size:11px;color:var(--pmuted);margin:10px 0 4px;letter-spacing:.04em;text-transform:uppercase}
+.scrollx{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.common{border:1px solid var(--pline);border-radius:10px;padding:12px 14px;background:var(--psurf);margin:16px 0 0;max-width:980px}
+.common li{margin:2px 0}
+.toggle{position:fixed;top:12px;right:16px;font:12px -apple-system,sans-serif;border:1px solid var(--pline);background:var(--psurf);color:var(--ptext);border-radius:7px;padding:4px 10px;cursor:pointer;z-index:9}
+
+/* ---------- mock window ---------- */
+.win{width:1180px;height:740px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);color:var(--text);display:grid;grid-template-columns:232px minmax(0,1fr);position:relative;font-size:13px}
+.side{background:var(--surface);border-right:1px solid var(--line);padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.lights{display:flex;gap:7px;margin:2px 4px 18px}
+.lights i{width:11px;height:11px;border-radius:50%;background:var(--line)}
+.side h4{margin:6px 6px 6px;font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);font-weight:600}
+.conv{padding:7px 8px;border-radius:7px;color:var(--muted);font-size:12px}
+.conv b{display:block;color:var(--text);font-weight:500;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv.on{background:var(--sel)}
+.detail{display:flex;flex-direction:column;min-width:0}
+.dhead{padding:22px 36px 0}
+.dhead h3{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em}
+.meta{color:var(--muted);font-size:12px;margin-top:3px}
+.tabs{display:flex;gap:18px;margin-top:14px;border-bottom:1px solid var(--line)}
+.tabs span{padding:0 0 8px;color:var(--muted);font-size:12.5px}
+.tabs span.on{color:var(--text);box-shadow:inset 0 -2px 0 var(--text)}
+.body{padding:20px 36px 24px;flex:1;min-height:0;position:relative}
+.sec{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.sec .rule{flex:1;height:1px;background:var(--line)}
+.sec .ct{letter-spacing:0;text-transform:none;font-weight:400;color:var(--faint)}
+.fig{font-variant-numeric:tabular-nums;font-size:11px;color:var(--text);border:1px solid var(--line);border-radius:5px;padding:0 5px;background:var(--raised);white-space:nowrap}
+.t{font-variant-numeric:tabular-nums;color:var(--faint);font-size:11px}
+.why{color:var(--muted);font-size:11.5px}
+.click{cursor:pointer;transition:background .14s ease,border-color .14s ease,transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .18s ease}
+.cta{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:500;color:var(--bg);background:var(--text);border-radius:6px;padding:3px 8px;white-space:nowrap}
+.pop{position:absolute;z-index:3;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px var(--shadow);padding:10px 12px;width:268px;font-size:12px}
+.pop .k{color:var(--muted);font-size:11px;margin:6px 0 2px}
+.pop ul{margin:0;padding-left:15px;color:var(--text)}
+.pop .row{display:flex;justify-content:space-between;align-items:center;margin-top:9px}
+.cursor{position:absolute;width:14px;height:20px;z-index:4;pointer-events:none}
+.sug{border:1px dashed var(--edge);border-radius:9px;padding:9px 11px;background:transparent}
+.sug b{font-weight:500}
+.sug .src{color:var(--faint);font-size:11px;margin-top:4px}
+.sug:hover{background:var(--hover);border-color:var(--muted)}
+.spark{display:inline-block;width:12px;margin-right:6px;text-align:center;color:var(--muted)}
+
+/* ---------- A: outline + map ---------- */
+.A .split{display:grid;grid-template-columns:330px minmax(0,1fr);gap:28px;height:372px}
+.A .outline{border-right:1px solid var(--line);padding-right:22px}
+.A .orow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline;padding:6px 8px;border-radius:7px;margin-left:calc(var(--d)*18px)}
+.A .orow:hover,.A .orow.hov{background:var(--hover)}
+.A .orow .n{font-weight:500}
+.A .orow .why{grid-column:2/4;margin-top:-2px}
+.A .orow .bul{color:var(--faint);font-size:10px}
+.A .open .orow .n{color:var(--muted)}
+.A .mapbox{position:relative}
+.A svg text{font:500 12px -apple-system,BlinkMacSystemFont,sans-serif;fill:var(--text)}
+.A svg .sub{font-weight:400;font-size:10.5px;fill:var(--muted)}
+.A svg .node rect{fill:var(--surface);stroke:var(--line)}
+.A svg .node.root rect{fill:var(--text)}
+.A svg .node.root text{fill:var(--bg)}
+.A svg .node.hov rect{stroke:var(--text);stroke-width:1.5}
+.A svg .node.sg rect{fill:none;stroke:var(--edge);stroke-dasharray:4 3}
+.A svg .node.sg text{fill:var(--muted)}
+.A svg .node:hover rect{stroke:var(--text)}
+.A svg path{fill:none;stroke:var(--edge);stroke-width:1.4}
+.A svg path.dash{stroke-dasharray:3 4}
+.A .next{margin-top:20px}
+.A .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+
+/* ---------- B: card mind map ---------- */
+.B .body{padding:0}
+.B .bar{display:flex;align-items:center;gap:10px;padding:14px 36px 12px}
+.B .legend{display:flex;gap:14px;color:var(--muted);font-size:11.5px;margin-left:auto}
+.B .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;border:1px solid var(--muted);margin-right:5px;vertical-align:-1px}
+.B .legend i.d{border-style:dashed;border-color:var(--edge)}
+.B .canvas{position:relative;height:510px;margin:0 36px;border:1px solid var(--line);border-radius:12px;background-color:var(--bg);background-image:radial-gradient(var(--dot) 1px,transparent 1.2px);background-size:18px 18px;overflow:hidden}
+.B .card{position:absolute;width:176px;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:10px 12px}
+.B .card .h{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.B .card b{font-weight:600;font-size:12.5px}
+.B .card .why{margin-top:4px;display:block}
+.B .card.root{background:var(--text);color:var(--bg);border-color:var(--text);width:168px}
+.B .card.root .t,.B .card.root .why{color:var(--bg);opacity:.7}
+.B .card:hover,.B .card.hov{border-color:var(--text);transform:translateY(-2px);box-shadow:0 8px 22px var(--shadow)}
+.B .card.hov{width:236px}
+.B .card.hov .more{display:block}
+.B .more{display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
+.B .card.ghost{background:transparent;border:1px dashed var(--edge);color:var(--muted)}
+.B .card.ghost b{color:var(--text);font-weight:500}
+.B .card.ghost:hover{background:var(--hover);border-color:var(--muted)}
+.B .card .tag{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);font-weight:600}
+.B svg{position:absolute;inset:0;width:100%;height:100%}
+.B svg path{fill:none;stroke:var(--edge);stroke-width:1.4}
+.B svg path.dash{stroke-dasharray:3 4}
+.B .zoom{position:absolute;right:12px;bottom:12px;display:flex;border:1px solid var(--line);border-radius:7px;background:var(--surface);overflow:hidden}
+.B .zoom span{padding:3px 9px;color:var(--muted);font-size:12px;border-left:1px solid var(--line)}
+.B .zoom span:first-child{border-left:0}
+.B .aim{padding:0 36px 10px;font-size:11.5px;color:var(--muted)}
+.B .aim b{color:var(--text);font-weight:500}
+.B .strat{position:absolute;left:14px;bottom:12px;font-size:11.5px;color:var(--muted);max-width:430px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.B .strat b{color:var(--text);font-weight:500}
+
+/* ---------- C: timeline with branches ---------- */
+.C .cols{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:28px;height:540px}
+.C .tl{position:relative}
+.C .trunk{position:absolute;left:66px;top:6px;bottom:96px;width:2px;background:var(--line)}
+.C .trunk.fut{top:auto;bottom:6px;height:90px;background:none;border-left:2px dashed var(--edge);width:0}
+.C .ev{position:relative;display:grid;grid-template-columns:50px 32px minmax(0,1fr);align-items:start;padding:7px 10px 7px 0;border-radius:8px;margin-bottom:6px}
+.C .ev .t{text-align:right;padding-top:2px}
+.C .ev .dot{width:12px;height:12px;border-radius:50%;background:var(--bg);border:2px solid var(--text);margin:3px 0 0 11px;position:relative;z-index:1}
+.C .ev.small .dot{width:8px;height:8px;border-width:2px;border-color:var(--muted);margin:5px 0 0 13px}
+.C .ev .n{font-weight:600}
+.C .ev .q{color:var(--muted);font-size:11.5px;margin-top:2px}
+.C .ev:hover,.C .ev.hov{background:var(--hover)}
+.C .ev.hov{outline:1px solid var(--line)}
+.C .branches{display:flex;gap:8px;flex-wrap:wrap;margin-top:7px;position:relative;padding-left:16px}
+.C .branches:before{content:"";position:absolute;left:0;top:-4px;width:12px;height:16px;border-left:1.5px solid var(--edge);border-bottom:1.5px solid var(--edge);border-bottom-left-radius:8px}
+.C .pill{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:11.5px;display:inline-flex;gap:6px;align-items:center}
+.C .pill:hover{border-color:var(--text)}
+.C .fork{position:relative;padding-left:82px;margin-top:4px}
+.C .fork .sec{margin-left:-16px}
+.C .forkrow{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.C .side2{border-left:1px solid var(--line);padding-left:22px}
+.C .side2 .blk{margin-bottom:18px}
+.C .side2 .kv{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line);font-size:12px}
+.C .side2 .kv span:last-child{font-variant-numeric:tabular-nums}
+.C .scrub{position:absolute;left:0;right:0;height:0;border-top:1px dashed var(--muted);opacity:.6}
+
+
+/* ---------- Part 2 ---------- */
+.P .body{overflow:hidden}
+.tile{border:1px solid var(--line);background:var(--surface);border-radius:11px;padding:11px 13px}
+.tile .h{display:flex;align-items:center;gap:8px}
+.tile .h b{font-weight:600}
+.tile .h .chev{color:var(--muted);font-size:11px;width:12px}
+.tile .h .cnt{margin-left:auto;color:var(--faint);font-size:11px}
+.tile.open{border-color:var(--text)}
+.thread{margin:10px 0 2px 5px;border-left:1.5px solid var(--edge);padding-left:14px}
+.thread .st{position:relative;padding:4px 0 6px}
+.thread .st:before{content:"";position:absolute;left:-19px;top:9px;width:8px;height:8px;border-radius:50%;background:var(--surface);border:1.5px solid var(--muted)}
+.thread .st.sub:before{background:var(--text);border-color:var(--text)}
+.thread .st .w{font-size:12px}
+.thread .st .w b{font-weight:500}
+.past{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:2px 7px;background:var(--raised);white-space:nowrap}
+.past:hover{color:var(--text);border-color:var(--muted)}
+.past i{font-style:normal;color:var(--faint)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.lad{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:26px}
+.rung{display:flex;align-items:center;gap:10px;margin:0 auto;width:440px;border:1px solid var(--line);background:var(--surface);border-radius:9px;padding:7px 11px;font-size:12px;position:relative}
+.rung .lv{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);font-weight:600;width:42px;flex:none}
+.rung .src{margin-left:auto;font-size:10.5px;color:var(--faint);white-space:nowrap}
+.rung.q{border-style:dashed;border-color:var(--edge);background:transparent;color:var(--muted)}
+.rung.center{border:1.5px solid var(--text);font-weight:600;font-size:13px;padding:10px 12px}
+.up{width:2px;height:12px;background:var(--edge);margin:0 auto;position:relative}
+.axis{display:flex;justify-content:center;font-size:10.5px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;font-weight:600;margin:0 0 6px}
+.hows{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:0;position:relative;padding-top:14px}
+.hows:before{content:"";position:absolute;top:0;left:16.6%;right:16.6%;height:12px;border:1.5px solid var(--edge);border-bottom:0;border-radius:8px 8px 0 0}
+
+.how{border:1px solid var(--line);background:var(--surface);border-radius:9px;padding:8px 10px;font-size:12px}
+.how .src{display:block;font-size:10.5px;color:var(--faint);margin-top:2px}
+.how ul{margin:6px 0 0;padding-left:14px;color:var(--muted);font-size:11.5px}
+.how.q{border-style:dashed;border-color:var(--edge);background:transparent;color:var(--muted)}
+.key{font-size:11.5px;color:var(--muted)}
+.key div{display:flex;gap:8px;align-items:center;margin:5px 0}
+.key i{display:inline-block;width:22px;height:12px;border-radius:3px;border:1px solid var(--line);background:var(--surface)}
+.key i.d{border-style:dashed;border-color:var(--edge);background:transparent}
+.key i.c{border:1.5px solid var(--text)}
+.ttabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:0}
+.ttabs span{padding:7px 12px;font-size:12px;color:var(--muted);border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;position:relative;top:1px}
+.ttabs span.on{color:var(--text);background:var(--surface);border-color:var(--line)}
+.ttabs span .n{color:var(--faint);font-size:10.5px;margin-left:4px}
+.tbl{border:1px solid var(--line);border-top:0;border-radius:0 0 10px 10px;background:var(--surface);overflow:hidden}
+.tbl table{border-collapse:collapse;width:100%;font-size:12.5px}
+.tbl th{font-weight:500;color:var(--muted);text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);font-size:11.5px;background:var(--raised)}
+.tbl td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tbl tr.take td{background:var(--bg);color:var(--muted);font-size:12px}
+.tbl .hl{border-left:2px solid var(--text)}
+.unv{font-size:10.5px;color:var(--faint);border:1px dashed var(--edge);border-radius:4px;padding:0 4px;margin-left:5px}
+.viewsw{text-transform:none;letter-spacing:0;font-weight:400;display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;margin-left:auto}
+.viewsw span{padding:3px 10px;font-size:11.5px;color:var(--muted);border-left:1px solid var(--line)}
+.viewsw span:first-child{border-left:0}
+.viewsw span.on{background:var(--sel);color:var(--text)}
+/* talk window for saved panels */
+.talkwin{width:1180px;height:740px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);color:var(--text);display:grid;grid-template-columns:220px minmax(0,1fr) 330px;font-size:13px;position:relative}
+.col{background:var(--surface);padding:12px 8px;display:flex;flex-direction:column;gap:6px}
+.col.l{border-right:1px solid var(--line)}
+.col.r{border-left:1px solid var(--line)}
+.pnl{border:1px solid var(--line);border-radius:9px;background:var(--surface);padding:8px 10px}
+.pnl .ph{display:flex;align-items:center;gap:6px;font-size:12px}
+.pnl .ph b{font-weight:600}
+.pnl .ph .x{margin-left:auto;color:var(--faint);display:flex;gap:9px}
+.pnl .pt{font-size:10.5px;color:var(--faint);margin:2px 0 6px 16px}
+.pnl.saved{border-color:var(--muted)}
+.pnl.drop{border:1.5px dashed var(--text);background:var(--hover);text-align:center;color:var(--muted);font-size:12px;padding:16px}
+.mid{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;position:relative}
+.mid .line{width:360px;height:2px;background:var(--text);border-radius:2px}
+.minimap{position:relative;height:120px}
+.minimap svg{position:absolute;inset:0;width:100%;height:100%}
+.minimap svg path{fill:none;stroke:var(--edge);stroke-width:1.2}
+.mm{position:absolute;font-size:10.5px;border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:2px 6px;white-space:nowrap}
+.mm.r{background:var(--text);color:var(--bg);border-color:var(--text)}
+.mm.d{border-style:dashed;border-color:var(--edge);color:var(--muted);background:transparent}
+.drag{position:absolute;z-index:5;width:300px;transform:rotate(-2deg);box-shadow:0 18px 40px var(--shadow);opacity:.96}
+/* history tabs + calendar */
+.htabs{display:flex;gap:6px;flex-wrap:wrap;padding:14px 36px 0}
+.htabs span{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:4px 11px;color:var(--muted)}
+.htabs span.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.htabs span .n{opacity:.6;margin-left:4px;font-variant-numeric:tabular-nums}
+.hlist .row{display:grid;grid-template-columns:120px minmax(0,1fr) auto;gap:14px;padding:11px 0;border-bottom:1px solid var(--line);align-items:baseline}
+.hlist .row b{font-weight:500}
+.hlist .row .why{display:block;margin-top:2px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid var(--line);border-left:1px solid var(--line)}
+.cal div.c{border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-height:86px;padding:5px 6px;font-size:11px;overflow:hidden}
+.cal div.hd{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:5px 6px;font-size:10.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.06em}
+.cal .d{color:var(--muted);font-variant-numeric:tabular-nums}
+.cal .c.today .d{background:var(--text);color:var(--bg);border-radius:9px;padding:0 6px}
+.cal .c.out .d{color:var(--faint);opacity:.5}
+.cal .ev2{display:block;margin-top:3px;border-radius:5px;padding:1px 5px;background:var(--raised);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal .ev2.hov{background:var(--text);color:var(--bg)}
+.cal .more{color:var(--faint);display:block;margin-top:2px}
+
+/* toast for the live page */
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);opacity:0;transition:.2s ease;background:var(--ptext);color:var(--pbg);padding:8px 14px;border-radius:8px;font-size:12.5px;z-index:20;max-width:90vw}
+#toast.on{opacity:1;transform:translateX(-50%)}
+
+/* screenshot mode: ?shot=A-dark */
+body.shot{padding:0;background:transparent}
+body.shot main>*:not(.shotwrap){display:none}
+body.shot .toggle{display:none}
+</style>
+</head>
+<body>
+<button class="toggle" onclick="flip()">Page: light / dark</button>
+<main>
+  <h1>History conversation map: options</h1>
+  <p class="lead">Mockups only, nothing is built yet. Part 1 has three layouts for the map; Part 2 covers the owner's seven follow-up requests. Each option replaces the Mermaid map in a History conversation's Note tab. All three use the same real conversation from History (Sat 12 Dec 2026, 15:24, 9 min 45 s: "today's news", then employment in Australia), shown in Juno's Mono theme, dark and light. Topics, figures and times come from that session note. The suggested topics are made up for the mock: only "News sources" was in the note's "Still to explore". "Topic map" is called "Conversation map" throughout (request 1).</p>
+  <div class="common">
+    <b>The same in all three</b>
+    <ul>
+      <li><b>Click a topic</b> to go to Talk and carry on from that point. Juno gets that topic's facts, reasons and sources as context, and a chip in Talk says "Continuing: Employment market · 12 Dec".</li>
+      <li><b>Suggested topics</b> (dashed outline) come from the talk and its overall aim. Each says why in one line. A click starts Talk with that topic as your next question.</li>
+      <li><b>Drawn natively in SwiftUI</b> instead of a Mermaid web view. That gives theme colours, crisp text, real hover states and spring animation, with no web view to load.</li>
+      <li><b>Layout:</b> 36 pt side margins and 20 pt above the content. Small uppercase section headings with a hairline rule. Figures sit in small tabular chips. Hover outlines the topic and shows a "Continue in Talk" button.</li>
+    </ul>
+  </div>
+
+  <h2 style="font-size:19px;margin:48px 0 0">Part 1 · Three layouts</h2>
+  <section class="opt" id="optA">
+    <h2>A · Outline and map, side by side</h2>
+    <p class="sum">A structured outline on the left (what was talked about, then what's still open) and a tidy left-to-right tree on the right. Hovering a row lights up its box in the map, and the other way round. Suggested next topics sit as three cards across the bottom.</p>
+    <div class="notes">
+      <div><b>Best for</b>Reading a talk back quickly. The outline is scannable and the map shows the shape.</div>
+      <div><b>Animation</b>Outline rows fade up 8 pt, 30 ms apart. Map boxes fade in, then the connecting lines draw from parent to child (220 ms ease-out). Hover sync between outline and map takes 120 ms. Suggestion cards come in last.</div>
+      <div><b>Trade-off</b>It needs width: below about 820 pt the map folds under the outline.</div>
+    </div>
+    <div class="pair"><div><div class="label">Dark</div><div class="scrollx"><div class="mount" data-opt="A" data-theme="dark"></div></div></div>
+    <div><div class="label">Light</div><div class="scrollx"><div class="mount" data-opt="A" data-theme="light"></div></div></div></div>
+  </section>
+
+  <section class="opt" id="optB">
+    <h2>B · Card mind map</h2>
+    <p class="sum">Every topic is a small card on a quiet dotted canvas: its name, the time it came up and one key figure. Talked-about topics are solid. Suggested ones are dashed ghost cards at the edges, joined by dotted lines. Hovering a card lifts it and opens it to show its facts and a "Continue from here" button.</p>
+    <div class="notes">
+      <div><b>Best for</b>Exploring. It has the most "map" feel and suits talks that branch out.</div>
+      <div><b>Animation</b>Cards grow from their parent, one ring at a time (scale 0.96 to 1 plus fade, spring with response 0.35 and damping 0.85). Connectors grow with them. A hovered card lifts 2 pt and widens smoothly. Pan and zoom glide. In a live talk a new card slides out from its parent.</div>
+      <div><b>Trade-off</b>Long talks need panning and zooming. It's less of a straight read than A or C.</div>
+    </div>
+    <div class="pair"><div><div class="label">Dark</div><div class="scrollx"><div class="mount" data-opt="B" data-theme="dark"></div></div></div>
+    <div><div class="label">Light</div><div class="scrollx"><div class="mount" data-opt="B" data-theme="light"></div></div></div></div>
+  </section>
+
+  <section class="opt" id="optC">
+    <h2>C · Timeline with branches</h2>
+    <p class="sum">The talk runs down a time line: each main topic sits at the moment it came up, with your words under it and its sub-topics branching off as pills. Where the talk ended, the line turns dashed and forks into suggested next directions. A narrow column on the right holds the key figures and sources.</p>
+    <div class="notes">
+      <div><b>Best for</b>Seeing how a talk moved and picking up "from that point". Each topic shows its exact time.</div>
+      <div><b>Animation</b>The line draws top to bottom, and each topic pops in as the line reaches it (about 600 ms in all, not real time). Branches slide out sideways in 180 ms. Hovering the line moves a faint playhead, and the matching row is highlighted. The dashed fork draws last.</div>
+      <div><b>Trade-off</b>Long talks get tall. Topics revisited later appear twice, linked by a small "back to" mark.</div>
+    </div>
+    <div class="pair"><div><div class="label">Dark</div><div class="scrollx"><div class="mount" data-opt="C" data-theme="dark"></div></div></div>
+    <div><div class="label">Light</div><div class="scrollx"><div class="mount" data-opt="C" data-theme="light"></div></div></div></div>
+  </section>
+
+  <h2 style="font-size:19px;margin:72px 0 4px">Part 2 · The owner's seven follow-up requests</h2>
+  <p class="lead">Six more screens. Each uses real History conversations: the 12 Dec employment talk, the 27 Nov Sydney marketing job market talk (43 min 50 s), and the two 25 Nov coconut water price talks. The why/how answers and suggested questions are drafts made for the mock. Request 1 (the rename) is applied on every screen.</p>
+
+  <section class="opt">
+    <h2>2 + 6 · Expandable tiles, with links to past talks</h2>
+    <p class="sum">Each tile is a topic. Its subtopics live inside it, so the map starts small. Click a tile to open it in place: the inside reads as a short thread of what was said on that topic, in order, with times. Subtopics are the filled dots, and each one is clickable. Click again to fold it. When a topic came up in an earlier talk, a small link shows that talk's date and time. Hovering the link shows what was said then.</p>
+    <div class="notes">
+      <div><b>Interaction</b>Click a tile to open or fold it (⌥-click opens all). Click a step in the thread to continue from that moment in Talk. Click a past-talk link to open that conversation in History. Hovering it shows a two-line recap.</div>
+      <div><b>Animation</b>The tile grows downward with a spring (response 0.3) and the tiles below slide down to make room. Thread steps fade in 25 ms apart. Folding reverses it. There are no jumps, because the layout animates and isn't redrawn.</div>
+      <div><b>How past links are found</b>Juno matches topic labels and the notes' topic keys against earlier session notes. It shows at most two links per topic, newest first. Exact matches only, so no loose "related" guesses.</div>
+    </div>
+    <div class="pair"><div><div class="label">Dark</div><div class="scrollx"><div class="mount" data-opt="P1" data-theme="dark"></div></div></div>
+    <div><div class="label">Light</div><div class="scrollx"><div class="mount" data-opt="P1" data-theme="light"></div></div></div></div>
+  </section>
+
+  <section class="opt">
+    <h2>4 · Why and How ladder</h2>
+    <p class="sum">Recommended method: <b>why-how laddering</b>, with a <b>5 Whys</b> chain going up and an <b>issue tree</b> going down. Asking "Why?" moves up to the purpose. Whys converge, so they stay a single chain of at most five rungs. Asking "How?" moves down to means and next actions. Hows diverge, so they fan out as a tree, with each branch distinct and no overlap. Any rung or branch can grow again. Solid boxes come from the talk or memory. Dashed boxes are questions Juno suggests asking next. Clicking one takes it to Talk.</p>
+    <div class="notes">
+      <div><b>Why this method</b>The 5 Whys finds the root purpose or cause. An issue tree keeps the hows tidy and complete. Laddering puts both on one vertical axis: up is "why", down is "how". That reads at a glance, unlike a freeform mind map.</div>
+      <div><b>Keeping it readable</b>One why chain, up to five rungs. At most three hows per level, with "+2 more" for the rest. Branches deeper than two levels fold into a count until opened. Each box is one short line with its source on the right.</div>
+      <div><b>Animation</b>The centre stays put. Why rungs stack upward one at a time (120 ms each), and hows unfold downward with a spring. Opening a branch slides its siblings aside. A newly answered question changes from dashed to solid with a short cross-fade.</div>
+    </div>
+    <div class="pair"><div><div class="label">Dark</div><div class="scrollx"><div class="mount" data-opt="P2" data-theme="dark"></div></div></div>
+    <div><div class="label">Light</div><div class="scrollx"><div class="mount" data-opt="P2" data-theme="light"></div></div></div></div>
+  </section>
+
+  <section class="opt">
+    <h2>5 + 6 · A better table, with tabs when there's more than one comparison</h2>
+    <p class="sum">The owner likes the table, so it stays but gets cleaner. The options are rows and what's being compared are columns. The header stays put while you scroll. Numbers line up, and the row that stands out gets a side mark. Every value Juno couldn't check online is marked "unverified". Each row says which talk and time it came from, with a link. When a subject holds more than one comparison, each gets its own tab. Here, two coconut water talks from 25 Nov produce three tables.</p>
+    <div class="notes">
+      <div><b>Tabs</b>Juno makes one tab per comparison: the same rows weighed on the same things. The tab shows its row count. If the comparisons come from several talks, a "From" line lists each talk with its date and time.</div>
+      <div><b>Other views</b>The mind map uses the card style from option B, and Flow uses B's cards with question diamonds. The timeline becomes option C. All share one hover card and one "Continue in Talk" button.</div>
+      <div><b>Animation</b>Switching tabs cross-fades the table and slides the underline (180 ms). Rows that change between tabs move instead of being redrawn. A sort click re-orders the rows with a spring.</div>
+    </div>
+    <div class="pair"><div><div class="label">Dark</div><div class="scrollx"><div class="mount" data-opt="P3" data-theme="dark"></div></div></div>
+    <div><div class="label">Light</div><div class="scrollx"><div class="mount" data-opt="P3" data-theme="light"></div></div></div></div>
+  </section>
+
+  <section class="opt">
+    <h2>3 · Keep a map as a panel</h2>
+    <p class="sum">To keep a map, drag it out of History by its handle, or click "Keep as panel". It becomes a panel in the movable panel system, so it can sit in the left, right or bottom area like Tasks or Day. Several maps can be kept at once. Each one shows its talk and date, opens full size with a click, and goes away with ×. Kept maps stay after a restart until removed.</p>
+    <div class="notes">
+      <div><b>Behaviour</b>A kept map is a snapshot of that talk's map. It updates only if the talk is continued. Its "More" menu has Open in History, Continue in Talk, Switch view (map, table, timeline) and Remove. Reset layout leaves kept maps alone.</div>
+      <div><b>Animation</b>While dragging, a tilted preview of the map follows the pointer. The target column opens a dashed slot. On drop, the preview settles into the slot with a spring and the other panels slide to make room.</div>
+      <div><b>Question for the owner</b>The brief says "for the day" and also "until removed". The mock keeps maps until removed. Should kept maps clear themselves at midnight instead?</div>
+    </div>
+    <div class="pair"><div><div class="label">Dark</div><div class="scrollx"><div class="mount" data-opt="P4" data-theme="dark"></div></div></div>
+    <div><div class="label">Light</div><div class="scrollx"><div class="mount" data-opt="P4" data-theme="light"></div></div></div></div>
+  </section>
+
+  <section class="opt">
+    <h2>7 · History tabs by subject, and a calendar</h2>
+    <p class="sum">History gets a row of subject tabs built from what the owner has talked about. Each tab gathers the conversations on that subject, newest first, with a one-line recap. A List / Calendar switch shows the same conversations by day. Each day cell lists that day's talks, and clicking one opens it. Subjects come from the conversation maps' top topics, merged when they're the same subject.</p>
+    <div class="notes">
+      <div><b>Subjects</b>A talk can sit under two subjects: the 12 Dec talk counts under both News and Job market. Subjects with one talk fold into "Other" until a second talk arrives. Subjects can be renamed or merged from the tab's menu.</div>
+      <div><b>Calendar</b>Month view. Days with many talks show three, then "+4 more". Picking a subject tab filters the calendar too. Today is marked. The arrows and Today button move between months.</div>
+      <div><b>Animation</b>Switching subjects cross-fades the list, and rows that stay keep their place. The List / Calendar switch morphs the selected row into its day cell (matched geometry, 250 ms).</div>
+    </div>
+    <div class="pair"><div><div class="label">Dark · list</div><div class="scrollx"><div class="mount" data-opt="P5" data-theme="dark"></div></div></div>
+    <div><div class="label">Light · calendar</div><div class="scrollx"><div class="mount" data-opt="P6" data-theme="light"></div></div></div></div>
+    <div class="pair" style="margin-top:18px"><div><div class="label">Light · list</div><div class="scrollx"><div class="mount" data-opt="P5" data-theme="light"></div></div></div>
+    <div><div class="label">Dark · calendar</div><div class="scrollx"><div class="mount" data-opt="P6" data-theme="dark"></div></div></div></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+// ----- shared bits -----
+const cursor = (x, y) => `<svg class="cursor" style="left:${x}px;top:${y}px" viewBox="0 0 14 20"><path d="M1 1 L1 16 L5 12 L8 19 L10.5 18 L7.5 11 L13 11 Z" fill="#fff" stroke="#000" stroke-width="1.1" stroke-linejoin="round"/></svg>`;
+const side = () => `<aside class="side"><div class="lights"><i></i><i></i><i></i></div>
+  <h4>Today</h4>
+  <div class="conv on"><b>Today's news → AU employment</b>15:24 · 9 min</div>
+  <div class="conv"><b>Vedic astrology, job search</b>11:12 · 14 min</div>
+  <div class="conv"><b>MSM market research</b>02:09 · 21 min</div>
+  <h4>Yesterday</h4>
+  <div class="conv"><b>Markets, pharma, AI threats</b>21:44 · 8 min</div>
+  <div class="conv"><b>Today's news, heatwave, film</b>17:01 · 26 min</div>
+</aside>`;
+const head = (tab) => `<div class="dhead"><h3>Today's news → employment in Australia</h3>
+  <div class="meta">Sat 12 Dec 2026 · 15:24 · 9 min 45 s · 5 topics talked · 1 open · 2 web searches</div>
+  <div class="tabs"><span class="on">Map</span><span>Recap</span><span>Transcript</span></div></div>`;
+const cont = (label) => `onclick="go('${label.replace(/'/g,'’')}')"`;
+
+// ----- A -----
+function mockA(){
+  const N = (x,y,w,h,label,sub,cls='') => `<g class="node click ${cls}" ${cont(label)}><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/><text x="${x+12}" y="${y+(sub?18:h/2+4)}">${label}</text>${sub?`<text class="sub" x="${x+12}" y="${y+33}">${sub}</text>`:''}</g>`;
+  const E = (x1,y1,x2,y2,c='') => `<path class="${c}" d="M${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}"/>`;
+  return `<div class="win A">${side()}<section class="detail">${head()}
+  <div class="body">
+    <div class="sec">Conversation map <span class="ct">· hover a row or a box, click to continue in Talk</span><span class="rule"></span></div>
+    <div class="split">
+      <div class="outline">
+        <div class="sec" style="margin-bottom:6px">Talked about</div>
+        <div class="orow click" style="--d:0" ${cont("Today's news")}><span class="bul">●</span><span class="n">Today's news</span><span class="t">00:02</span><span class="why">→ No real-time news access</span></div>
+        <div class="orow click hov" style="--d:1" ${cont('Employment market')}><span class="bul">●</span><span class="n">Employment market</span><span class="t">02:58</span><span class="why">→ Market strong, unemployment below 4.9%</span></div>
+        <div class="orow click" style="--d:2" ${cont('Unemployment rate')}><span class="bul">·</span><span class="n">Unemployment rate</span><span class="fig">&lt; 4.9%</span></div>
+        <div class="orow click" style="--d:2" ${cont('Labour force participation')}><span class="bul">·</span><span class="n">Labour force participation</span><span class="fig">record high</span></div>
+        <div class="orow click" style="--d:2" ${cont('Employment-to-population ratio')}><span class="bul">·</span><span class="n">Employment-to-population</span><span class="fig">63.3%</span></div>
+        <div class="open" style="margin-top:14px">
+          <div class="sec" style="margin-bottom:6px">Still open</div>
+          <div class="orow click" style="--d:0" ${cont('News sources')}><span class="bul">○</span><span class="n">News sources</span><span class="t"></span></div>
+          <div class="orow click" style="--d:0" ${cont('Digital and marketing skills')}><span class="bul">○</span><span class="n">Digital and marketing skills</span><span class="t">06:26</span><span class="why">Asked, not on the map yet</span></div>
+        </div>
+      </div>
+      <div class="mapbox">
+        <svg width="100%" height="372" viewBox="0 0 520 372" preserveAspectRatio="xMinYMin meet">
+          ${E(112,168,150,64)}${E(112,180,150,330,'dash')}
+          ${E(300,64,348,40)}${E(300,64,348,108)}${E(300,64,348,176)}
+          ${N(0,151,112,46,"Today's news",'00:02','root')}
+          ${N(150,40,150,48,'Employment market','02:58 · 3 facts','hov')}
+          ${N(348,20,164,40,'Unemployment rate','< 4.9%')}
+          ${N(348,88,164,40,'Labour force','record high')}
+          ${N(348,156,164,40,'Emp. to population','63.3% · Oct')}
+          ${N(150,310,140,40,'News sources','still open','sg')}
+        </svg>
+        <div class="pop" style="left:112px;top:98px;width:228px">
+          <b>Employment market</b> <span class="t">· 02:58</span>
+          <div class="k">Juno will pick up with</div>
+          <ul><li>Unemployment below 4.9%, participation at a record high</li><li>Emp. to population 63.3% (Oct 2026, seas. adj.)</li><li>Sources: ABS Labour Force, Jobs and Skills Australia</li></ul>
+          <div class="row"><span class="why">Opens Talk</span><span class="cta">Continue in Talk ↩</span></div>
+        </div>
+        ${cursor(262,76)}
+      </div>
+    </div>
+    <div class="next">
+      <div class="sec">Suggested next <span class="ct">· from this talk and its aim: the Australian job market for marketing roles</span><span class="rule"></span></div>
+      <div class="cards">
+        <div class="sug click" ${cont('Which industries want digital and marketing skills')}><span class="spark">✦</span><b>Which industries want digital and marketing skills</b><div class="why">You asked at 06:26; the map doesn't cover it yet.</div><div class="src">From the talk · SEEK was mentioned</div></div>
+        <div class="sug click" ${cont('Trusted sources for job-market news')}><span class="spark">✦</span><b>Trusted sources for job-market news</b><div class="why">Juno had no live news feed. Pick ABS and JSA as defaults?</div><div class="src">Still open in the note</div></div>
+        <div class="sug click" ${cont('What 63.3% means for junior roles in Sydney')}><span class="spark">✦</span><b>What these numbers mean for junior roles in Sydney</b><div class="why">Ties the figures to your search.</div><div class="src">From your goal in memory</div></div>
+      </div>
+    </div>
+  </div></section></div>`;
+}
+
+// ----- B -----
+function mockB(){
+  const P = (x1,y1,x2,y2,c='') => `<path class="${c}" d="M${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}"/>`;
+  const V = (x1,y1,x2,y2,c='') => `<path class="${c}" d="M${x1} ${y1} C ${x1} ${(y1+y2)/2}, ${x2} ${(y1+y2)/2}, ${x2} ${y2}"/>`;
+  return `<div class="win B">${side()}<section class="detail">${head()}
+  <div class="body">
+    <div class="bar"><div class="sec" style="margin:0">Conversation map <span class="ct">· 5 talked · 1 open · 3 suggested</span></div>
+      <div class="legend"><span><i></i>Talked about</span><span><i class="d"></i>Suggested</span><span>Hover to preview, click to continue</span></div></div>
+    <div class="aim"><b>Aim of this talk:</b> understand the Australian job market for marketing roles. Suggestions follow from it.</div>
+    <div class="canvas">
+      <svg>
+        ${V(112,140,112,228,'dash')}
+        ${P(192,259,236,262)}
+        ${P(426,262,480,70)}${P(426,262,480,236)}${P(426,262,480,450)}
+        ${V(290,318,112,380,'dash')}${V(350,318,324,380,'dash')}
+      </svg>
+      <div class="card ghost click" style="left:24px;top:36px" ${cont('News sources')}><span class="tag">Still open</span><div class="h"><b>News sources</b></div><span class="why">No live feed: pick trusted ones</span></div>
+      <div class="card root click" style="left:24px;top:228px" ${cont("Today's news")}><div class="h"><b>Today's news</b><span class="t">00:02</span></div><span class="why">Where the talk started</span></div>
+      <div class="card click" style="left:236px;top:222px;width:190px" ${cont('Employment market')}><div class="h"><b>Employment market</b><span class="t">02:58</span></div><span class="why">Strong; unemployment below 4.9%</span></div>
+      <div class="card click" style="left:480px;top:36px" ${cont('Unemployment rate')}><div class="h"><b>Unemployment</b><span class="fig">&lt; 4.9%</span></div><span class="why">Staying low</span></div>
+      <div class="card click hov" style="left:480px;top:196px" ${cont('Labour force participation')}><div class="h"><b>Labour force participation</b><span class="t">02:58</span></div><span class="why"><span class="fig">record high</span></span>
+        <div class="more">Juno will pick up with: participation at a record high, unemployment below 4.9%. Source: ABS Labour Force, Oct 2026.<div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center"><span class="t">↩ opens Talk</span><span class="cta">Continue from here</span></div></div></div>
+      <div class="card click" style="left:480px;top:414px" ${cont('Employment-to-population ratio')}><div class="h"><b>Emp. to population</b><span class="fig">63.3%</span></div><span class="why">Dipped slightly in Oct</span></div>
+      <div class="card ghost click" style="left:24px;top:380px" ${cont('Which industries want digital and marketing skills')}><span class="tag">✦ Suggested</span><div class="h"><b>Industries wanting digital skills</b></div><span class="why">You asked at 06:26</span></div>
+      <div class="card ghost click" style="left:236px;top:380px;width:190px" ${cont('What these numbers mean for junior roles in Sydney')}><span class="tag">✦ Suggested</span><div class="h"><b>Junior roles in Sydney</b></div><span class="why">What the figures mean for your search</span></div>
+      ${cursor(640,236)}
+      <div class="zoom"><span>−</span><span>100%</span><span>+</span><span>Fit</span></div>
+    </div>
+  </div></section></div>`;
+}
+
+// ----- C -----
+function mockC(){
+  return `<div class="win C">${side()}<section class="detail">${head()}
+  <div class="body">
+    <div class="cols">
+      <div class="tl">
+        <div class="sec">How the talk moved <span class="ct">· click any point to continue from there</span><span class="rule"></span></div>
+        <div style="position:relative">
+          <div class="trunk" style="bottom:0"></div>
+          <div class="ev click" ${cont("Today's news")}><span class="t">00:02</span><span class="dot"></span><div><span class="n">Today's news</span><div class="q">You: "Can you update me with today's news?"</div><div class="q">→ No real-time news access; pointed to ABC News</div></div></div>
+          <div class="ev click hov" ${cont('Employment market')}><span class="t">02:56</span><span class="dot"></span><div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span class="n">Employment market in Australia</span><span class="cta">Continue from 02:56 ↩</span></div>
+            <div class="q">You: "news regarding employment in au"</div>
+            <div class="q">→ Market strong, unemployment below 4.9% · ABS, Jobs and Skills Australia</div>
+            <div class="branches">
+              <span class="pill click" ${cont('Unemployment rate')}>Unemployment rate <span class="fig">&lt; 4.9%</span></span>
+              <span class="pill click" ${cont('Labour force participation')}>Labour force participation <span class="fig">record</span></span>
+              <span class="pill click" ${cont('Employment-to-population ratio')}>Emp. to population <span class="fig">63.3%</span></span>
+            </div></div></div>
+          <div class="ev click" ${cont('Digital and marketing skills')}><span class="t">06:26</span><span class="dot"></span><div><span class="n">Digital and marketing skills</span><div class="q">You: "elaborate more with relevant datasets and industry names with numbers"</div><div class="q">→ Long answer went to the thinker; not on the map yet</div></div></div>
+          <div class="ev small"><span class="t">09:45</span><span class="dot"></span><div><span class="why">Ended</span></div></div>
+          ${cursor(540,96)}
+        </div>
+        <div class="fork">
+          <div style="position:absolute;left:66px;top:30px;height:96px;border-left:2px dashed var(--edge)"></div>
+          <div class="sec">Where it could go next <span class="ct">· from the talk and its aim</span><span class="rule"></span></div>
+          <div class="forkrow">
+            <div class="sug click" ${cont('Which industries want digital and marketing skills')}><span class="spark">✦</span><b>Industries wanting digital skills</b><div class="why">Finish the 06:26 question, with numbers</div></div>
+            <div class="sug click" ${cont('Trusted sources for job-market news')}><span class="spark">✦</span><b>Trusted news sources</b><div class="why">Still open: set ABS and JSA as defaults?</div></div>
+            <div class="sug click" ${cont('What these numbers mean for junior roles in Sydney')}><span class="spark">✦</span><b>Junior roles in Sydney</b><div class="why">What the figures mean for your search</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="side2">
+        <div class="blk"><div class="sec">Key figures<span class="rule"></span></div>
+          <div class="kv"><span>Unemployment</span><span>below 4.9%</span></div>
+          <div class="kv"><span>Participation</span><span>record high</span></div>
+          <div class="kv"><span>Emp. to population</span><span>63.3% (Oct)</span></div></div>
+        <div class="blk"><div class="sec">Sources<span class="rule"></span></div>
+          <div class="why" style="line-height:1.7">ABS · Labour Force, Oct 2026<br>Jobs and Skills Australia · Report 2026<br>ABC News (general)</div></div>
+        <div class="blk"><div class="sec">Aim<span class="rule"></span></div>
+          <div class="why">Understand the Australian job market for marketing roles. Juno inferred this from the talk; you can edit it.</div></div>
+      </div>
+    </div>
+  </div></section></div>`;
+}
+
+
+// ===== Part 2 =====
+const headP = (title, meta, tab='Map') => `<div class="dhead"><h3>${title}</h3><div class="meta">${meta}</div>
+  <div class="tabs">${['Map','Recap','Transcript'].map(t=>`<span class="${t===tab?'on':''}">${t}</span>`).join('')}</div></div>`;
+const empHead = () => headP("Today's news → employment in Australia", 'Sat 12 Dec 2026 · 15:24 · 9 min 45 s · 5 topics talked · 1 open');
+const pastLink = (when, what) => `<span class="past click" onclick="go('${(what+' ('+when+')').replace(/'/g,'’')}')">↗ ${when} <i>·</i> ${what}</span>`;
+
+function mockP1(){
+  return `<div class="win P">${side()}<section class="detail">${empHead()}
+  <div class="body">
+    <div class="sec">Conversation map <span class="ct">· click a tile to open it, click a step to continue from there</span><span class="rule"></span>
+      <span class="viewsw" style="margin-left:0"><span class="on">Tiles</span><span>Map</span><span>Table</span><span>Timeline</span></span></div>
+    <div class="grid3">
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="tile click"><div class="h"><span class="chev">▸</span><b>Today's news</b><span class="cnt">00:02 · 2 turns</span></div>
+          <div class="why" style="margin:6px 0 0 20px">No real-time news access; pointed to ABC News</div>
+          <div style="margin:8px 0 0 20px;display:flex;flex-direction:column;gap:5px;align-items:flex-start">${pastLink('Wed 9 Dec 10:43','News brief')}${pastLink('Mon 7 Dec 13:27','Today’s news')}</div></div>
+        <div class="tile click" style="border-style:dashed;border-color:var(--edge);background:transparent"><div class="h"><span class="chev" style="color:var(--faint)">○</span><b style="font-weight:500">News sources</b><span class="cnt">still open</span></div>
+          <div class="why" style="margin:6px 0 0 20px">No live feed. Pick trusted ones?</div></div>
+      </div>
+      <div class="tile open click" style="grid-column:span 2">
+        <div class="h"><span class="chev">▾</span><b>Employment market in Australia</b><span class="fig" style="margin-left:6px">&lt; 4.9%</span><span class="cnt">02:56 – 06:26 · 3 subtopics · 4 turns</span></div>
+        <div style="margin:8px 0 0 20px;display:flex;gap:6px;flex-wrap:wrap">${pastLink('Fri 27 Nov 16:31','Sydney job market for marketing roles · 44 min')}${pastLink('Fri 27 Nov 18:18','Deep search: marketing roles by state')}</div>
+        <div class="thread">
+          <div class="st click"><span class="t">02:56</span> <span class="w">You asked for employment news in Australia</span></div>
+          <div class="st click"><span class="t">02:58</span> <span class="w">Juno: the market is strong. Sources: ABS Labour Force (Oct 2026), Jobs and Skills Australia</span></div>
+          <div class="st sub click"><span class="t">02:58</span> <span class="w"><b>Unemployment rate</b> · staying below 4.9%</span></div>
+          <div class="st sub click"><span class="t">02:58</span> <span class="w"><b>Labour force participation</b> · at a record high</span></div>
+          <div class="st sub click" style="background:var(--hover);border-radius:7px;margin-left:-6px;padding-left:6px;margin-right:-6px"><span class="t">02:58</span> <span class="w"><b>Employment-to-population</b> · dipped to 63.3% (Oct)</span> <span class="cta" style="margin-left:10px">Continue from here ↩</span></div>
+          <div class="st click"><span class="t">02:58</span> <span class="w">SEEK: growing demand for digital skills and marketing expertise</span></div>
+          <div class="st click"><span class="t">06:26</span> <span class="w">You asked for datasets and industry names with numbers <span class="unv" style="border-style:solid">answer not saved</span></span></div>
+        </div>
+        <div class="pop" style="position:absolute;right:58px;top:166px;width:290px;display:none"></div>
+      </div>
+    </div>
+    <div class="pop" style="left:36px;top:300px;width:280px">
+      <b>Fri 27 Nov · 16:31</b> <span class="t">· 43 min 50 s</span>
+      <div class="k">What you talked about then</div>
+      <div>The Sydney job market for marketing roles: top industries and companies, resume edits (add metrics, local context), and meetups for meeting people.</div>
+      <div class="row"><span class="why">Opens in History</span><span class="cta">Open talk ↗</span></div>
+    </div>
+    ${cursor(640,96)}
+  </div></section></div>`;
+}
+
+function mockP2(){
+  const R = (lv, text, src, cls='') => `<div class="rung click ${cls}" ${cont(text)}><span class="lv">${lv}</span><span>${text}</span><span class="src">${src}</span></div><div class="up"></div>`;
+  return `<div class="win P">${side()}<section class="detail">${empHead()}
+  <div class="body">
+    <div class="sec">Conversation map · Why and How <span class="ct">· from "Employment market"</span><span class="rule"></span>
+      <span class="viewsw" style="margin-left:0"><span>Tiles</span><span>Map</span><span class="on">Why / How</span><span>Table</span><span>Timeline</span></span></div>
+    <div class="lad">
+      <div>
+        <div class="axis">▲ Why? · purpose</div>
+        ${R('Why 4','Why brand strategy rather than other marketing roles?','ask next ✦','q')}
+        ${R('Why 3','Land a junior brand strategy role in Sydney','memory · 25 Nov')}
+        ${R('Why 2','Plan the job search: which roles, where, when','27 Nov 16:31')}
+        ${R('Why 1','See how hard the market is for marketing jobs','inferred · 02:56')}
+        <div class="rung center click" ${cont('Employment market')}><span class="lv" style="color:var(--muted)">Topic</span><span>Employment market in Australia</span><span class="src">02:56 · 3 facts</span></div>
+        <div class="axis" style="margin-top:12px">▼ How? · means and next steps</div>
+        <div class="hows">
+          <div class="how click" ${cont('Find the industries hiring digital and marketing skills')}><b style="font-weight:500">Find the industries hiring digital and marketing skills</b><span class="src">said · 02:58 (SEEK)</span>
+            <ul><li>Jobs and Skills Report 2026, by industry</li><li class="dsh">✦ Which three industries grew most?</li></ul></div>
+          <div class="how click" ${cont('Sharpen the application')}><b style="font-weight:500">Sharpen the application</b><span class="src">27 Nov 16:31</span>
+            <ul><li>Add metrics and local context to the resume</li><li>+2 more</li></ul></div>
+          <div class="how q click" ${cont('Track the numbers monthly')}><b style="font-weight:500">✦ Track the numbers monthly?</b><span class="src">ask next</span>
+            <ul><li>ABS Labour Force comes out each month</li></ul></div>
+        </div>
+      </div>
+      <div class="side2" style="border-left:1px solid var(--line);padding-left:20px">
+        <div class="sec">How to read it<span class="rule"></span></div>
+        <div class="key">
+          <div><i class="c"></i> The topic you started from</div>
+          <div><i></i> From the talk or memory, with its source</div>
+          <div><i class="d"></i> A question Juno suggests asking next</div>
+        </div>
+        <div class="sec" style="margin-top:18px">Ask next<span class="rule"></span></div>
+        <div class="sug click" style="margin-bottom:8px" ${cont('Why brand strategy rather than other marketing roles?')}><span class="spark">✦</span><b>Why brand strategy?</b><div class="why">Tops the why chain: the purpose isn't stated yet.</div></div>
+        <div class="sug click" ${cont('Which three industries grew most?')}><span class="spark">✦</span><b>Which three industries grew most?</b><div class="why">Turns the 06:26 question into one you can act on.</div></div>
+        <div class="why" style="margin-top:14px">Right-click any box: <b style="color:var(--text);font-weight:500">Ask why</b>, <b style="color:var(--text);font-weight:500">Ask how</b>, or Continue in Talk.</div>
+      </div>
+    </div>
+    ${cursor(560,256)}
+  </div></section></div>`;
+}
+
+function mockP3(){
+  const coHead = () => headP('Coconut water prices · India and Europe', 'Subject: Coconut water · 2 talks · Wed 25 Nov 23:23 (7 min 38 s) and 23:31 (3 min 01 s)');
+  return `<div class="win P">${side().replace('conv on','conv').replace('</aside>','<h4>Wed 25 Nov</h4><div class="conv on"><b>Coconut water prices</b>23:23 · 23:31</div></aside>')}<section class="detail">${coHead()}
+  <div class="body">
+    <div class="sec">Conversation map <span class="ct">· 3 comparisons, one tab each</span><span class="rule"></span>
+      <span class="viewsw" style="margin-left:0"><span>Tiles</span><span>Map</span><span class="on">Table</span><span>Timeline</span></span></div>
+    <div class="ttabs"><span class="on">Price per 500 ml<span class="n">3</span></span><span>Packaged vs raw<span class="n">2</span></span><span>Margin for export<span class="n">2</span></span></div>
+    <div class="tbl"><table>
+      <thead><tr><th style="width:26%">Option</th><th>Price</th><th>Per litre (₹)</th><th>Kind</th><th>Said in</th></tr></thead>
+      <tbody>
+        <tr class="click" ${cont('Bottled coconut water, India')}><td><b style="font-weight:500">Bottled, India</b></td><td class="num">₹10 – ₹30</td><td class="num">₹20 – ₹60</td><td>Packaged, processed</td><td>${pastLink('25 Nov 23:23','talk 1')}</td></tr>
+        <tr class="click" ${cont('Fresh raw coconut water, India')}><td><b style="font-weight:500">Fresh raw, India</b></td><td class="num">not given</td><td class="num">n/a</td><td>From the coconut</td><td>${pastLink('25 Nov 23:31 · 00:55','talk 2')}</td></tr>
+        <tr class="click hl" ${cont('Natural coconut water, Europe')}><td class="hl"><b style="font-weight:500">Natural, Europe</b> <span class="fig">highest</span></td><td class="num">€1.50 – €3.50<span class="unv">unverified</span></td><td class="num">≈ ₹1,300 – ₹3,300</td><td>Specialty and organic shops</td><td>${pastLink('25 Nov 23:31 · 02:12','talk 2')}</td></tr>
+        <tr class="take"><td colspan="5"><b style="color:var(--text);font-weight:500">Takeaway:</b> Europe's retail price is far higher than India's bottled price. Juno said it couldn't verify current prices online, so treat the gap as a lead, not a fact.</td></tr>
+      </tbody></table></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:14px">
+      <span class="why">From</span>${pastLink('Wed 25 Nov 23:23','Bottled prices in India')}${pastLink('Wed 25 Nov 23:31','India vs Europe, raw')}<span class="why" style="margin-left:6px;white-space:nowrap">Also:</span>${pastLink('Thu 26 Nov 23:03','Distributor websites')}
+    </div>
+    <div class="next" style="margin-top:18px">
+      <div class="sec">Suggested next<span class="rule"></span></div>
+      <div class="grid3">
+        <div class="sug click" ${cont('Verify European retail prices')}><span class="spark">✦</span><b>Check the Europe prices</b><div class="why">The pick rests on an unverified range.</div></div>
+        <div class="sug click" ${cont('Shipping and duty to France')}><span class="spark">✦</span><b>Shipping and duty to France</b><div class="why">Needed before the margin tab means much.</div></div>
+        <div class="sug click" ${cont('Retailers selling coconut water in France')}><span class="spark">✦</span><b>Who stocks it in France</b><div class="why">25 Nov named Carrefour and Monoprix.</div></div>
+      </div>
+    </div>
+    ${cursor(1010,248)}
+  </div></section></div>`;
+}
+
+function mockP4(){
+  const mini = () => `<div class="minimap"><svg><path d="M70 60 C 90 60, 90 26, 112 26"/><path d="M70 60 C 90 60, 90 60, 112 60"/><path d="M70 60 C 90 60, 90 94, 112 94"/></svg>
+    <span class="mm r" style="left:4px;top:50px">Employment</span><span class="mm" style="left:112px;top:16px">Unemployment &lt; 4.9%</span>
+    <span class="mm" style="left:112px;top:50px">Participation · record</span><span class="mm" style="left:112px;top:84px">Emp. to pop. 63.3%</span></div>`;
+  return `<div class="talkwin P">
+    <aside class="col l"><div class="lights"><i></i><i></i><i></i></div>
+      <div class="pnl"><div class="ph"><span class="chev">▾</span><b>Sections</b></div><div class="pt" style="line-height:2;font-size:12px;color:var(--muted)">Talk<br>Day<br>Calendar<br>History<br>Journal</div></div>
+      <div class="pnl"><div class="ph"><span class="chev">▾</span><b>Memory</b></div><div class="pt">17.5 / 24 GB</div></div>
+    </aside>
+    <section class="mid">
+      <div style="font-weight:600;color:var(--muted)">Say something, or type below</div>
+      <div class="line"></div>
+      <div class="why">Press Space, or click the line.</div>
+      <div class="pnl" style="position:absolute;left:24px;bottom:24px;width:310px;background:var(--surface)">
+        <div class="ph"><b>Inset · in History</b><span class="x" style="color:var(--muted)">Coconut water prices · 25 Nov</span></div>
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="why">⠿ drag the map, or</span><span class="cta">Keep as panel</span></div>
+      </div>
+    </section>
+    <aside class="col r">
+      <div class="pnl"><div class="ph"><span class="chev">▾</span><b>Tasks</b><span class="x">⋯ ×</span></div><div class="pt">Morning brief 8:30 am · Evening wrap-up 7:30 pm</div></div>
+      <div class="pnl saved"><div class="ph"><span class="chev">▾</span><b>Map · AU employment</b><span class="x">⋯ ×</span></div><div class="pt">Kept · Sat 12 Dec 15:24 · click to open</div>${mini()}</div>
+      <div class="pnl saved"><div class="ph"><span class="chev">▸</span><b>Map · Sydney marketing jobs</b><span class="x">⋯ ×</span></div><div class="pt" style="margin-bottom:0">Kept · Fri 27 Nov 16:31 · folded</div></div>
+      <div class="pnl drop">Drop to keep "Coconut water prices" here</div>
+      <div class="why" style="margin:auto 6px 0;font-size:11px">Kept maps stay after a restart until you remove them (×).</div>
+    </aside>
+    <div class="pnl saved drag" style="left:560px;top:470px"><div class="ph"><span class="chev">▾</span><b>Map · Coconut water prices</b></div><div class="pt">25 Nov · 3 comparisons</div>
+      <div style="font-size:11px;border:1px solid var(--line);border-radius:6px;overflow:hidden">
+        <div style="display:grid;grid-template-columns:1.2fr 1fr;padding:4px 7px;background:var(--raised);color:var(--muted)"><span>Option</span><span>Per 500 ml</span></div>
+        <div style="display:grid;grid-template-columns:1.2fr 1fr;padding:4px 7px;border-top:1px solid var(--line)"><span>Bottled, India</span><span>₹10 – ₹30</span></div>
+        <div style="display:grid;grid-template-columns:1.2fr 1fr;padding:4px 7px;border-top:1px solid var(--line)"><span>Natural, Europe</span><span>€1.50 – €3.50</span></div></div></div>
+    ${cursor(800,500)}
+  </div>`;
+}
+
+const histSide = () => `<aside class="side"><div class="lights"><i></i><i></i><i></i></div>
+  <h4>History</h4><div class="conv on"><b>Conversations</b>89 since 25 Nov</div><div class="conv"><b>Pinned</b>3</div><div class="conv"><b>This week</b>31</div></aside>`;
+const subjTabs = (on) => `<div class="htabs">${[['All',89],['Job market',6],['News',8],['Coconut water',4],['Visa',2],['Astrology',2],['Car rego',3],['Reminders and day',9],['Other',11]].map(([t,n])=>`<span class="${t===on?'on':''} click">${t}<span class="n">${n}</span></span>`).join('')}</div>`;
+
+function mockP5(){
+  const row = (when, title, rec, dur, extra='') => `<div class="row click" ${cont(title)}><span class="t" style="font-size:12px">${when}</span><span><b>${title}</b><span class="why">${rec}</span></span><span class="t">${dur}${extra}</span></div>`;
+  return `<div class="win P">${histSide()}<section class="detail">
+    <div class="dhead" style="padding-bottom:0"><div style="display:flex;align-items:center"><h3>History</h3><span class="viewsw"><span class="on">List</span><span>Calendar</span></span></div>
+    <div class="meta">Subjects come from your conversation maps. A talk can be under two subjects.</div></div>
+    ${subjTabs('Job market')}
+    <div class="body hlist">
+      <div class="sec">Job market <span class="ct">· 6 conversations · 27 Nov – 12 Dec</span><span class="rule"></span></div>
+      ${row('Sat 12 Dec · 15:24','Today’s news → employment in Australia','Unemployment below 4.9%, participation at a record high, 63.3% employment-to-population','9 min',' · also News')}
+      ${row('Sat 12 Dec · 01:58','LinkedIn, marketing skills','Opened LinkedIn; which marketing skills to show','6 min')}
+      ${row('Fri 27 Nov · 18:18','Deep search: marketing roles by state','Brand strategy and marketing roles, compared by state; findings saved to a note','4 min')}
+      ${row('Fri 27 Nov · 17:50','Resume against a job ad','Pulled out the points the ad asks for','12 min')}
+      ${row('Fri 27 Nov · 16:31','Sydney job market for marketing roles','Top industries and companies, resume metrics, meetups','44 min')}
+      ${row('Wed 25 Nov · 22:08','Application materials','Kept refining application materials','5 min')}
+    </div>
+  </section></div>`;
+}
+
+function mockP6(){
+  // Dec 2026 starts on a Tuesday. Real conversation days from History.
+  const ev = {4:['Hello check'],5:['Hey, how are you?','Voice check'],6:['Install check','Reminder 9 am'],7:['Today’s news'],8:['News, voice','Reminders recap'],
+    9:['News brief','Today’s tasks','Voice check','+1 more'],11:['Reminders due','Today’s news','News: markets…','+5 more'],
+    12:['Employment in AU','Visa process','Today’s tasks…','+11 more']};
+  let cells = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<div class="hd">${d}</div>`).join('');
+  cells += `<div class="c out"><span class="d">30</span></div>`;
+  for (let d=1; d<=31; d++){
+    const e = (ev[d]||[]).map((x,i)=> x.startsWith('+') ? `<span class="more">${x}</span>` : `<span class="ev2 click ${d===12&&i===0?'hov':''}" ${cont(x)}>${x}</span>`).join('');
+    cells += `<div class="c ${d===12?'today':''}"><span class="d">${d}</span>${e}</div>`;
+  }
+  cells += `<div class="c out"><span class="d">1</span></div><div class="c out"><span class="d">2</span></div><div class="c out"><span class="d">3</span></div>`;
+  return `<div class="win P">${histSide()}<section class="detail">
+    <div class="dhead" style="padding-bottom:0"><div style="display:flex;align-items:center;gap:10px"><h3>December 2026</h3><span class="why">‹ ›  Today</span><span class="viewsw"><span>List</span><span class="on">Calendar</span></span></div>
+    <div class="meta">Each day lists its conversations. Click one to open it.</div></div>
+    ${subjTabs('All')}
+    <div class="body" style="padding-top:14px"><div class="cal" style="grid-auto-rows:minmax(0,auto)">${cells}</div>
+    <div class="pop" style="left:700px;top:182px;width:250px"><b>Sat 12 Dec · 15:24</b> <span class="t">· 9 min</span><div style="margin-top:4px">Today's news → employment in Australia</div><div class="row"><span class="why">Job market · News</span><span class="cta">Open</span></div></div>
+    ${cursor(745,160)}
+    </div>
+  </section></div>`;
+}
+
+const mocks = {A: mockA, B: mockB, C: mockC, P1: mockP1, P2: mockP2, P3: mockP3, P4: mockP4, P5: mockP5, P6: mockP6};
+document.querySelectorAll('.mount').forEach(m => { m.innerHTML = mocks[m.dataset.opt](); m.firstElementChild.classList.add(m.dataset.theme); });
+
+function go(label){
+  const t = document.getElementById('toast');
+  t.textContent = `Would open Talk: "Continuing: ${label} · 12 Dec", with that topic's facts and sources as context.`;
+  t.classList.add('on'); clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('on'), 2600);
+}
+function flip(){
+  const r = document.documentElement, cur = r.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  r.dataset.theme = cur === 'light' ? 'dark' : 'light';
+}
+// Screenshot mode: ?shot=A-dark renders just that window.
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot){
+  const [o, th] = shot.split('-');
+  document.body.classList.add('shot');
+  const w = document.createElement('div'); w.className = 'shotwrap';
+  w.innerHTML = mocks[o](); w.firstElementChild.classList.add(th);
+  w.firstElementChild.style.borderRadius = '0'; w.firstElementChild.style.border = '0';
+  document.querySelector('main').appendChild(w);
+}
+</script>
+</body>
+</html>
