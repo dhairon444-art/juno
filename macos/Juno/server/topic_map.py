@@ -30,7 +30,11 @@ import re
 import time
 
 STYLES = ("explore", "trail", "decide", "plan", "compare")
-STYLE_NAMES = {"explore": "Explore", "trail": "Trail", "decide": "Decide", "plan": "Plan", "compare": "Compare"}
+# v0.13.1 (owner, 12 Dec 2026): four plainly named styles. Trail (topics in order) is folded into Flow (the same
+# order, plus question diamonds), so "trail" is only read from older notes and treated as "decide".
+SHOWN = ("explore", "decide", "plan", "compare")
+STYLE_NAMES = {"explore": "Mind map", "trail": "Flow", "decide": "Flow", "plan": "Timeline", "compare": "Table"}
+MAP_SPLIT = "\n%% next map %%\n"   # between the separate maps of one style (one per unrelated subject)
 MAX_NODES = 48
 MAX_NEW_SUGGESTIONS = 3
 MAX_MODEL_DETAILS = 3    # D lines per turn
@@ -51,12 +55,13 @@ PROMPT = (
     "D id ? \"question?\"      a question left open about this topic\n"
     "D id d \"decision\"       something the user decided\n"
     "S style                   explore (learning about a subject), decide (a choice, should I, steps), "
-    "plan (dates, weeks, order), compare (two or more options side by side) or trail (the talk jumps around)\n"
+    "plan (dates, weeks, order) or compare (two or more options side by side)\n"
     "Rules: ids are one or two lowercase words joined by _. Labels are short noun phrases of 1 to 3 words, never "
     "sentences. Reuse the existing id when the topic is already on the map; never reuse an id for a different "
-    "topic. The main subject is id root; if the map is empty, start with C root \"subject\". The parent is the "
-    "existing topic the new one is a part of; when the talk moves to a different subject, the parent is root, "
-    "not the last topic. Use V only when options are weighed on the same points. Numbers are noted "
+    "topic. The first subject is id root; if the map is empty, start with C root \"subject\". The parent is the "
+    "existing topic the new one is a part of, never just the last topic. When the talk turns to a subject that "
+    "is unrelated to everything on the map, write < new: it starts its own separate map. When the talk comes "
+    "back to an earlier subject, put it under that subject's topics. Use V only when options are weighed on the same points. Numbers are noted "
     "automatically, so D lines are for reasons, open questions and decisions. Never invent what was not said. "
     "For small talk write only END.\n\n"
     "Example 1, empty map. User: I'm thinking of studying in Canada. Assistant: Good choice; you'll need a study "
@@ -74,9 +79,12 @@ PROMPT = (
     "C term1 \"First term Toronto\" < city\nW term1 \"First term\"\nC housing \"Toronto housing\" < term1\n"
     "W housing \"By July\"\nN move \"Moving to Vancouver\" < city\nW move \"Spring\"\nS plan\n"
     "D term1 d \"First term in Toronto\"\nEND\n\n"
-    "Example 4, same talk later, a new subject. User: Also, how's the weather back home? Assistant: Sydney has a "
-    "heat warning this week.\n"
-    "C weather \"Sydney weather\" < root\nC heat \"Heat warning\" < weather\nEND\n\n"
+    "Example 4, same talk later, an unrelated subject. User: Different thing, how's the weather back home? "
+    "Assistant: Sydney has a heat warning this week.\n"
+    "C weather \"Sydney weather\" < new\nC heat \"Heat warning\" < weather\nEND\n\n"
+    "Example 5, same talk later, back to the first subject. User: Is rent cheaper near campus in Toronto? "
+    "Assistant: A little; shared flats are the cheapest.\n"
+    "C rent \"Rent prices\" < costs\nD rent r \"Shared flats are cheapest\"\nEND\n\n"
 )
 
 _LINE_CN = re.compile(r'^([CN])\s+([A-Za-z0-9_]{1,32})\s+"?([^"<|]{1,60}?)"?\s*(?:<\s*([A-Za-z0-9_]{1,32}))?\s*$')
@@ -107,6 +115,9 @@ _R_DECIDE = re.compile(r"\b(should i|is it worth|worth it|do i need|decide|decis
 _R_PLAN = re.compile(r"\b(plan|schedule|itinerary|timeline|week \w+|weeks?|days?|months?|tomorrow|next (week|month)|"
                      r"first\b.*\bthen|deadline|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|"
                      r"january|february|march|april|may|june|july|august|september|october|november|december|history)\b", re.I)
+_SHIFT = re.compile(r"\b(different (thing|topic|question|subject)|something (else|different)|unrelated|change (of )?(the )?"
+                    r"subject|new (topic|subject|question)|on another note|switching gears|totally different|random "
+                    r"question|by the way|anyway|moving on)\b", re.I)
 _REASON = {"explore": "exploring a subject", "trail": "the talk moves between subjects", "decide": "a choice or a question",
            "plan": "times and phases in order", "compare": "options side by side"}
 
@@ -152,6 +163,10 @@ def similar_detail(a: str, b: str) -> bool:
 
 
 _STOP = {"a", "an", "the", "of", "in", "on", "and", "for", "to", "with", "at", "by"}
+_COMMON = set("i me my you your it its is are was be do does did can could should would will what which who how why "
+              "when where this that these those there here about back more less some any just so but or not no yes "
+              "get go going thing things like want need know think tell say said also than then now really very "
+              "good best better much many one two".split())
 
 
 def same_topic(a: str, b: str) -> bool:
@@ -338,6 +353,43 @@ class TopicMap:
             self.turn_topic[self.turn] = ctx["first_cov"]
         return used
 
+    # ---------------- subjects (v0.13.1) ----------------
+    def subject_of(self, nid: str) -> str:
+        hops = 0
+        while self.nodes.get(nid, {}).get("p") and hops < 16:
+            nid, hops = self.nodes[nid]["p"], hops + 1
+        return nid
+
+    def subjects(self) -> list[str]:
+        """The separate maps: one per unrelated subject, in the order they came up."""
+        return [k for k in self.order if not self.nodes[k].get("p")]
+
+    def _words(self, nid: str) -> set[str]:
+        n = self.nodes[nid]
+        text = n["l"] + " " + nid.replace("_", " ") + " " + " ".join(d["t"] for d in n.get("d") or [])
+        return set(_norm_words(text)) - _STOP
+
+    def _related(self, label: str, within: str | None = None, user: str = "") -> str | None:
+        """The topic a new label belongs under, judged by the words it shares with each subject's topics, ids
+        and details: half the label's words, or two content words of what the user said. None when it is
+        unrelated to every subject on the map."""
+        lw = set(_norm_words(label)) - _STOP
+        uw = set(_norm_words(user)) - _STOP - _COMMON
+        if not lw:
+            return None
+        best, best_key = None, (0, 0)
+        for sid in ([within] if within else self.subjects()):
+            members = [k for k in self.order if self.subject_of(k) == sid]
+            tree = set().union(*(self._words(k) for k in members)) if members else set()
+            if len(lw & tree) * 2 < len(lw) and len(uw & tree) < 2:
+                continue
+            # under the topic that shares the most words (a subject's own centre on a tie)
+            node = max(members, key=lambda k: (len(lw & self._words(k)), len(uw & self._words(k)), k == sid))
+            key = (len(lw & tree) + len(uw & tree), len(lw & self._words(node)))
+            if key > best_key:
+                best, best_key = node, key
+        return best
+
     def _resolve(self, nid: str) -> str:
         nid = self._ctx["remap"].get(nid, nid)
         hops = 0
@@ -397,6 +449,15 @@ class TopicMap:
                             used += 1
                             continue
                     p = parent if parent in self.nodes and parent != nid else ("root" if "root" in self.nodes and nid != "root" else None)
+                    if parent == "new":
+                        # the talker calls it a new subject: a separate map, unless its words tie it to a subject
+                        # already on the map (coming back to an earlier subject)
+                        p = self._related(label, user=ctx["user"] or "")
+                    elif p and not self.nodes[p].get("p") and _SHIFT.search(ctx["user"] or "") \
+                            and not self._related(label, within=p, user=ctx["user"] or ""):
+                        # put under a subject's centre while the user says the talk moves on, and sharing no
+                        # words with that subject: a separate map (or the earlier subject it does relate to)
+                        p = self._related(label)
                     self.nodes[nid] = {"l": label, "p": p, "sug": self.turn}
                     self.order.append(nid)
                     if kind == "N":
@@ -483,6 +544,8 @@ class TopicMap:
             rule = "plan"
         elif _R_DECIDE.search(user or "") or any(n.get("q") and n.get("cov") == self.turn for n in self.nodes.values()):
             rule = "decide"
+        if hint == "trail":
+            hint = "decide"
         want = rule or hint or self.auto
         if want == "compare" and len(options) < 2:
             want = self.auto
@@ -501,15 +564,37 @@ class TopicMap:
             self._candidate = (want, self.turn)
 
     def set_style(self, style: str | None) -> None:
+        style = "decide" if style == "trail" else style
         self.pinned = style if style in STYLES else None
 
     # ---------------- Mermaid ----------------
+    def _scope(self, sid: str) -> "TopicMap":
+        """A view of one subject's map: its topics, its turns and the comparison cells said in those turns."""
+        sub = TopicMap.__new__(TopicMap)
+        sub.__dict__ = dict(self.__dict__)
+        keep = {k for k in self.order if self.subject_of(k) == sid}
+        sub.nodes = {k: self.nodes[k] for k in keep}
+        sub.order = [k for k in self.order if k in keep]
+        sub.turn_topic = {t: k for t, k in self.turn_topic.items() if k in keep}
+        sub.cells = [c for c in self.cells if c.get("turn") in sub.turn_topic]
+        return sub
+
     def mermaid(self, style: str, narrow: bool = True) -> str | None:
+        """One diagram per unrelated subject, joined by MAP_SPLIT; each after the first starts with a
+        "%% map: label %%" line naming its subject."""
         if self.empty():
             return None
-        fn = {"explore": self._explore, "trail": self._trail, "decide": self._decide,
-              "plan": self._plan_stack if narrow else self._plan, "compare": self._compare}[style]
-        return fn()
+        name = {"explore": "_explore", "trail": "_decide", "decide": "_decide",
+                "plan": "_plan_stack" if narrow else "_plan", "compare": "_compare"}[style]
+        subs = self.subjects()
+        if len(subs) <= 1:
+            return getattr(self, name)()
+        parts = []
+        for sid in subs:
+            src = getattr(self._scope(sid), name)()
+            if src:
+                parts.append(f"%% map: {_clean_label(self.nodes[sid]['l'])} %%\n{src}")
+        return MAP_SPLIT.join(parts) or None
 
     def _classes(self, out: list, cls: dict) -> None:
         for c, ids in cls.items():
@@ -529,14 +614,7 @@ class TopicMap:
             for k in self.children(nid):
                 if depth < 5:
                     walk(k, depth + 1)
-        roots = [k for k in self.order if not self.nodes[k].get("p")]
-        if len(roots) > 1:   # more than one subject: a plain centre
-            out.append('  n__talk(("This talk"))')
-            out.append("    :::cov")
-            for r in roots:
-                walk(r, 1)
-        else:
-            walk(roots[0], 0)
+        walk(self.subjects()[0], 0)   # mermaid() hands each subject its own map
         return "\n".join(out)
 
     def _path(self) -> list[str]:
@@ -683,14 +761,14 @@ class TopicMap:
 
     def event(self) -> dict:
         maps = {}
-        for s in STYLES:
+        for s in SHOWN:
             try:
                 maps[s] = self.mermaid(s, narrow=True)
             except Exception:
                 maps[s] = None
         return {"t": "topicmap", "turn": self.turn, "auto": self.auto, "style": self.style(), "pinned": self.pinned,
                 "reason": f"Pinned to {STYLE_NAMES[self.pinned]} for this talk" if self.pinned else self.reason,
-                "maps": maps, "outline": self.outline(), "ms": round(self.last_ms)}
+                "maps": maps, "outline": self.outline(), "subjects": len(self.subjects()), "ms": round(self.last_ms)}
 
     def to_state(self) -> dict:
         return {"nodes": self.nodes, "order": self.order, "turn_topic": self.turn_topic, "cells": self.cells,
@@ -710,32 +788,46 @@ class TopicMap:
             tm.turn = int(d.get("turn") or 0)
             tm.auto = d.get("auto") if d.get("auto") in STYLES else "explore"
             tm.pinned = d.get("pinned") if d.get("pinned") in STYLES else None
+            tm.auto = "decide" if tm.auto == "trail" else tm.auto
+            tm.pinned = "decide" if tm.pinned == "trail" else tm.pinned
             tm.reason = "Auto: " + _REASON[tm.auto]
         except (TypeError, ValueError, AttributeError):
             return cls()
         return tm
 
-    def note_section(self) -> str:
-        """The map for the session note: Mermaid in the vault's bright style, the lists, and the state (hidden)."""
-        if self.empty():
-            return ""
-        style = self.style()
-        src = self.mermaid(style, narrow=False) or self.mermaid("explore", narrow=False) or ""
+    @staticmethod
+    def _bright(src: str) -> str:
+        """A diagram in the vault's bright style (Obsidian draws without the app's CSS)."""
         if src.startswith(("flowchart", "block-beta")):
-            src = re.sub(r"  classDef (cov|cur|sug|gap|head|rowh) stroke-width:1px", lambda m: "  classDef " + m.group(1) + " " + {
+            return re.sub(r"  classDef (cov|cur|sug|gap|head|rowh) stroke-width:1px", lambda m: "  classDef " + m.group(1) + " " + {
                 "cov": "fill:#7dd3fc,stroke:#0c4a6e,color:#0b0b0d",
                 "cur": "fill:#fde047,stroke:#713f12,color:#0b0b0d,stroke-width:2px",
                 "sug": "fill:#ffffff,stroke:#9ca3af,color:#4b5563,stroke-dasharray:4 3",
                 "gap": "fill:#ffffff,stroke:#9ca3af,color:#4b5563,stroke-dasharray:4 3",
                 "head": "fill:#c4b5fd,stroke:#4c1d95,color:#0b0b0d",
                 "rowh": "fill:#86efac,stroke:#14532d,color:#0b0b0d"}[m.group(1)], src)
-        elif src.startswith("mindmap"):
-            # Obsidian draws mindmap classes without the app's CSS: mark the suggestions in the label instead.
+        if src.startswith("mindmap"):
+            # mindmap classes: mark the suggestions in the label instead
             lines = src.splitlines()
             for i, l in enumerate(lines):
                 if l.strip() == ":::sug" and i > 0:
                     lines[i - 1] = re.sub(r'\("', '("○ ', lines[i - 1], count=1)
-            src = "\n".join(l for l in lines if not l.strip().startswith(":::"))
+            return "\n".join(l for l in lines if not l.strip().startswith(":::"))
+        return src
+
+    def note_section(self) -> str:
+        """The map for the session note: Mermaid in the vault's bright style, the lists, and the state (hidden)."""
+        if self.empty():
+            return ""
+        style = self.style()
+        everything = self.mermaid(style, narrow=False) or self.mermaid("explore", narrow=False) or ""
+        parts = everything.split(MAP_SPLIT)
+        blocks: list[str] = []
+        for part in parts:
+            title, _, rest = part.partition("\n") if part.startswith("%% map: ") else ("", "", part)
+            if len(parts) > 1:   # v0.13.1: unrelated subjects are separate maps, each under its own heading
+                blocks += ["### " + title[len("%% map: "):].rstrip(" %"), ""]
+            blocks += ["```mermaid", self._bright(rest), "```", ""]
         covered = [self.nodes[k]["l"] for k in self.order if self.nodes[k].get("cov")]
         open_ = [self.nodes[k]["l"] for k in self.open_suggestions()]
         mark = {"#": "#", "r": "→", "?": "?", "d": "✓"}
@@ -749,7 +841,7 @@ class TopicMap:
             "%% topic-map start %%",
             "## Topic map", "",
             f"Style: {STYLE_NAMES[style]}" + (" (picked by hand)" if self.pinned else " (picked by Juno)"), "",
-            "```mermaid", src, "```", "",
+            *blocks,
             "**Talked about:** " + (", ".join(covered) or "nothing yet"), "",
             "**Still to explore:** " + (", ".join(open_) or "nothing open"), "",
             *(["**Details:** # number · → reason · ? open · ✓ decided", "", *det, ""] if det else []),

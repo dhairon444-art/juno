@@ -33,17 +33,19 @@ struct TopicRow: Identifiable, Equatable {
 final class TopicMapStore: ObservableObject {
     static let shared = TopicMapStore()
 
-    struct Style: Identifiable { let id: String; let name: String; let symbol: String; let what: String }
+    // v0.13.1 (owner, 12 Dec 2026): Auto plus four plainly named styles. Trail is folded into Flow (the same
+    // order of topics, plus question diamonds); the engine reads an old "trail" as Flow.
+    struct Style: Identifiable { let id: String; let name: String; let symbol: String }
     static let styles: [Style] = [
-        Style(id: "explore", name: "Explore", symbol: "circle.hexagongrid", what: "A mind map of the subject"),
-        Style(id: "trail", name: "Trail", symbol: "point.topleft.down.to.point.bottomright.curvepath", what: "Topics in the order you raised them"),
-        Style(id: "decide", name: "Decide", symbol: "arrow.triangle.branch", what: "Questions, choices and what follows"),
-        Style(id: "plan", name: "Plan", symbol: "calendar.day.timeline.left", what: "Phases and times in order"),
-        Style(id: "compare", name: "Compare", symbol: "tablecells", what: "Options side by side, as a table"),
+        Style(id: "explore", name: "Mind map", symbol: "circle.hexagongrid"),
+        Style(id: "decide", name: "Flow", symbol: "arrow.triangle.branch"),
+        Style(id: "plan", name: "Timeline", symbol: "calendar.day.timeline.left"),
+        Style(id: "compare", name: "Table", symbol: "tablecells"),
     ]
+    static func name(_ id: String) -> String { styles.first { $0.id == (id == "trail" ? "decide" : id) }?.name ?? "Mind map" }
     static let emptyText: [String: String] = [
-        "plan": "Plan fills in when the talk has times or phases, like weeks or \"before you go\".",
-        "compare": "Compare fills in once two options are weighed, like Tokyo or Kyoto.",
+        "plan": "Timeline fills in when the talk has times or phases, like weeks or \"before you go\".",
+        "compare": "Table fills in once two options are weighed, like Tokyo or Kyoto.",
     ]
 
     @Published private(set) var turn = 0
@@ -53,8 +55,9 @@ final class TopicMapStore: ObservableObject {
     @Published private(set) var maps: [String: String] = [:]
     @Published private(set) var rows: [TopicRow] = []
     @Published private(set) var lastMs = 0
+    @Published private(set) var subjects = 1   // separate maps: one per unrelated subject
 
-    var style: String { pinned ?? auto }
+    var style: String { let s = pinned ?? auto; return s == "trail" ? "decide" : s }
     var isEmpty: Bool { rows.isEmpty }
     var covered: Int { rows.filter { $0.status != "sug" }.count }
     var open: Int { rows.filter { $0.status == "sug" }.count }
@@ -62,7 +65,7 @@ final class TopicMapStore: ObservableObject {
 
     func apply(_ e: [String: Any]) {
         if (e["reset"] as? Bool) == true {
-            turn = 0; auto = "explore"; pinned = nil; reason = ""; maps = [:]; rows = []
+            turn = 0; auto = "explore"; pinned = nil; reason = ""; maps = [:]; rows = []; subjects = 1
             return
         }
         turn = e["turn"] as? Int ?? turn
@@ -70,6 +73,7 @@ final class TopicMapStore: ObservableObject {
         pinned = e["pinned"] as? String
         reason = e["reason"] as? String ?? ""
         lastMs = e["ms"] as? Int ?? 0
+        subjects = e["subjects"] as? Int ?? 1
         maps = ((e["maps"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? String }
         rows = ((e["outline"] as? [[String: Any]]) ?? []).map { d in
             TopicRow(id: d["id"] as? String ?? UUID().uuidString, label: d["label"] as? String ?? "",
@@ -85,7 +89,7 @@ final class TopicMapStore: ObservableObject {
     /// nil = Auto. Applied here at once; the engine pins it for the talk and the note.
     func pick(_ id: String?, web: WebController) {
         pinned = id
-        if id != nil { reason = "Pinned to \(Self.styles.first { $0.id == id }?.name ?? "") for this talk" }
+        if let id { reason = "\(Self.name(id)) for this talk" }
         web.sendToEngine(["type": "topic_style", "style": id ?? "auto"])
     }
 
@@ -109,7 +113,7 @@ final class TopicMapStore: ObservableObject {
               let e = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         apply(e)
         if let s = UserDefaults.standard.string(forKey: "JunoDemoTopicStyle"), Self.styles.contains(where: { $0.id == s }) {
-            pinned = s; reason = "Pinned to \(Self.styles.first { $0.id == s }!.name) for this talk"
+            pinned = s; reason = "\(Self.name(s)) for this talk"
         }
         let pairs = ((e["turns"] as? [[String]]) ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
         return pairs.isEmpty ? nil : pairs
@@ -130,18 +134,16 @@ struct TopicMapPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text(store.isEmpty ? "No topics yet" : "\(store.covered) talked · \(store.open) open"
+                     + (store.subjects > 1 ? " · \(store.subjects) maps" : "")
                      + (store.detailCount > 0 ? " · \(store.detailCount) details" : ""))
                     .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Mono.muted).lineLimit(1)
                     .help("\(store.covered) topics talked about, \(store.open) worth exploring next, "
+                          + (store.subjects > 1 ? "\(store.subjects) separate maps for unrelated subjects, " : "")
                           + "\(store.detailCount) details: numbers, reasons, open questions and decisions")
                 Spacer(minLength: 4)
                 styleMenu
             }
             .padding(.bottom, 3)
-            if !store.reason.isEmpty {
-                Text(store.reason).font(.system(size: 10.5)).foregroundStyle(Mono.faint).lineLimit(1)
-                    .padding(.bottom, 4)
-            }
             if sideBySide {
                 GeometryReader { g in
                     HStack(spacing: 8) {
@@ -178,22 +180,22 @@ struct TopicMapPanel: View {
 
     private func syncEngine() { web.sendToEngine(["type": "topics", "on": TopicMapStore.panelShowing]) }
 
+    /// Auto (the default) and the four styles. A style that can't draw this talk yet is greyed out.
     private var styleMenu: some View {
-        let current = TopicMapStore.styles.first { $0.id == store.style }
-        return Menu {
+        Menu {
             Button { store.pick(nil, web: web) } label: {
-                Label("Auto: Juno picks as the talk changes", systemImage: store.pinned == nil ? "checkmark" : "sparkles")
+                Label("Auto", systemImage: store.pinned == nil ? "checkmark" : "sparkles")
             }
             Divider()
             ForEach(TopicMapStore.styles) { s in
                 Button { store.pick(s.id, web: web) } label: {
-                    Label("\(s.name): \(s.what)", systemImage: store.pinned == s.id ? "checkmark" : s.symbol)
+                    Label(s.name, systemImage: store.pinned == s.id ? "checkmark" : s.symbol)
                 }
+                .disabled(!store.isEmpty && store.maps[s.id] == nil)
             }
         } label: {
             HStack(spacing: 4) {
-                Text((store.pinned == nil ? "Auto · " : "") + (current?.name ?? "Explore"))
-                    .font(.system(size: 11))
+                Text(store.pinned == nil ? "Auto" : TopicMapStore.name(store.style)).font(.system(size: 11))
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
             .foregroundStyle(Mono.text)
@@ -202,8 +204,10 @@ struct TopicMapPanel: View {
             .contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("How the map is drawn. Auto picks from the talk; picking one keeps it for this talk.")
-        .accessibilityLabel("Map style: \(current?.name ?? "")\(store.pinned == nil ? ", automatic" : "")")
+        .help(store.pinned == nil ? "Auto: showing \(TopicMapStore.name(store.style)), picked from the talk"
+                                  : "\(TopicMapStore.name(store.style)) for this talk")
+        .accessibilityLabel(store.pinned == nil ? "Map style: Auto, showing \(TopicMapStore.name(store.style))"
+                                                : "Map style: \(TopicMapStore.name(store.style))")
     }
 
     private var outline: some View {

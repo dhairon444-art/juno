@@ -13,6 +13,11 @@
   body { font:12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; -webkit-font-smoothing:antialiased; overflow:auto; }
   #m { min-height:100%; display:flex; align-items:flex-start; justify-content:flex-start; padding:8px 6px; box-sizing:border-box; }
   #m svg { flex:none; margin:0 auto; height:auto; }
+  /* v0.13.1: one map per unrelated subject, stacked, each with its subject as a small caption */
+  #m.multi { flex-direction:column; align-items:stretch; gap:6px; }
+  .map { display:flex; flex-direction:column; align-items:center; }
+  .map + .map { border-top:1px solid var(--line); padding-top:8px; }
+  .cap { align-self:flex-start; font-size:10.5px; color:var(--faint); margin:0 0 2px 2px; }
   .empty { color:var(--faint); font-size:11.5px; text-align:center; margin:28px auto 0; max-width:220px; line-height:1.45; }
   svg .edgePath path, svg path.flowchart-link { stroke:var(--faint) !important; }
   svg path.edge { stroke:var(--faint) !important; stroke-width:1.4px !important; }
@@ -74,21 +79,34 @@
     init();
     last = Object.assign({}, d, { scheme });
     if (!d || !d.src) { box.innerHTML = `<div class="empty">${d && d.empty ? d.empty : "Talk for a bit and the topics appear here."}</div>`; return; }
-    try {
-      const { svg } = await mermaid.render("t" + (++seq), d.src);
-      box.innerHTML = svg;
-    } catch (e) {
-      box.innerHTML = `<div class="empty">This style can't draw the talk yet. Pick another one above.</div>`;
-      post({ error: String(e && e.message || e).slice(0, 200) });
-      return;
+    // Separate maps (one per unrelated subject) come joined by a "%% next map %%" line.
+    const parts = d.src.split("\n%% next map %%\n");
+    const out = [];
+    for (const part of parts) {
+      let cap = "", src = part;
+      const m = part.match(/^%% map: (.*?) %%\n/);
+      if (m) { cap = m[1]; src = part.slice(m[0].length); }
+      try {
+        const { svg } = await mermaid.render("t" + (++seq), src);
+        out.push({ cap, svg });
+      } catch (e) {
+        post({ error: String(e && e.message || e).slice(0, 200) });
+      }
     }
-    const sv = box.querySelector("svg"), vb = sv && sv.viewBox && sv.viewBox.baseVal;
-    if (vb && vb.width) {
+    if (!out.length) { box.innerHTML = `<div class="empty">This style can't draw the talk yet. Pick another one above.</div>`; return; }
+    box.classList.toggle("multi", out.length > 1);
+    box.innerHTML = out.length > 1
+      ? out.map((o) => `<div class="map"><div class="cap"></div>${o.svg}</div>`).join("")
+      : out[0].svg;
+    if (out.length > 1) box.querySelectorAll(".cap").forEach((c, i) => { c.textContent = out[i].cap; });
+    box.querySelectorAll("svg").forEach((sv) => {
+      const vb = sv.viewBox && sv.viewBox.baseVal;
+      if (!vb || !vb.width) return;
       // Shrink to fit, but never below 75%: past that the labels can't be read, so the panel scrolls instead.
       const room = box.clientWidth - 12;
       sv.style.maxWidth = "none";
       sv.style.width = (vb.width > room ? Math.max(room, vb.width * 0.75) : vb.width) + "px";
-    }
+    });
     box.querySelectorAll("g.sug").forEach((g) => g.addEventListener("click", () => post({ pick: g.textContent.trim().replace(/^[○●]\s*/, "") })));
     // Keep the latest topic in view.
     const cur = box.querySelector("g.cur");

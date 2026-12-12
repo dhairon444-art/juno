@@ -516,6 +516,7 @@ struct HistoryDetail: View {
     /// the Key points section.
     struct NoteParts {
         var map: String?
+        var maps: [(title: String, source: String)] = []   // v0.13.1: one per unrelated subject
         var talked = ""
         var open = ""
         var recap: String?
@@ -532,6 +533,16 @@ struct HistoryDetail: View {
         var p = NoteParts()
         if let sec = between(text, "%% topic-map start %%", "%% topic-map end %%") {
             if let src = between(sec, "```mermaid\n", "\n```") { p.map = src }
+            // v0.13.1: unrelated subjects are saved as separate maps, each under a "### subject" heading
+            var title = "", rest = Substring(sec)
+            while let r1 = rest.range(of: "```mermaid\n"), let r2 = rest.range(of: "\n```", range: r1.upperBound..<rest.endIndex) {
+                if let h = rest[..<r1.lowerBound].components(separatedBy: "\n").last(where: { $0.hasPrefix("### ") }) {
+                    title = String(h.dropFirst(4))
+                }
+                p.maps.append((title: title, source: String(rest[r1.upperBound..<r2.lowerBound])))
+                title = ""
+                rest = rest[r2.upperBound...]
+            }
             for l in sec.components(separatedBy: "\n") {
                 if l.hasPrefix("**Talked about:** ") { p.talked = String(l.dropFirst(18)) }
                 if l.hasPrefix("**Still to explore:** ") { p.open = String(l.dropFirst(22)) }
@@ -676,7 +687,16 @@ struct HistoryDetail: View {
                         Spacer()
                         Text("\(Self.count(p.talked)) talked · \(Self.count(p.open)) open").font(.caption).foregroundStyle(.secondary)
                     }
-                    MermaidBlock(source: map)
+                    if p.maps.count > 1 {
+                        ForEach(Array(p.maps.enumerated()), id: \.offset) { _, m in
+                            if !m.title.isEmpty {
+                                Text(m.title).font(.caption).foregroundStyle(.secondary).padding(.top, 2)
+                            }
+                            MermaidBlock(source: m.source)
+                        }
+                    } else {
+                        MermaidBlock(source: map)
+                    }
                     if !p.open.isEmpty {
                         Text("Still to explore: \(p.open)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }

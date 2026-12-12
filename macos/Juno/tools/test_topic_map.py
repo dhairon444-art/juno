@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
-from topic_map import TopicMap, key_figure, replace_note_section, rule_numbers, small_talk  # noqa: E402
+from topic_map import MAP_SPLIT, SHOWN, TopicMap, key_figure, replace_note_section, rule_numbers, small_talk  # noqa: E402
 
 TURNS = [
     ("I want to plan two weeks in Japan in April.",
@@ -89,6 +89,44 @@ def news_checks() -> None:
     print("news ok:", heat, tm.alias)
 
 
+def subject_checks() -> None:
+    """v0.13.1: an unrelated subject starts its own map (the talker's "< new", or the user moving on while the
+    talker files it under the first subject); coming back to an earlier subject attaches to that map."""
+    tm = TopicMap()
+    for user, reply, out in EBIKE:
+        tm.apply(out, user, reply)
+    # 1. the talker says new
+    tm.apply('C cook "Cooking tonight" < new\nC curry "Chickpea curry" < cook\nEND', "What should I cook tonight?")
+    assert tm.subjects() == ["root", "cook"], tm.subjects()
+    assert tm.subject_of("curry") == "cook"
+    # 2. the talker files it under root, but the user moved on and it shares no words with the first subject
+    tm.apply('C film "Weekend film" < root\nEND', "Different thing: any good films this weekend?")
+    assert tm.subjects() == ["root", "cook", "film"], tm.subjects()
+    # ... while a related topic under root stays where it is, even with a shift word
+    tm.apply('C battery "E-bike battery range" < root\nEND', "Anyway, how far does an e-bike battery go?")
+    assert tm.subject_of("battery") == "root"
+    # 3. back to an earlier subject: "< new" with words of that subject attaches there
+    tm.apply('C theft "Hub motor theft" < new\nEND', "Back to the bike: is a hub motor stolen more?")
+    assert tm.subject_of("theft") == "root" and tm.nodes["theft"]["p"] == "motor", tm.nodes["theft"]
+    tm.apply('C spice "Curry spices" < new\nEND', "What spices go in the curry?")
+    assert tm.subject_of("spice") == "cook", tm.nodes["spice"]
+    ev = tm.event()
+    assert ev["subjects"] == 3 and set(ev["maps"]) == set(SHOWN), ev["maps"].keys()
+    for st in ("explore", "decide"):
+        parts = ev["maps"][st].split(MAP_SPLIT)
+        assert len(parts) == 3 and all(p.startswith("%% map: ") for p in parts), (st, ev["maps"][st][:300])
+        assert "n_cook" not in parts[0] and "n_cook" in parts[1] and "n_film" in parts[2]
+    assert "This talk" not in ev["maps"]["explore"]
+    note = tm.note_section()
+    assert note.count("```mermaid") == 3 and "### Cooking tonight" in note, note[:800]
+    back = TopicMap.from_note(note)
+    assert back.subjects() == tm.subjects()
+    # old notes: a pinned or picked Trail reads as Flow
+    tm.set_style("trail"); assert tm.style() == "decide"
+    print("subjects ok:", tm.subjects())
+    print("--- explore, three maps\n" + ev["maps"]["explore"])
+
+
 def main() -> int:
     tm = TopicMap()
     for user, out in TURNS:
@@ -119,6 +157,7 @@ def main() -> int:
     print("--- note\n" + tm.note_section()[:600])
     details_checks()
     news_checks()
+    subject_checks()
     print("OK")
     return 0
 
