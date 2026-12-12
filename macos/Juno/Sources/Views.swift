@@ -35,8 +35,14 @@ struct ContentView: View {
     @ObservedObject private var layout = PanelLayout.shared
     @ObservedObject private var sizes = PaneSizes.shared
 
-    /// The right column: on Talk when it's shown (toolbar button), and on every page while it holds the sections.
-    private var rightVisible: Bool { (ui.tab == .talk && prefs.showThinking) || layout.side(of: .sections) == .right }
+    /// The right column (v0.15.1, owner): no button; on Talk it shows while it holds panels and hides when empty
+    /// (drag a panel to the window's right edge, or "Move to the right", to bring it back). On every page while it
+    /// holds the sections.
+    private var rightVisible: Bool {
+        (ui.tab == .talk && !layout.panels(.right).isEmpty) || layout.side(of: .sections) == .right
+    }
+    /// The left column: the toolbar's sidebar button (⌥⌘T) shows and hides it; remembered; Reset layout shows it.
+    private var leftVisible: Bool { layout.leftShown }
     /// v0.14 bottom area: on Talk while it holds a panel (and on every page while it holds the sections).
     private var bottomVisible: Bool {
         !layout.panels(.bottom).isEmpty && (ui.tab == .talk || layout.side(of: .sections) == .bottom)
@@ -44,16 +50,21 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { g in
-        let cols = sizes.columnWidths(total: Double(g.size.width), rightShown: rightVisible)
+        let cols = sizes.columnWidths(total: Double(g.size.width), leftShown: leftVisible, rightShown: rightVisible)
         let bottomH = sizes.bottomHeight(total: Double(g.size.height))
         VStack(spacing: 0) {
         HStack(spacing: 0) {
             // v0.9: panels on both sides; only the voice line in the middle stays put.
             // v0.10.4: both columns resize from the thin line on their inner edge; the middle takes the rest.
-            PanelColumn(side: .left).frame(width: cols.left)
-            PaneDivider(direction: .columns, sign: 1, current: { cols.left }, update: { v in
-                sizes.setWidth(.left, min(v, Double(g.size.width) - cols.right - PaneSizes.middleMin))
-            }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.left) })
+            if leftVisible {
+                Group {
+                    PanelColumn(side: .left).frame(width: cols.left)
+                    PaneDivider(direction: .columns, sign: 1, current: { cols.left }, update: { v in
+                        sizes.setWidth(.left, min(v, Double(g.size.width) - cols.right - PaneSizes.middleMin))
+                    }, onEnd: sizes.save, onDoubleClick: { sizes.resetWidth(.left) })
+                }
+                .transition(.move(edge: .leading))
+            }
             Group {
                 switch ui.tab {
                 case .talk: talkView
@@ -83,6 +94,10 @@ struct ContentView: View {
             // Hidden when empty: drag a panel to the window's bottom edge to bring the area back.
             if !bottomVisible && ui.tab == .talk { BottomDropStrip() }
         }
+        .overlay(alignment: .trailing) {
+            // Same for the right column: hidden while empty; drag a panel to the window's right edge.
+            if !rightVisible && ui.tab == .talk { RightDropStrip() }
+        }
         if bottomVisible {
             // v0.14 (owner's pick A): full width under all three columns; the line on top sets its height.
             Group {
@@ -96,6 +111,7 @@ struct ContentView: View {
         }
         }
         .animation(.snappy(duration: 0.25), value: rightVisible)
+        .animation(.snappy(duration: 0.25), value: leftVisible)
         .animation(.snappy(duration: 0.25), value: bottomVisible)
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 640, minHeight: 560)
@@ -105,13 +121,14 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 10) {
-                    if ui.tab == .talk {
-                        TalkMoreMenu()
-                        Toggle(isOn: $prefs.showThinking) { Image(systemName: "sidebar.right") }
-                            .toggleStyle(.button)
-                            .help(prefs.showThinking ? "Fold away the panels on the right (⌥⌘T)" : "Show the panels on the right (⌥⌘T)")
-                            .accessibilityLabel("Work panel")
+                    if ui.tab == .talk { TalkMoreMenu() }
+                    // v0.15.1 (owner): the sidebar button is for the LEFT column, on every page.
+                    Toggle(isOn: Binding(get: { layout.leftShown }, set: { _ in layout.toggleLeft() })) {
+                        Image(systemName: "sidebar.left")
                     }
+                    .toggleStyle(.button)
+                    .help(layout.leftShown ? "Hide the sidebar (⌥⌘T)" : "Show the sidebar (⌥⌘T)")
+                    .accessibilityLabel("Sidebar")
                     // The day summary lives in the right panel's Day tab (owner, 8 Dec), not in the title bar.
                 }
             }

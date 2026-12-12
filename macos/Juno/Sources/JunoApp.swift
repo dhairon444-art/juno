@@ -441,7 +441,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func zoomReset() { UIZoom.shared.reset() }
     /// v0.10: one action clears the running talk and starts fresh; the talk stays in History and the vault.
     @objc func startFresh() { ui.tab = .talk; showMain(); web.newConversation() }
-    @objc func toggleThinking() { ui.tab = .talk; showMain(); prefs.showThinking.toggle() }
+    /// v0.15.1: ⌥⌘T shows and hides the left sidebar (it used to fold the right column, which now hides by itself).
+    @objc func toggleSidebar() { showMain(); PanelLayout.shared.toggleLeft() }
     @objc func pickVoice(_ sender: NSMenuItem) { if let id = sender.representedObject as? String { prefs.voice = id } }
 
     // MARK: keyboard on the Talk screen: Space, Esc, Return
@@ -723,7 +724,7 @@ struct JunoMain {
         view.addItem(item("History", #selector(AppDelegate.showHistory), "5", target: d))
         view.addItem(item("Day and Habits", #selector(AppDelegate.showDay), "a", [.command, .shift], target: d))
         view.addItem(.separator())
-        view.addItem(item("Show Thinking", #selector(AppDelegate.toggleThinking), "t", [.command, .option], target: d))
+        view.addItem(item("Show Sidebar", #selector(AppDelegate.toggleSidebar), "t", [.command, .option], target: d))
         view.addItem(.separator())
         view.addItem(item("Actual Size", #selector(AppDelegate.zoomReset), "0", target: d))
         view.addItem(item("Zoom In", #selector(AppDelegate.zoomIn), "+", target: d))
@@ -751,7 +752,7 @@ extension AppDelegate: NSMenuItemValidation {
         switch item.action {
         case #selector(toggleMicMute): item.state = web.micMuted ? .on : .off
         case #selector(toggleVoiceMute): item.state = web.voiceMuted ? .on : .off
-        case #selector(toggleThinking): item.state = prefs.showThinking ? .on : .off
+        case #selector(toggleSidebar): item.state = PanelLayout.shared.leftShown ? .on : .off
         case #selector(zoomIn): return UIZoom.shared.canZoomIn
         case #selector(zoomOut): return UIZoom.shared.canZoomOut
         case #selector(zoomReset): return UIZoom.shared.scale != 1

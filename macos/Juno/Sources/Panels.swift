@@ -62,6 +62,14 @@ final class PanelLayout: ObservableObject {
 
     @Published private(set) var layout: Layout
 
+    /// v0.15.1 (owner, 12 Dec 2026): the toolbar's sidebar button shows and hides the LEFT column; remembered per
+    /// Mac, and "Reset layout" shows it again. (The right column has no button: it shows while it holds panels.)
+    static let leftShownKey = "junoLeftSidebarShown"
+    @Published var leftShown: Bool = UserDefaults.standard.object(forKey: PanelLayout.leftShownKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(leftShown, forKey: Self.leftShownKey) }
+    }
+    func toggleLeft() { withAnimation(.snappy(duration: 0.25)) { leftShown.toggle() } }
+
     init() {
         var l = Self.standard
         if let d = UserDefaults.standard.data(forKey: Self.key), let saved = try? JSONDecoder().decode(Layout.self, from: d) {
@@ -123,6 +131,8 @@ final class PanelLayout: ObservableObject {
         if let b = before, let i = list.firstIndex(of: b) { list.insert(id, at: i) } else { list.append(id) }
         Self.setList(&l, side, list)
         set(l)
+        // A panel sent to a hidden left sidebar brings the sidebar back, so it doesn't vanish.
+        if side == .left && !leftShown { withAnimation(.snappy(duration: 0.25)) { leftShown = true } }
     }
 
     func shift(_ id: PanelID, by delta: Int) {
@@ -159,13 +169,14 @@ final class PanelLayout: ObservableObject {
     /// The standard panels, places and sizes (v0.10.4: column widths and panel heights too).
     func reset() {
         set(Self.standard)
+        withAnimation(.snappy(duration: 0.25)) { leftShown = true }
         Task { @MainActor in PaneSizes.shared.reset() }
     }
 
     /// Is this panel on screen and open (for things that show elsewhere when it isn't, like the "Needs you" cards)?
     func showing(_ id: PanelID, rightVisible: Bool) -> Bool {
         guard let s = side(of: id), !isFolded(id) else { return false }
-        return s == .left || (s == .right && rightVisible) || s == .bottom
+        return (s == .left && leftShown) || (s == .right && rightVisible) || s == .bottom
     }
 
     private func set(_ l: Layout) {
@@ -268,6 +279,26 @@ struct BottomDropStrip: View {
             .dropDestination(for: String.self) { items, _ in
                 guard let id = items.first.flatMap(PanelID.init(rawValue:)) else { return false }
                 layout.move(id, to: .bottom)
+                return true
+            } isTargeted: { targeted = $0 }
+            .accessibilityHidden(true)
+    }
+}
+
+/// While the right column is empty (hidden): a thin strip along the window's right edge takes a dragged panel and
+/// brings the column back, like BottomDropStrip. "Move to the right" in a panel's menu does the same.
+struct RightDropStrip: View {
+    @ObservedObject private var layout = PanelLayout.shared
+    @State private var targeted = false
+    var body: some View {
+        Color.clear
+            .frame(width: 8)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .overlay(alignment: .trailing) { if targeted { Rectangle().fill(Mono.text).frame(width: 2) } }
+            .dropDestination(for: String.self) { items, _ in
+                guard let id = items.first.flatMap(PanelID.init(rawValue:)) else { return false }
+                layout.move(id, to: .right)
                 return true
             } isTargeted: { targeted = $0 }
             .accessibilityHidden(true)
