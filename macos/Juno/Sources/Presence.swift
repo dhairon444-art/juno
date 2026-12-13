@@ -94,7 +94,7 @@ struct AppearancePresenceSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: mode) { _, _ in AppearanceMode.apply() }
-                Toggle("Pure black when dark", isOn: Binding(get: { background == "amoled" }, set: { background = $0 ? "amoled" : "theme"; AppearanceMode.apply() }))
+                Toggle("Pure black when dark", isOn: Binding(get: { background == "amoled" }, set: { background = $0 ? "amoled" : "theme"; JunoPalette.refreshWindows() }))
             } header: { Text("Appearance") } footer: {
                 Text("Match the Mac follows macOS light and dark. Pure black works with every theme. Reduce Motion follows the Mac (System Settings, Accessibility, Display).")
             }

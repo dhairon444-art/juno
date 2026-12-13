@@ -91,11 +91,11 @@ struct MarkdownTextView: View {
                 case .quote(let t):
                     let kind = ["note", "tip", "warning", "key takeaway", "important"].first { t.lowercased().hasPrefix("**\($0)") || t.lowercased().hasPrefix($0) }
                     HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 1.5).fill(kind == "warning" ? Color.orange : Color.accentColor).frame(width: 3)
+                        RoundedRectangle(cornerRadius: 1.5).fill(kind == "warning" ? Mono.warn : Mono.accent).frame(width: 3)
                         Text(inline(t)).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(8)
-                    .background((kind == "warning" ? Color.orange : Color.accentColor).opacity(kind == nil ? 0.05 : 0.10),
+                    .background((kind == "warning" ? Mono.warn : Mono.accent).opacity(kind == nil ? 0.05 : 0.10),
                                 in: RoundedRectangle(cornerRadius: 8))
                 case .rule:
                     Divider().padding(.vertical, 4)
@@ -146,7 +146,7 @@ struct MarkdownTableView: View {
                                 .font(i == 0 ? .callout.weight(.semibold) : .callout)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .frame(minWidth: 80, maxWidth: .infinity, alignment: .leading)
-                                .background(i == 0 ? Color.secondary.opacity(amoled ? 0.18 : 0.12) : (i % 2 == 0 ? Color.secondary.opacity(0.05) : .clear))
+                                .background(i == 0 ? Mono.muted.opacity(amoled ? 0.18 : 0.12) : (i % 2 == 0 ? Mono.muted.opacity(0.05) : .clear))
                         }
                     }
                     if i == 0 { Divider().gridCellUnsizedAxes(.horizontal) }
@@ -154,7 +154,7 @@ struct MarkdownTableView: View {
             }
             .textSelection(.enabled)
         }
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.25)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Mono.muted.opacity(0.25)))
         .clipShape(RoundedRectangle(cornerRadius: 8))
         // A SwiftUI container carries the label, never the selectable text inside (see TurnView in TalkView.swift).
         .accessibilityElement(children: .contain)
@@ -199,13 +199,14 @@ struct MermaidBlock: View {
                     .buttonStyle(.borderless).padding(6).help("Open larger (pinch to zoom)")
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.25)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Mono.muted.opacity(0.25)))
             .sheet(isPresented: $large) {
                 VStack(spacing: 0) {
                     MermaidWebView(source: source, height: .constant(600), zoomable: true)
                     HStack { Spacer(); Button("Done") { large = false }.keyboardShortcut(.cancelAction) }.padding(10)
                 }
                 .frame(minWidth: 760, minHeight: 560)
+                .junoSheet()
             }
             // A SwiftUI container carries the label, never the web view inside it.
             .accessibilityElement(children: .contain)
@@ -218,9 +219,11 @@ struct MermaidWebView: NSViewRepresentable {
     @Binding var height: CGFloat
     var zoomable = false
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.amoled) private var amoled
+    @Environment(\.junoPalette) private var palette
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
+    /// What the drawing depends on besides its source: light/dark and the theme (a change re-draws it).
+    private var look: String { "\(scheme == .dark)-\(palette.rawValue)" }
 
     func makeNSView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
@@ -234,24 +237,30 @@ struct MermaidWebView: NSViewRepresentable {
         return v
     }
 
-    func updateNSView(_ v: WKWebView, context: Context) {}
+    func updateNSView(_ v: WKWebView, context: Context) {
+        // v0.19.2: it used to keep the colours of the moment it was made; now light/dark or a theme change re-draws it.
+        if context.coordinator.look != look { load(v) }
+    }
 
     private func load(_ v: WKWebView) {
         guard let page = Bundle.main.url(forResource: "mermaid", withExtension: "html", subdirectory: "ui/vendor") else { return }
-        (v.navigationDelegate as? Coordinator)?.pending = (source, scheme == .dark || amoled)
+        let dark = scheme == .dark
+        (v.navigationDelegate as? Coordinator)?.look = look
+        (v.navigationDelegate as? Coordinator)?.pending = (source, dark, JunoPalette.mermaidVars(palette, dark: dark), JunoPalette.mermaidFont(palette))
         // Local only: the template and mermaid.js load from the app bundle.
         v.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var height: Binding<CGFloat>
-        var pending: (String, Bool)?
+        var pending: (String, Bool, String, String)?
+        var look = ""
         init(height: Binding<CGFloat>) { self.height = height }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard let (src, dark) = pending,
-                  let data = try? JSONSerialization.data(withJSONObject: [src]),
+            guard let (src, dark, vars, font) = pending,
+                  let data = try? JSONSerialization.data(withJSONObject: [src, font]),
                   let arr = String(data: data, encoding: .utf8) else { return }
-            webView.evaluateJavaScript("render(\(arr)[0], \(dark))")
+            webView.evaluateJavaScript("(function(a){render(a[0], \(dark), \(vars), a[1])})(\(arr))")
         }
         func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
             if let h = message.body as? Double { DispatchQueue.main.async { self.height.wrappedValue = CGFloat(h) + 8 } }

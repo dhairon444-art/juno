@@ -35,7 +35,7 @@ struct TalkView: View {
                 if prefs.showThinking && overlay {
                     ThinkingSidebar()
                         .frame(width: min(width, geo.size.width - 48))
-                        .surface(.regularMaterial)
+                        .surface(Mono.surface)
                         .shadow(color: .black.opacity(0.25), radius: 12, x: -2)
                         .transition(.move(edge: .trailing))
                 }
@@ -60,7 +60,7 @@ struct PanelCards: View {
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(.regularMaterial, in: Capsule())
+                    .background(Mono.surface, in: Capsule())
                 } else {
                     ForEach(web.panel) { take in
                         let isOpen = open.contains(take.id)
@@ -71,7 +71,7 @@ struct PanelCards: View {
                         }
                         .frame(width: 240, alignment: .leading)
                         .padding(8)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .background(Mono.surface, in: RoundedRectangle(cornerRadius: 10))
                         .onTapGesture { if isOpen { open.remove(take.id) } else { open.insert(take.id) } }
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                         .accessibilityElement(children: .combine)
@@ -117,7 +117,7 @@ struct TalkColumn: View {
         let docked = !web.turnsFor("").isEmpty
         VStack(spacing: 0) {
             if let err = web.error {
-                Banner(symbol: "exclamationmark.triangle.fill", tint: .orange, text: err) { web.error = nil }
+                Banner(symbol: "exclamationmark.triangle.fill", tint: Mono.warn, text: err) { web.error = nil }
                     .padding(.horizontal, 20).padding(.top, 52)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -171,7 +171,7 @@ struct TypeBox: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.quaternary.opacity(0.5), in: Capsule())
+        .background(Mono.raised, in: Capsule())
         .onChange(of: web.micMuted) { _, muted in if muted { focused = true } }
     }
     private func send() {
@@ -183,7 +183,6 @@ struct TypeBox: View {
 // MARK: Top bar: personality, voice, status chips
 
 struct TalkTopBar: View {
-    @Environment(\.junoTheme) private var theme
     @EnvironmentObject var web: WebController
     @EnvironmentObject var prefs: Prefs
     @State private var showVoice = false
@@ -191,7 +190,7 @@ struct TalkTopBar: View {
     var body: some View {
         HStack(spacing: 8) {
             PickerButton(symbol: "waveform", title: Voices.name(prefs.voice), help: "Voice") { showVoice.toggle() }
-                .popover(isPresented: $showVoice, arrowEdge: .bottom) { VoicePopover() }
+                .popover(isPresented: $showVoice, arrowEdge: .bottom) { VoicePopover().junoSheet() }
                 .disabled(web.live)
             Spacer()
             StatusChip(symbol: "cpu", text: JunoModels.chipText(),
@@ -203,7 +202,7 @@ struct TalkTopBar: View {
             }
             StatusChip(symbol: !prefs.factCheck ? "globe.badge.chevron.backward" : (web.online ? "checkmark.seal" : "wifi.slash"),
                        text: !prefs.factCheck ? "Fact-check off" : (web.online ? "Fact-check" : "Offline"),
-                       tint: prefs.factCheck && !web.online ? .orange : nil,
+                       tint: prefs.factCheck && !web.online ? Mono.warn : nil,
                        help: !prefs.factCheck ? "Online fact-check is off." :
                              (web.online ? "Facts are checked online; only search words leave your Mac."
                                          : "Offline: \(AssistantName.current) answers from what she knows and says so.")) {
@@ -226,7 +225,7 @@ struct PickerButton: View {
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(.quaternary.opacity(0.6), in: Capsule())
+            .background(Mono.raised, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -275,7 +274,6 @@ struct VoicePopover: View {
 }
 
 struct PreviewButton: View {
-    @Environment(\.junoTheme) private var theme
     @EnvironmentObject var web: WebController
     let voice: String
     var body: some View {
@@ -283,7 +281,7 @@ struct PreviewButton: View {
             Image(systemName: web.previewing == voice ? "stop.circle.fill" : "play.circle.fill")
                 .font(.title3)
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.accent)
+                .foregroundStyle(Mono.accent)
         }
         .buttonStyle(.plain)
         .disabled(!web.engineReady)
@@ -293,7 +291,6 @@ struct PreviewButton: View {
 }
 
 struct ChoiceRow: View {
-    @Environment(\.junoTheme) private var theme
     let title: String
     let subtitle: String
     let selected: Bool
@@ -302,7 +299,7 @@ struct ChoiceRow: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "checkmark").font(.caption.weight(.bold))
-                    .foregroundStyle(theme.accent).opacity(selected ? 1 : 0)
+                    .foregroundStyle(Mono.accent).opacity(selected ? 1 : 0)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).fontWeight(selected ? .semibold : .regular)
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
@@ -323,7 +320,6 @@ struct ChoiceRow: View {
 /// long press opens End conversation and the mutes. Space and ⌃⌥Space do the same as a click.
 struct OrbButton: View {
     @EnvironmentObject var web: WebController
-    @Environment(\.junoTheme) private var theme
     let fps: Int
     @State private var hover = false
     @State private var pressing = false
@@ -340,7 +336,7 @@ struct OrbButton: View {
                 .frame(width: 220, height: 220)
                 .scaleEffect(pressing ? 0.97 : 1)
             Circle()
-                .strokeBorder(theme.accent.opacity(hover ? 0.55 : 0), lineWidth: 2)
+                .strokeBorder(Mono.accent.opacity(hover ? 0.55 : 0), lineWidth: 2)
                 .frame(width: 196, height: 196)
                 .allowsHitTesting(false)
             if web.paused {
@@ -357,7 +353,7 @@ struct OrbButton: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .background(Mono.surface, in: Capsule())
                     .offset(y: 102)
                     .transition(.opacity)
                     .allowsHitTesting(false)
@@ -378,6 +374,7 @@ struct OrbButton: View {
             VStack(alignment: .leading, spacing: 2) { OrbMenuItems(close: { menu = false }) }
                 .buttonStyle(.borderless)
                 .padding(10)
+                .junoSheet()
         }
         .animation(.easeInOut(duration: 0.2), value: web.paused)
         .accessibilityElement()
@@ -425,9 +422,9 @@ struct StateHero: View {
             if let what = web.looking {
                 Label("Looking at \(what)", systemImage: "eye.fill")
                     .font(.callout.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Mono.bg)
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Color.red.gradient, in: Capsule())
+                    .background(Mono.danger.gradient, in: Capsule())
                     .accessibilityLabel("\(AssistantName.current) is looking at \(what)")
                     .transition(.scale.combined(with: .opacity))
             }
@@ -436,7 +433,7 @@ struct StateHero: View {
                 Label(mutedMic ? "Mic muted" : web.state.title,
                       systemImage: mutedMic ? "mic.slash.fill" : web.state.symbol)
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(mutedMic ? Color.orange : Color.primary)
+                    .foregroundStyle(mutedMic ? Mono.warn : Mono.text)
                     .contentTransition(.opacity)
                 Text(mutedMic ? "\(AssistantName.current) isn't listening. Type below, or unmute with ⇧⌘M." : web.state.hint)
                     .font(.callout)
@@ -449,14 +446,14 @@ struct StateHero: View {
                 }
                 if web.voiceMuted && web.live {
                     Label("Voice off: captions only (⇧⌘V)", systemImage: "speaker.slash.fill")
-                        .font(.caption.weight(.medium)).foregroundStyle(.orange)
+                        .font(.caption.weight(.medium)).foregroundStyle(Mono.warn)
                 }
                 if let r = web.research {
                     ResearchProgressRow(progress: r)
                 }
                 if web.lag >= 0.8 {
                     Label(String(format: "Running %.1f s behind", web.lag), systemImage: "tortoise")
-                        .font(.caption).foregroundStyle(.orange)
+                        .font(.caption).foregroundStyle(Mono.warn)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -567,7 +564,7 @@ struct TurnTraceGroup: View {
             .padding(.top, 6)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "ear").foregroundStyle(.blue)
+                Image(systemName: "ear").foregroundStyle(Mono.info)
                 Text(group.title).font(.callout.weight(.medium)).lineLimit(2)
             }
         }
@@ -580,13 +577,13 @@ struct TraceRow: View {
     @State private var more = false
     private var meta: (String, String, Color) {
         switch item.kind {
-        case "heard": return ("ear", "Heard", .blue)
-        case "reasoning": return ("brain", "Reasoning", .purple)
-        case "call": return ("hammer", "Doing", .orange)   // v0.17.1: a plain step, not a tool call
-        case "result": return ("checkmark.circle", "Result", .green)
-        case "research": return ("magnifyingglass", "Research", .teal)
-        case "sources": return ("link", "Sources", .teal)
-        case "memory": return ("books.vertical", "Memory", .pink)
+        case "heard": return ("ear", "Heard", Mono.info)
+        case "reasoning": return ("brain", "Reasoning", Mono.accent)
+        case "call": return ("hammer", "Doing", Mono.warn)   // v0.17.1: a plain step, not a tool call
+        case "result": return ("checkmark.circle", "Result", Mono.ok)
+        case "research": return ("magnifyingglass", "Research", Mono.info)
+        case "sources": return ("link", "Sources", Mono.info)
+        case "memory": return ("books.vertical", "Memory", Mono.accent)
         case "route": return ("arrow.triangle.branch", "Route", .secondary)
         default: return ("circle", item.kind.capitalized, .secondary)
         }
@@ -616,7 +613,6 @@ struct TraceRow: View {
 /// A calm orb: breathes when idle, follows your voice while listening, swirls while thinking,
 /// orbits while checking online, and pulses with Juno's voice while she speaks.
 struct OrbView: View {
-    @Environment(\.junoTheme) private var theme
     let state: TalkState
     let mic: Double
     let out: Double
@@ -624,11 +620,11 @@ struct OrbView: View {
 
     private var tint: Color {
         switch state {
-        case .checking: return .teal
-        case .working: return .orange
-        case .speaking: return theme.accent
-        case .thinking: return .purple
-        default: return theme.accent
+        case .checking: return Mono.info
+        case .working: return Mono.warn
+        case .speaking: return Mono.accent
+        case .thinking: return Mono.accent
+        default: return Mono.accent
         }
     }
 
@@ -671,7 +667,7 @@ struct OrbView: View {
                     // The theme's gradient, slowly turning, with a soft glass highlight.
                     let spin = reduceMotion ? 0 : t * 0.25
                     let d = CGPoint(x: cos(spin) * base, y: sin(spin) * base)
-                    g.fill(core, with: .linearGradient(Gradient(colors: theme.colors),
+                    g.fill(core, with: .linearGradient(Gradient(colors: [Mono.text, Mono.accent, Mono.frame]),
                                                        startPoint: CGPoint(x: c.x - d.x, y: c.y - d.y),
                                                        endPoint: CGPoint(x: c.x + d.x, y: c.y + d.y)))
                     g.fill(core, with: .radialGradient(
@@ -735,7 +731,6 @@ struct CaptionsView: View {
 }
 
 struct TurnView: View {
-    @Environment(\.junoTheme) private var theme
     @EnvironmentObject var web: WebController
     let turn: Turn
     private var saidLabel: String {
@@ -755,21 +750,21 @@ struct TurnView: View {
                 Text(turn.text)
                     .textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Mono.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("You said: \(turn.text)")
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "sparkle").foregroundStyle(theme.accent).padding(.top, 3)
+                    Image(systemName: "sparkle").foregroundStyle(Mono.accent).padding(.top, 3)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         if let lens = turn.lens {
                             Text("\(lens) lens")
                                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                                 .padding(.horizontal, 8).padding(.vertical, 2)
-                                .background(.quaternary.opacity(0.5), in: Capsule())
+                                .background(Mono.raised, in: Capsule())
                                 .help("\(AssistantName.current) answered through this specialist's expertise (Settings › Orchestrator)")
                         }
                         Text(turn.text.trimmingCharacters(in: .whitespaces))
@@ -806,11 +801,11 @@ struct SourcesRow: View {
                     Link(destination: s.url) {
                         HStack(spacing: 4) {
                             Text("\(i + 1)").font(.caption2.weight(.bold)).monospacedDigit()
-                                .padding(.horizontal, 4).background(.quaternary, in: Capsule())
+                                .padding(.horizontal, 4).background(Mono.raised, in: Capsule())
                             Text(s.host).font(.caption)
                         }
                         .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(.quaternary.opacity(0.5), in: Capsule())
+                        .background(Mono.raised, in: Capsule())
                     }
                     .help(s.title)
                     .accessibilityLabel("Source \(i + 1): \(s.title). Opens in your browser.")
@@ -844,7 +839,6 @@ struct FileRow: View {
 // MARK: Tool confirmation
 
 struct ConfirmCardView: View {
-    @Environment(\.junoTheme) private var theme
     @EnvironmentObject var web: WebController
     let card: ConfirmCard
     var body: some View {
@@ -852,7 +846,7 @@ struct ConfirmCardView: View {
             Image(systemName: "hand.raised.circle.fill")
                 .font(.system(size: 30))
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.accent)
+                .foregroundStyle(Mono.accent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(AssistantName.current) wants to").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -870,7 +864,7 @@ struct ConfirmCardView: View {
         .controlSize(.large)
         .padding(16)
         .panelBackground(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.accent.opacity(0.35)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Mono.accent.opacity(0.35)))
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Confirmation needed: \(AssistantName.current) wants to \(card.text)")
@@ -884,7 +878,6 @@ extension String {
 // MARK: Controls
 
 struct ControlBar: View {
-    @Environment(\.junoTheme) private var theme
     @EnvironmentObject var web: WebController
     var body: some View {
         HStack(spacing: 16) {
@@ -933,9 +926,9 @@ struct ScreenWatchBadge: View {
                 Button { _ = watch.stop() } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).help("Stop watching (nothing is kept)")
             }
-            .font(.callout.weight(.semibold)).foregroundStyle(.white)
+            .font(.callout.weight(.semibold)).foregroundStyle(Mono.bg)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Color.blue.gradient, in: Capsule())
+            .background(Mono.info.gradient, in: Capsule())
             .accessibilityLabel("\(AssistantName.current) is watching your screen")
         }
     }
@@ -963,9 +956,9 @@ struct MuteButton: View {
         Button(action: action) {
             Image(systemName: on ? onSymbol : offSymbol)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(on ? Color.white : Color.secondary)
+                .foregroundStyle(on ? Mono.bg : Mono.muted)
                 .frame(width: 34, height: 34)
-                .background(on ? AnyShapeStyle(Color.orange.gradient) : AnyShapeStyle(.quaternary.opacity(0.6)), in: Circle())
+                .background(on ? AnyShapeStyle(Mono.warn.gradient) : AnyShapeStyle(Mono.raised), in: Circle())
         }
         .buttonStyle(.plain)
         .help("\(title) (\(shortcut))")
@@ -978,14 +971,13 @@ struct MuteButton: View {
 struct ChoiceCardView: View {
     let choice: ChoicePrompt
     @EnvironmentObject var web: WebController
-    @Environment(\.junoTheme) private var theme
     @State private var other = ""
     private let letters = Array("ABCDEF")
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(choice.quiz ? "Quiz" : "Choose one", systemImage: choice.quiz ? "graduationcap" : "list.bullet.circle")
-                .font(.caption.weight(.semibold)).foregroundStyle(theme.accent)
+                .font(.caption.weight(.semibold)).foregroundStyle(Mono.accent)
             Text(choice.question).font(.headline).fixedSize(horizontal: false, vertical: true)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 8)], spacing: 8) {
                 ForEach(Array(choice.options.enumerated()), id: \.offset) { i, opt in
@@ -1018,7 +1010,7 @@ struct ChoiceCardView: View {
             }
             if let ok = choice.correct {
                 Label(ok ? "Correct" : "Not quite", systemImage: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                    .foregroundStyle(ok ? .green : .red).font(.callout.weight(.semibold))
+                    .foregroundStyle(ok ? Mono.ok : Mono.danger).font(.callout.weight(.semibold))
                 if !choice.explanation.isEmpty { Text(choice.explanation).font(.callout).foregroundStyle(.secondary) }
             }
             if choice.answered == nil {
@@ -1027,17 +1019,17 @@ struct ChoiceCardView: View {
         }
         .padding(14)
         .panelBackground(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.accent.opacity(0.35)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Mono.accent.opacity(0.35)))
         .accessibilityElement(children: .contain)
     }
 
     private func sendOther() { web.choose(-1, text: other); other = "" }
     private func badge(_ i: Int) -> Color {
-        guard choice.answered == i else { return theme.accent }
-        if let ok = choice.correct { return ok ? .green : .red }
-        return theme.accent
+        guard choice.answered == i else { return Mono.accent }
+        if let ok = choice.correct { return ok ? Mono.ok : Mono.danger }
+        return Mono.accent
     }
-    private func fill(_ i: Int) -> Color { choice.answered == i ? badge(i).opacity(0.15) : Color.secondary.opacity(0.08) }
+    private func fill(_ i: Int) -> Color { choice.answered == i ? badge(i).opacity(0.15) : Mono.muted.opacity(0.08) }
     private func mark(_ i: Int) -> String? {
         guard choice.answered == i else { return nil }
         if let ok = choice.correct { return ok ? "checkmark.circle.fill" : "xmark.circle.fill" }

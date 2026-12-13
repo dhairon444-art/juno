@@ -38,6 +38,7 @@ struct SubjectTabs: View {
                 HStack { Spacer(); Button("Cancel") { renaming = nil }; Button("Rename", action: commit).keyboardShortcut(.defaultAction) }
             }
             .padding(14)
+            .junoSheet()
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Subjects")

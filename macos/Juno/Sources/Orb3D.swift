@@ -31,7 +31,6 @@ struct Orb3DView: NSViewRepresentable {
     var assembly = 1.0
     /// A bigger canvas around the same-sized sphere (startup: room for the scattered cloud).
     var extent = 1.0
-    @Environment(\.junoTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("junoOrbSensitivity") private var sensitivity = 1.0
     @AppStorage("junoOrbDensity") private var density = "medium"
@@ -70,7 +69,7 @@ struct Orb3DView: NSViewRepresentable {
         context.coordinator.assembly = assembly
         context.coordinator.setExtent(extent)
         context.coordinator.configure(meter: meter, state: state, muted: muted, sensitivity: sensitivity, glow: glow,
-                                      palette: palette == "theme" ? theme : nil, still: reduceMotion, live: animate)
+                                      palette: palette == "theme" ? JunoPalette.current.orbColors(dark: scheme == .dark) : nil, still: reduceMotion, live: animate)
     }
 }
 
@@ -183,7 +182,7 @@ final class OrbScene {
     private weak var meter: AudioMeter?
     private let halo = SCNNode()
     private var shadowCfg = (on: true, intensity: 0.6, light: false)
-    private var cfg: (state: TalkState, muted: Bool, sensitivity: Double, glow: Double, palette: JunoTheme?, still: Bool) =
+    private var cfg: (state: TalkState, muted: Bool, sensitivity: Double, glow: Double, palette: [NSColor]?, still: Bool) =
         (.idle, false, 1, 0.6, nil, false)
 
     static let nebula: [SIMD3<Double>] = [[0.25, 0.85, 1.0], [0.30, 0.45, 1.0], [0.58, 0.28, 0.98], [0.92, 0.25, 0.62], [1.0, 0.48, 0.18]]
@@ -236,7 +235,7 @@ final class OrbScene {
 
     /// State and settings from SwiftUI; audio comes straight from the meter.
     func configure(meter: AudioMeter, state: TalkState, muted: Bool, sensitivity: Double, glow: Double,
-                   palette: JunoTheme?, still: Bool, live: Bool = true) {
+                   palette: [NSColor]?, still: Bool, live: Bool = true) {
         cfg = (state, muted, sensitivity, glow, palette, still)
         if live && !still {
             if self.meter !== meter || sub == nil {
@@ -280,7 +279,7 @@ final class OrbScene {
 
         let pal: [SIMD3<Double>]
         if let th = cfg.palette {
-            let c = th.nsColors.map { $0.usingColorSpace(.sRGB) ?? $0 }.map { SIMD3(Double($0.redComponent), Double($0.greenComponent), Double($0.blueComponent)) }
+            let c = th.map { $0.usingColorSpace(.sRGB) ?? $0 }.map { SIMD3(Double($0.redComponent), Double($0.greenComponent), Double($0.blueComponent)) }
             pal = [c[0], (c[0] + c[1]) / 2, c[1], (c[1] + c[2]) / 2, c[2]]
         } else {
             pal = Self.nebula

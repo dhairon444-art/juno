@@ -70,6 +70,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ud.bool(forKey: "JunoAssistant") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.showAssistant(start: false) }
         }
+        // Test copies: switch light/dark mid-run (what macOS does at sunset under "Match the Mac"), or the theme.
+        if let flip = ud.string(forKey: "JunoAppearanceFlip") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { NSApp.appearance = NSAppearance(named: flip == "dark" ? .darkAqua : .aqua) }
+        }
+        if let p = ud.string(forKey: "JunoPaletteFlip"), let to = JunoPalette(rawValue: p) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { JunoPalette.set(to) }
+        }
         if let dir = ud.string(forKey: "JunoSnapDir") { startSnapshots(dir, every: max(2, ud.double(forKey: "JunoSnapEvery"))) }
         if let title = ud.string(forKey: "JunoSyncTest"), title.hasPrefix("JUNO TEST") {
             // Two-way sync check: wait for an item made in Reminders to arrive (change notification),

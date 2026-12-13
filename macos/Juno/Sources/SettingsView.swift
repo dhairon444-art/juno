@@ -73,36 +73,6 @@ struct AppearanceSettings: View {
     var body: some View { AppearancePresenceSettings() }
 }
 
-struct ThemeCard: View {
-    let theme: JunoTheme
-    let selected: Bool
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                JunoLogo(size: 84).environment(\.junoTheme, theme)
-                Text(theme.name).font(.headline)
-                Text(theme.blurb).font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 4) {
-                    ForEach(Array(theme.colors.enumerated()), id: \.offset) { _, c in
-                        Circle().fill(c).frame(width: 12, height: 12)
-                    }
-                }
-            }
-            .padding(12)
-            .frame(width: 150)
-            .background(selected ? theme.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(selected ? theme.accent : Color.secondary.opacity(0.25), lineWidth: selected ? 2 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(theme.name) theme")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
 struct GeneralSettings: View {
     @EnvironmentObject var prefs: Prefs
     @State private var loginTick = false
@@ -290,7 +260,7 @@ struct OnlineSettings: View {
                     .font(.callout).foregroundStyle(.secondary)
                 LabeledContent("Status") {
                     Label(web.online ? "Online" : "Offline", systemImage: web.online ? "wifi" : "wifi.slash")
-                        .foregroundStyle(web.online ? Color.secondary : Color.orange)
+                        .foregroundStyle(web.online ? Mono.muted : Mono.warn)
                 }
             } footer: {
                 Text("Online, \(AssistantName.current) checks facts on the web and shows her sources. Only the search words leave the Mac, never the conversation or your profile. Offline, she says she couldn't verify.")
@@ -459,8 +429,8 @@ struct PermissionRow: View {
         LabeledContent(title) {
             HStack {
                 switch status {
-                case .allowed: Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                case .denied: Label("Denied", systemImage: "xmark.circle").foregroundStyle(.orange)
+                case .allowed: Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Mono.ok)
+                case .denied: Label("Denied", systemImage: "xmark.circle").foregroundStyle(Mono.warn)
                 case .notYet: Text("Not yet").foregroundStyle(.secondary)
                 case .onFirstUse: Text("Asked on first use").foregroundStyle(.secondary)
                 }

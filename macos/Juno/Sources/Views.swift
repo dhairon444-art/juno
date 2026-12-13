@@ -118,10 +118,10 @@ struct ContentView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 640, minHeight: 560)
         .background(Mono.bg)
-        .foregroundStyle(Mono.text)
-        .tint(Mono.text)
+        .foregroundStyle(Mono.text, Mono.muted, Mono.faint)
+        .tint(Mono.accent)
         .toolbar { JunoTitleBarItems(talk: ui.tab == .talk) }
-        .sheet(isPresented: $ui.showOnboarding) { OnboardingView() }
+        .sheet(isPresented: $ui.showOnboarding) { OnboardingView().junoSheet() }
         // Chat unloads the voice engine (more RAM for a bigger model); Talk brings it back.
         .onChange(of: ui.tab) { _, t in
             if UserDefaults.standard.string(forKey: "JunoDemo") != nil { return }   // screenshots: no engine
@@ -179,7 +179,7 @@ struct LoadingView: View {
             VStack(spacing: 0) {
                 Spacer()
                 Text("Juno")
-                    .font(.system(size: 56, weight: .light, design: .default))
+                    .font(.system(size: 56, weight: .light))
                     .tracking(6)
                     .foregroundStyle(Mono.text)
                 PresenceView(meter: AudioMeter.still, state: .thinking, form: .line)
@@ -228,7 +228,7 @@ struct FailedView: View {
     let retry: () -> Void
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 40)).foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 40)).foregroundStyle(Mono.warn)
                 .accessibilityHidden(true)
             Text("\(AssistantName.current) couldn't start").font(.title2.weight(.semibold))
             ScrollView {
@@ -237,7 +237,7 @@ struct FailedView: View {
             }
             .frame(maxWidth: 560, maxHeight: 180)
             .padding(10)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            .background(Mono.raised, in: RoundedRectangle(cornerRadius: 8))
             HStack {
                 Button("Show Log") { NSWorkspace.shared.open(ModelProcess.logURL) }
                 Button("Try Again", action: retry).keyboardShortcut(.defaultAction)
@@ -293,7 +293,7 @@ struct LegacyHistoryView: View {
                     }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Mono.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .padding(10)
                 List(selection: $selection) {
                     if filtered.isEmpty {
@@ -320,7 +320,7 @@ struct LegacyHistoryView: View {
                 }
             }
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
-            .surface(.background)
+            .surface(Mono.bg)
         }
         .onAppear(perform: reload)
         .onChange(of: model.sessionsChanged) { _, _ in reload() }
@@ -353,7 +353,6 @@ struct HistoryRow: View {
 }
 
 struct SessionDetail: View {
-    @Environment(\.junoTheme) private var theme
     let note: SessionNote
     var body: some View {
         ScrollView {
@@ -387,7 +386,7 @@ struct SessionDetail: View {
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Mono.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 let lines = note.transcript()
                 VStack(alignment: .leading, spacing: 10) {
@@ -403,7 +402,7 @@ struct SessionDetail: View {
                             Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
                                 .frame(width: 40, alignment: .trailing)
                             Text(line.speaker).font(.callout.weight(.semibold))
-                                .foregroundStyle(line.speaker == "You" ? Color.secondary : theme.accent)
+                                .foregroundStyle(line.speaker == "You" ? Mono.muted : Mono.accent)
                                 .frame(width: 34, alignment: .leading)
                             Text(line.text).textSelection(.enabled)
                         }
@@ -432,7 +431,7 @@ struct MetaChip: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(.quaternary.opacity(0.6), in: Capsule())
+            .background(Mono.raised, in: Capsule())
     }
 }
 
@@ -486,7 +485,7 @@ struct LiveToggle: View {
 
     var body: some View {
         let connecting = web.state == .connecting
-        let tint: Color = web.live ? (web.micMuted ? .orange : .red) : .secondary
+        let tint: Color = web.live ? (web.micMuted ? Mono.warn : Mono.danger) : .secondary
         Button { web.toggle() } label: {
             HStack(spacing: 6) {
                 if web.live {
@@ -498,9 +497,9 @@ struct LiveToggle: View {
                 Text(web.live ? (web.micMuted ? "Live · Muted" : "Live") : (connecting ? "Connecting…" : "Start"))
                     .font(.callout.weight(.semibold))
             }
-            .foregroundStyle(web.live ? tint : Color.primary)
+            .foregroundStyle(web.live ? tint : Mono.text)
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(web.live ? tint.opacity(0.15) : Color.secondary.opacity(0.12), in: Capsule())
+            .background(web.live ? tint.opacity(0.15) : Mono.muted.opacity(0.12), in: Capsule())
             .overlay(Capsule().strokeBorder(web.live ? tint.opacity(0.6) : Color.clear))
             .fixedSize()
         }

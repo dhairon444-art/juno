@@ -287,7 +287,7 @@ final class IslandController: ObservableObject {
         let root = IslandView(controller: self, openJuno: open)
             .environmentObject(web).environmentObject(prefs)
             // Window-wide AMOLED backgrounds would fill the transparent curved corners.
-            .environment(\.junoTheme, .mono)
+            
             .tint(.white)
             .environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: root)
@@ -335,7 +335,6 @@ struct IslandView: View {
     let openJuno: () -> Void
     @EnvironmentObject var web: WebController
     @EnvironmentObject var prefs: Prefs
-    @Environment(\.junoTheme) private var theme
     @Environment(\.amoled) private var amoled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// v0.18: notifications (the line brightens once when one lands; the dot stays until the panel is seen).
@@ -344,19 +343,19 @@ struct IslandView: View {
 
     /// What the Island shows, in priority order.
     private var look: (text: String, symbol: String, tint: Color) {
-        if web.error != nil && !web.live { return ("Something went wrong", "exclamationmark.triangle.fill", .orange) }
-        if web.micMuted && (web.state == .listening || web.state == .hearing) { return ("Mic muted", "mic.slash.fill", .orange) }
+        if web.error != nil && !web.live { return ("Something went wrong", "exclamationmark.triangle.fill", Mono.warn) }
+        if web.micMuted && (web.state == .listening || web.state == .hearing) { return ("Mic muted", "mic.slash.fill", Mono.warn) }
         switch web.state {
-        case .idle, .connecting: return ("Starting", "ellipsis", .gray)
-        case .listening: return ("Listening", "waveform", .green)
-        case .hearing: return ("Hearing you", "waveform", .green)
-        case .thinking: return ("Thinking", "sparkles", .purple)
+        case .idle, .connecting: return ("Starting", "ellipsis", Mono.faint)
+        case .listening: return ("Listening", "waveform", Mono.ok)
+        case .hearing: return ("Hearing you", "waveform", Mono.ok)
+        case .thinking: return ("Thinking", "sparkles", Mono.accent)
         case .checking:
-            if let r = web.research { return (r.text.hasPrefix("Reading") ? shortReading(r.text) : "Researching", "globe", .blue) }
-            return (web.online ? "Checking online" : "Offline", web.online ? "globe" : "wifi.slash", web.online ? .blue : .orange)
-        case .working: return ("Working", "gearshape.fill", .blue)
+            if let r = web.research { return (r.text.hasPrefix("Reading") ? shortReading(r.text) : "Researching", "globe", Mono.info) }
+            return (web.online ? "Checking online" : "Offline", web.online ? "globe" : "wifi.slash", web.online ? Mono.info : Mono.warn)
+        case .working: return ("Working", "gearshape.fill", Mono.info)
         case .speaking: return web.voiceMuted ? ("Replying in text", "text.bubble.fill", .white) : ("Speaking", "waveform", .white)
-        case .paused: return ("Paused", "pause.fill", .gray)
+        case .paused: return ("Paused", "pause.fill", Mono.faint)
         }
     }
 
@@ -438,7 +437,7 @@ struct IslandView: View {
             ForEach(Array(ch.options.prefix(6).enumerated()), id: \.offset) { i, o in
                 Button { web.choose(i) } label: {
                     HStack(spacing: 8) {
-                        Text(String(Array("ABCDEF")[i])).font(.caption.weight(.bold)).foregroundStyle(theme.accent)
+                        Text(String(Array("ABCDEF")[i])).font(.caption.weight(.bold)).foregroundStyle(Mono.accent)
                         Text(o).font(.callout).foregroundStyle(.white).lineLimit(1)
                         Spacer()
                     }
@@ -455,7 +454,7 @@ struct IslandView: View {
     private var confirmCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("\(AssistantName.current) wants to", systemImage: "checkmark.shield.fill")
-                .font(.caption.weight(.semibold)).foregroundStyle(theme.accent)
+                .font(.caption.weight(.semibold)).foregroundStyle(Mono.accent)
             Text(web.confirm?.text ?? "")
                 .font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
                 .lineLimit(3).fixedSize(horizontal: false, vertical: true)
@@ -468,7 +467,7 @@ struct IslandView: View {
                 Button { web.answer(true) } label: { Label("Confirm", systemImage: "checkmark") }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .tint(theme.accent)
+                    .tint(Mono.accent)
             }
             .controlSize(.small)
         }
@@ -565,7 +564,7 @@ struct IslandEye: View {
     @ObservedObject private var watch = ScreenWatch.shared
     var body: some View {
         if watch.watching {
-            Button { _ = watch.stop() } label: { Image(systemName: "eye.fill").font(.caption).foregroundStyle(.blue) }
+            Button { _ = watch.stop() } label: { Image(systemName: "eye.fill").font(.caption).foregroundStyle(Mono.info) }
                 .buttonStyle(.plain).help("Watching your screen. Click to stop.")
         }
     }
@@ -583,7 +582,7 @@ struct IslandButton: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(on ? .black : tint)
                 .frame(width: 30, height: 26)
-                .background(on ? AnyShapeStyle(Color.orange) : AnyShapeStyle(Color.white.opacity(0.14)), in: Capsule())
+                .background(on ? AnyShapeStyle(Mono.warn) : AnyShapeStyle(Color.white.opacity(0.14)), in: Capsule())
         }
         .buttonStyle(.plain)
         .help(help)

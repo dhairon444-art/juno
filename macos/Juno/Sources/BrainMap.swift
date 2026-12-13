@@ -29,7 +29,7 @@ struct BrainMapSettings: View {
                     presets
                     flowMap
                     if let r = refusal {
-                        Label(r, systemImage: "hand.raised").font(.callout).foregroundStyle(.orange)
+                        Label(r, systemImage: "hand.raised").font(.callout).foregroundStyle(Mono.warn)
                             .transition(.opacity)
                     }
                     memory
@@ -64,13 +64,17 @@ struct BrainMapSettings: View {
             ModelShelf(showCloud: $showCloud)
                 .frame(width: 230)
         }
-        .onAppear { if applied.isEmpty { applied = [talker, thinker, heavy] } }
+        .onAppear {
+            if applied.isEmpty { applied = [talker, thinker, heavy] }
+            if UserDefaults.standard.bool(forKey: "JunoCloudKeys") { showCloud = true }   // test copies: the Cloud keys sheet
+        }
         .sheet(isPresented: $showCloud) {
             VStack(spacing: 0) {
-                Form { CloudModelsSection() }.formStyle(.grouped)
+                Form { CloudModelsSection() }.formStyle(.grouped).amoledList()
                 HStack { Spacer(); Button("Done") { showCloud = false }.keyboardShortcut(.cancelAction) }.padding(12)
             }
             .frame(width: 520, height: 560)
+            .junoSheet()
         }
     }
 
@@ -187,7 +191,7 @@ struct BrainMapSettings: View {
 
     private var memory: some View {
         let used = resident
-        let tint: Color = used > limit ? .red : used > limit - 3 ? .orange : .green
+        let tint: Color = used > limit ? Mono.danger : used > limit - 3 ? Mono.warn : Mono.ok
         let heavyGB = CloudRef(heavy) == nil ? JunoModels.model(heavy)?.ramGB : nil
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
@@ -198,13 +202,13 @@ struct BrainMapSettings: View {
             GeometryReader { g in
                 let w = g.size.width, total = JunoModels.budgetGB
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.secondary.opacity(0.15))
+                    Capsule().fill(Mono.muted.opacity(0.15))
                     Capsule().fill(tint.gradient).frame(width: max(6, w * min(used, total) / total))
                     if let h = heavyGB {
                         Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])).foregroundStyle(.secondary)
                             .frame(width: max(6, w * min(used + h, total) / total))
                     }
-                    Rectangle().fill(Color.primary.opacity(0.5)).frame(width: 1.5).offset(x: w * limit / total)
+                    Rectangle().fill(Mono.text.opacity(0.5)).frame(width: 1.5).offset(x: w * limit / total)
                 }
             }
             .frame(height: 12)
@@ -212,10 +216,10 @@ struct BrainMapSettings: View {
             Text(breakdown(heavyGB: heavyGB)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             if used > limit {
                 Label("Too heavy: this leaves under \(Int(JunoModels.headroomGB)) GB for macOS and your apps. Pick a smaller model.",
-                      systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red)
+                      systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(Mono.danger)
             } else if let h = heavyGB, used + h > JunoModels.budgetGB - 2 {
                 Label("The heavy brain won't fit next to the thinker; \(AssistantName.current) will unload the thinker while it runs.",
-                      systemImage: "info.circle").font(.caption).foregroundStyle(.orange)
+                      systemImage: "info.circle").font(.caption).foregroundStyle(Mono.warn)
             }
         }
     }
@@ -289,8 +293,8 @@ struct PresetButton: View {
             }
             .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 9).fill(on ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: on ? 1.5 : 1))
+            .background(RoundedRectangle(cornerRadius: 9).fill(on ? Mono.accent.opacity(0.18) : Mono.muted.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Mono.accent : Mono.muted.opacity(0.25), lineWidth: on ? 1.5 : 1))
         }
         .buttonStyle(.plain)
         .help(note)
@@ -311,7 +315,7 @@ struct FlowNode: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: symbol).foregroundStyle(lit ? Color.green : Color.secondary)
+                Image(systemName: symbol).foregroundStyle(lit ? Mono.ok : Mono.muted)
                 // One line: in a narrow Settings window the four role cards are ~115 pt wide each.
                 Text(title).font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
@@ -321,7 +325,7 @@ struct FlowNode: View {
             if let model {
                 Text(model).font(.caption.weight(.medium)).lineLimit(1)
                     .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                    .background(Capsule().fill(Mono.muted.opacity(0.14)))
             }
         }
         .padding(10)
@@ -332,11 +336,11 @@ struct FlowNode: View {
                     .buttonStyle(.plain).help("Remove").padding(7)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 11).fill(lit ? Color.green.opacity(0.10) : Color.secondary.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 11).fill(lit ? Mono.ok.opacity(0.10) : Mono.muted.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(
-            targeted ? Color.accentColor : (lit ? Color.green : Color.secondary.opacity(0.25)),
+            targeted ? Mono.accent : (lit ? Mono.ok : Mono.muted.opacity(0.25)),
             style: StrokeStyle(lineWidth: targeted || lit ? 1.8 : 1, dash: droppable && !lit && !targeted ? [5, 3] : [])))
-        .shadow(color: lit ? Color.green.opacity(0.35) : .clear, radius: 8)
+        .shadow(color: lit ? Mono.ok.opacity(0.35) : .clear, radius: 8)
         .accessibilityElement(children: .combine)
     }
 }
@@ -345,7 +349,7 @@ struct FlowArrow: View {
     let lit: Bool
     var body: some View {
         Image(systemName: "arrow.right").font(.callout.weight(.semibold))
-            .foregroundStyle(lit ? Color.green : Color.secondary.opacity(0.6))
+            .foregroundStyle(lit ? Mono.ok : Mono.muted.opacity(0.6))
     }
 }
 
@@ -363,7 +367,7 @@ struct FlowFan: View {
                 p.addCurve(to: CGPoint(x: x, y: size.height), control1: CGPoint(x: top.x, y: size.height * 0.6),
                            control2: CGPoint(x: x, y: size.height * 0.4))
                 let on = i < lit.count && lit[i]
-                ctx.stroke(p, with: .color(on ? .green : .secondary.opacity(0.35)), lineWidth: on ? 2.2 : 1)
+                ctx.stroke(p, with: .color(on ? Mono.ok : Mono.muted.opacity(0.35)), lineWidth: on ? 2.2 : 1)
             }
         }
     }
@@ -405,7 +409,7 @@ struct ModelShelf: View {
             .font(.callout)
             .padding(12)
         }
-        .background(Color.secondary.opacity(0.04))
+        .background(Mono.muted.opacity(0.04))
     }
 }
 
@@ -424,7 +428,7 @@ struct ShelfItem: View {
             Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.tertiary)
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Mono.muted.opacity(0.08)))
         .contentShape(Rectangle())
         .help("Drag onto a role")
     }

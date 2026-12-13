@@ -1,94 +1,50 @@
 import AppKit
 import SwiftUI
 
-/// Juno's three colour themes (Settings › Appearance). Each one tints the controls, the orb and the
-/// logo, and swaps the Dock icon while Juno runs.
-enum JunoTheme: String, CaseIterable, Identifiable {
-    case mono, aurora, ember, lagoon
-    var id: String { rawValue }
-
-    var name: String {
-        switch self {
-        case .mono: return "Monochrome"
-        case .aurora: return "Aurora"
-        case .ember: return "Ember"
-        case .lagoon: return "Lagoon"
-        }
-    }
-    var blurb: String {
-        switch self {
-        case .mono: return "Greys only; the accent is the text colour."
-        case .aurora: return "Cyan, violet and pink. The original."
-        case .ember: return "Warm coral, amber and rose."
-        case .lagoon: return "Calm green, teal and sky blue."
-        }
-    }
-    /// Gradient stops, top-left to bottom-right (sRGB).
-    var stops: [(Double, Double, Double)] {
-        switch self {
-        case .mono: return [(0.93, 0.93, 0.94), (0.55, 0.55, 0.57), (0.20, 0.20, 0.21)]
-        case .aurora: return [(0.22, 0.74, 0.97), (0.49, 0.36, 1.00), (0.96, 0.45, 0.71)]
-        case .ember: return [(1.00, 0.72, 0.28), (0.98, 0.42, 0.33), (0.86, 0.25, 0.52)]
-        case .lagoon: return [(0.38, 0.88, 0.55), (0.10, 0.70, 0.70), (0.20, 0.50, 0.95)]
-        }
-    }
-    var colors: [Color] { stops.map { Color(.sRGB, red: $0.0, green: $0.1, blue: $0.2) } }
-    var nsColors: [NSColor] { stops.map { NSColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: 1) } }
-    /// The control tint: the text colour in Monochrome; otherwise the middle stop.
-    var accent: Color { self == .mono ? Mono.text : colors[1] }
-
-    /// Juno is monochrome (the colour themes are kept only so older settings still read).
-    static var current: JunoTheme { .mono }
-}
-
-private struct JunoThemeKey: EnvironmentKey {
-    static let defaultValue: JunoTheme = .mono
-}
-
 private struct AmoledKey: EnvironmentKey {
     static let defaultValue = false
 }
 
 extension EnvironmentValues {
-    var junoTheme: JunoTheme {
-        get { self[JunoThemeKey.self] }
-        set { self[JunoThemeKey.self] = newValue }
-    }
-    /// AMOLED: pure black backgrounds, no vibrancy (Settings › Appearance › Background).
+    /// AMOLED: pure black backgrounds, no vibrancy (Settings › Appearance › "Pure black when dark"). True only while
+    /// the window is dark: in light mode the theme's own light colours apply.
     var amoled: Bool {
         get { self[AmoledKey.self] }
         set { self[AmoledKey.self] = newValue }
     }
 }
 
-/// Applies the chosen theme to a window's views: the environment value plus the control tint.
+/// Applies the chosen theme to a window's views: the palette, the text levels (.primary / .secondary / .tertiary are
+/// the theme's text, muted and faint), the control tint, the type and the texture. Light or dark comes from the
+/// one global Appearance setting (AppearanceMode), never from here.
 struct Themed: ViewModifier {
-    @AppStorage("junoTheme") private var themeID = JunoTheme.aurora.rawValue
     @AppStorage("junoBackground") private var background = "theme"
     @AppStorage(JunoPalette.key) private var paletteID = JunoPalette.mono.rawValue
+    @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        let theme = JunoTheme.mono
-        let amoled = background == "amoled"
+        let amoled = background == "amoled" && scheme == .dark
         let palette = JunoPalette.saved(paletteID)
         content
-            .environment(\.junoTheme, theme)
             .environment(\.amoled, amoled)
             .environment(\.junoPalette, palette)
+            .foregroundStyle(Mono.text, Mono.muted, Mono.faint)
             .tint(Mono.accent)
             .fontDesign(palette.styled ? .monospaced : .default)
             .toggleStyle(PaletteToggleStyle())
             .overlay { PaletteTexture(palette: palette).allowsHitTesting(false).ignoresSafeArea() }
-            .background(amoled ? Color.black : Color.clear)
-            .toolbarBackground(amoled ? AnyShapeStyle(Color.black) : AnyShapeStyle(.bar), for: .windowToolbar)
-            .toolbarBackground(amoled ? .visible : .automatic, for: .windowToolbar)
-            .preferredColorScheme(amoled ? .dark : nil)
-            .onChange(of: themeID) { _, _ in IconArt.applyDockIcon() }
+            .background(amoled ? Color.black : Mono.bg)
+            .toolbarBackground(amoled ? AnyShapeStyle(Color.black) : AnyShapeStyle(Mono.bg), for: .windowToolbar)
             .onChange(of: background) { _, _ in AppearanceMode.apply() }
     }
 }
 
 extension View {
-    /// Sidebars and lists: pure black, no vibrancy, under AMOLED.
+    /// Sheets and popovers: they open in their own window, so they get the theme again and its background.
+    func junoSheet() -> some View { modifier(Themed()).background(Mono.bg) }
+}
+
+extension View {
+    /// Sidebars, lists and forms: the theme's background (pure black under AMOLED), no system grey or vibrancy.
     func amoledList() -> some View { modifier(AmoledList()) }
     /// Panels and cards: near-black under AMOLED instead of the system grey.
     func panelBackground<S: Shape>(in shape: S) -> some View { modifier(PanelBackground(shape: shape)) }
@@ -105,7 +61,7 @@ struct Surface: ViewModifier {
 struct AmoledList: ViewModifier {
     @Environment(\.amoled) private var amoled
     func body(content: Content) -> some View {
-        if amoled { content.scrollContentBackground(.hidden).background(Color.black) } else { content }
+        content.scrollContentBackground(.hidden).background(amoled ? Color.black : Mono.bg)
     }
 }
 
@@ -113,7 +69,7 @@ struct PanelBackground<S: Shape>: ViewModifier {
     let shape: S
     @Environment(\.amoled) private var amoled
     func body(content: Content) -> some View {
-        if amoled { content.background(Color(white: 0.055), in: shape) } else { content.background(.background.secondary, in: shape) }
+        if amoled { content.background(Color(white: 0.055), in: shape) } else { content.background(Mono.surface, in: shape) }
     }
 }
 
@@ -131,7 +87,8 @@ enum Mono {
             return JunoPalette.nsColor(pick(JunoPalette.current.tokens(dark: dark)))
         })
     }
-    static let bg = dyn { $0.bg }
+    /// The window background: pure black in dark mode under "Pure black when dark" (every theme), else the theme's.
+    static let bg = Color(nsColor: nsWindowBackground)
     static let surface = dyn { $0.surface }
     static let raised = dyn { $0.raised }
     static let line = dyn { $0.line }
@@ -148,6 +105,17 @@ enum Mono {
     static let frame = dyn { $0.frame }
     static let accentInk = dyn { $0.accentInk }
     static let trace = dyn { $0.trace }
+    /// Status colours in the theme's own inks (Monochrome: the macOS system colours, as before).
+    static let warn = dyn { $0.warn }
+    static let danger = dyn { $0.danger }
+    static let ok = dyn { $0.ok }
+    static let info = dyn { $0.info }
+    /// The window background as an NSColor (AppKit window colour; pure black under AMOLED in dark mode).
+    static let nsWindowBackground = NSColor(name: nil) { a in
+        let dark = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if dark && UserDefaults.standard.string(forKey: "junoBackground") == "amoled" { return .black }
+        return JunoPalette.nsColor(JunoPalette.current.tokens(dark: dark).bg)
+    }
 }
 
 /// v0.16 (owner's picks, 12 Dec 2026): three themes, each with a dark and a light mode, chosen only in
@@ -190,6 +158,8 @@ enum JunoPalette: String, CaseIterable, Identifiable {
         var accentInk: UInt32 = 0
         /// The voice line and live trace.
         var trace: UInt32 = 0
+        /// Status: a warning (muted mic, high memory), a failure, success, information.
+        var warn: UInt32 = 0xFF9F0A, danger: UInt32 = 0xFF453A, ok: UInt32 = 0x30D158, info: UInt32 = 0x0A84FF
     }
 
     private static let monoDark = Tokens(bg: 0x0A0A0A, surface: 0x121212, raised: 0x1A1A1A, line: 0x262626, text: 0xEDEDED,
@@ -197,7 +167,8 @@ enum JunoPalette: String, CaseIterable, Identifiable {
                                          frame: 0x262626, accentInk: 0x0A0A0A, trace: 0xEDEDED)
     private static let monoLight = Tokens(bg: 0xFAFAFA, surface: 0xFFFFFF, raised: 0xF2F2F2, line: 0xE4E4E4, text: 0x111111,
                                           muted: 0x6B6B6B, faint: 0xA3A3A3, you: 0xECECEC, hover: 0xEFEFEF, sel: 0xE9E9E9, accent: 0x111111,
-                                          frame: 0xE4E4E4, accentInk: 0xFFFFFF, trace: 0x111111)
+                                          frame: 0xE4E4E4, accentInk: 0xFFFFFF, trace: 0x111111,
+                                          warn: 0xC45A00, danger: 0xD70015, ok: 0x248A3D, info: 0x0066CC)
 
     func tokens(dark: Bool) -> Tokens {
         switch (self, dark) {
@@ -206,21 +177,28 @@ enum JunoPalette: String, CaseIterable, Identifiable {
         case (.atomic, true):
             return Tokens(bg: 0x06111A, surface: 0x0A1A26, raised: 0x0E2232, line: 0x163A4C, text: 0xC6F6FF, muted: 0x6FAFC2,
                           faint: 0x4A7E90, you: 0x10283A, hover: 0x0D2030, sel: 0x0E2232, accent: 0xF4D24A,
-                          frame: 0x2D6F88, accentInk: 0x1A1404, trace: 0x9FF0FF)
+                          frame: 0x2D6F88, accentInk: 0x1A1404, trace: 0x9FF0FF,
+                          warn: 0xFFB347, danger: 0xFF6B5A, ok: 0x7FE3B0, info: 0x9FF0FF)
         case (.atomic, false):
             return Tokens(bg: 0xECEBDD, surface: 0xF5F3E6, raised: 0xE4E2D2, line: 0x9DB0BC, text: 0x132E44, muted: 0x4C6578,
                           faint: 0x7E8F9A, you: 0xE0E4DA, hover: 0xE8E6D8, sel: 0xE4E2D2, accent: 0xE8C230,
-                          frame: 0x1F4A68, accentInk: 0x132E44, trace: 0x1F4A68)
+                          frame: 0x1F4A68, accentInk: 0x132E44, trace: 0x1F4A68,
+                          warn: 0xA35F00, danger: 0xB3261E, ok: 0x1E6B4A, info: 0x1F4A68)
         case (.grid, true):
             return Tokens(bg: 0x030806, surface: 0x06100A, raised: 0x0A1A10, line: 0x123B22, text: 0xBDF7CD, muted: 0x5FA877,
                           faint: 0x3E6E4E, you: 0x0A1C12, hover: 0x08160D, sel: 0x0A1A10, accent: 0x3BE07E,
-                          frame: 0x1E6B3C, accentInk: 0x02140A, trace: 0x5DF09A)
+                          frame: 0x1E6B3C, accentInk: 0x02140A, trace: 0x5DF09A,
+                          warn: 0xE8D44D, danger: 0xFF5F56, ok: 0x3BE07E, info: 0x8FF5B5)
         case (.grid, false):
             return Tokens(bg: 0xF1F5EF, surface: 0xF8FBF6, raised: 0xE3EDE2, line: 0xB7CCB9, text: 0x0C2E18, muted: 0x46684F,
                           faint: 0x86A08C, you: 0xE2EDE2, hover: 0xE8F0E7, sel: 0xE3EDE2, accent: 0x16793C,
-                          frame: 0x2F6E45, accentInk: 0xFFFFFF, trace: 0x16793C)
+                          frame: 0x2F6E45, accentInk: 0xFFFFFF, trace: 0x16793C,
+                          warn: 0x8A6100, danger: 0xB3261E, ok: 0x16793C, info: 0x2F6E45)
         }
     }
+
+    /// The 3D orb's "Theme" palette: the theme's text, accent and frame inks.
+    func orbColors(dark: Bool) -> [NSColor] { let t = tokens(dark: dark); return [t.text, t.accent, t.frame].map(Self.nsColor) }
 
     /// The voice line's colour: the theme's trace (Monochrome: the text colour). Same for every state.
     func voiceInk(_ tone: PresenceTone, dark: Bool) -> UInt32 { tokens(dark: dark).trace }
@@ -272,17 +250,20 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     case system, light, dark
     var id: String { rawValue }
     var label: String { rawValue.capitalized }
+    /// The one place light or dark is decided, for the whole app: every window, panel, sheet, popover and web view
+    /// follows NSApp.appearance (nil = the Mac's setting, which also follows macOS's automatic sunset switch). The
+    /// notch island is the one exception: it is always black. Pure black (AMOLED) never forces dark; it only makes
+    /// dark mode black.
     @MainActor static func apply() {
         // The -JunoAppearance launch argument (screenshots) wins over the saved choice.
         let forced = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["JunoAppearance"] as? String
         let amoled = UserDefaults.standard.string(forKey: "junoBackground") == "amoled"
         for w in NSApp.windows where !(w is NSPanel) {
-            w.backgroundColor = amoled ? .black : .windowBackgroundColor
+            w.backgroundColor = Mono.nsWindowBackground
             // Let the window show through the toolbar: always on the main window, whose side panels start under
             // the title bar (an opaque light title bar clipped their tops); elsewhere only for AMOLED black.
             w.titlebarAppearsTransparent = amoled || w.frameAutosaveName == "JunoMain"
         }
-        if amoled && forced == nil { NSApp.appearance = NSAppearance(named: .darkAqua); return }
         switch forced ?? UserDefaults.standard.string(forKey: "junoAppearanceMode") ?? "system" {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -291,11 +272,11 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Juno logo: a glassy rounded square in the theme's gradient with a bold breeze mark. Drawn in
-/// code, so the app icon (make_icon) and the in-app logo are the same artwork.
+/// The Juno logo: a black squircle with a white wave, the same in every theme. Drawn in code, so the app icon
+/// (make_icon) and the in-app logo are the same artwork.
 enum IconArt {
     /// Juno's icon: a black squircle with one white wave (flat, one rise and fall, flat). Same for every theme.
-    static func draw(theme: JunoTheme, size: CGFloat, inset fullBleed: Bool = false) {
+    static func draw(size: CGFloat, inset fullBleed: Bool = false) {
         let s = size / 1024
         let inset: CGFloat = fullBleed ? 0 : 100 * s
         let rect = NSRect(x: inset, y: inset, width: size - 2 * inset, height: size - 2 * inset)
@@ -356,36 +337,35 @@ enum IconArt {
         return img
     }
 
-    static func image(theme: JunoTheme, size: CGFloat, fullBleed: Bool = false) -> NSImage {
+    static func image(size: CGFloat, fullBleed: Bool = false) -> NSImage {
         NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
-            draw(theme: theme, size: size, inset: fullBleed)
+            draw(size: size, inset: fullBleed)
             return true
         }
     }
 
-    static func png(theme: JunoTheme, size: Int) -> Data? {
+    static func png(size: Int) -> Data? {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                    bytesPerRow: 0, bitsPerPixel: 0)!
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        draw(theme: theme, size: CGFloat(size))
+        draw(size: CGFloat(size))
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])
     }
 
-    /// The bundle icon is Aurora; other themes show their own icon in the Dock while Juno runs.
+    /// One icon for every theme: the bundle's.
     @MainActor static func applyDockIcon() {
-        NSApp.applicationIconImage = nil   // one icon for every theme: the bundle's
+        NSApp.applicationIconImage = nil
     }
 }
 
 /// The logo as a SwiftUI view.
 struct JunoLogo: View {
     var size: CGFloat = 96
-    @Environment(\.junoTheme) private var theme
     var body: some View {
-        Image(nsImage: IconArt.image(theme: theme, size: size * 2))
+        Image(nsImage: IconArt.image(size: size * 2))
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)

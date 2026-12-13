@@ -4,9 +4,12 @@ html,body{margin:0;padding:8px;background:transparent;font:13px -apple-system}
 </style><script src="mermaid.min.js"></script></head><body><div id="d"></div>
 <script>
 // Rendered locally from the app bundle; no network.
-async function render(src, dark){
-  document.body.style.color = dark ? '#eee' : '#222';
-  mermaid.initialize({startOnLoad:false, theme: dark ? 'dark' : 'default', securityLevel:'strict'});
+// v0.19.2: the app passes the theme's colours and type for the current light/dark mode.
+async function render(src, dark, vars, font){
+  document.body.style.color = (vars && vars.textColor) || (dark ? '#eee' : '#222');
+  if (font) document.body.style.fontFamily = font;
+  if (vars) mermaid.initialize({startOnLoad:false, theme:'base', darkMode: dark, themeVariables: vars, fontFamily: font, securityLevel:'strict'});
+  else mermaid.initialize({startOnLoad:false, theme: dark ? 'dark' : 'default', securityLevel:'strict'});
   try { const {svg} = await mermaid.render('g' + Date.now(), src); document.getElementById('d').innerHTML = svg; }
   catch(e){ document.getElementById('d').innerText = 'Diagram could not be drawn: ' + e; }
   window.webkit.messageHandlers.size.postMessage(document.body.scrollHeight);

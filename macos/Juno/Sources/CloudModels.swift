@@ -163,7 +163,7 @@ struct CloudModelsSection: View {
                         Spacer()
                         Label(store.hasKey[p] == true ? "Key set" : "No key",
                               systemImage: store.hasKey[p] == true ? "key.fill" : "key")
-                            .font(.caption).foregroundStyle(store.hasKey[p] == true ? .green : .secondary)
+                            .font(.caption).foregroundStyle(store.hasKey[p] == true ? Mono.ok : Mono.muted)
                     }
                     HStack {
                         SecureField(store.hasKey[p] == true ? "Replace key" : "API key", text: Binding(

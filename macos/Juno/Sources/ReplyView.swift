@@ -156,7 +156,7 @@ enum ReplyEnlarge {
                          styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         w.title = kind == "table" ? "Table" : (kind == "chart" ? "Chart" : "Diagram")
         w.isReleasedWhenClosed = false
-        w.backgroundColor = .black
+        w.backgroundColor = Mono.nsWindowBackground   // the theme, in light or dark like every other window
         if let png, let comma = png.firstIndex(of: ","), let d = Data(base64Encoded: String(png[png.index(after: comma)...])),
            let img = NSImage(data: d) {
             let iv = NSImageView(image: img)
@@ -164,7 +164,7 @@ enum ReplyEnlarge {
             w.contentView = iv
         } else if let html = tableHTML {
             let md = "<div>" + html + "</div>"
-            w.contentView = NSHostingView(rootView: ScrollView { ReplyView(markdown: md).padding(16) }.background(Color(nsColor: .windowBackgroundColor)))
+            w.contentView = NSHostingView(rootView: ScrollView { ReplyView(markdown: md).padding(16) }.junoThemed())
         }
         w.center()
         w.makeKeyAndOrderFront(nil)

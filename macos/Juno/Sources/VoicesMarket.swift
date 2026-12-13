@@ -122,7 +122,7 @@ struct CloneVoiceSheet: View {
                 }
                 Button { pickFile() } label: { Label("Choose a file", systemImage: "folder") }.disabled(recording)
                 if let clip, !recording {
-                    Text("\(clip.lastPathComponent) · \(Int(seconds)) s").font(.caption).foregroundStyle(seconds >= 10 && seconds <= 30 ? Color.secondary : Color.orange)
+                    Text("\(clip.lastPathComponent) · \(Int(seconds)) s").font(.caption).foregroundStyle(seconds >= 10 && seconds <= 30 ? Mono.muted : Mono.warn)
                 }
             }
             Toggle(isOn: $consent) {
@@ -130,7 +130,7 @@ struct CloneVoiceSheet: View {
                     .font(.callout)
             }
             .toggleStyle(.checkbox)
-            if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let error { Text(error).font(.caption).foregroundStyle(Mono.warn) }
             HStack {
                 Spacer()
                 Button("Cancel") { stopRecording(); dismiss() }.keyboardShortcut(.cancelAction)

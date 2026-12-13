@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 struct MarketplaceView: View {
     @ObservedObject private var market = Marketplace.shared
     @EnvironmentObject var prefs: Prefs
-    @Environment(\.junoTheme) private var theme
 
     enum Section: Hashable { case all, installed, favourites, builtIn, voices, category(String) }
     enum Sort: String, CaseIterable, Identifiable { case popular = "Popular", new = "New", az = "A–Z", recent = "Recently used"; var id: String { rawValue } }
@@ -110,7 +109,7 @@ struct MarketplaceView: View {
                 }
             }
         }
-        .sheet(item: $detail) { it in MarketDetail(item: it, builtIn: builtIns.contains { $0.id == it.id }) }
+        .sheet(item: $detail) { it in MarketDetail(item: it, builtIn: builtIns.contains { $0.id == it.id }).junoSheet() }
         .onAppear {
             // Screenshots: -JunoMarketDetail <name> opens a detail page, -JunoMarketWizard YES the wizard.
             let d = UserDefaults.standard
@@ -118,7 +117,7 @@ struct MarketplaceView: View {
             if d.bool(forKey: "JunoMarketWizard") { showWizard = true }
             if let c = d.string(forKey: "JunoMarketCategory") { section = .category(c) }
         }
-        .sheet(isPresented: $showWizard) { PersonalityWizard() }
+        .sheet(isPresented: $showWizard) { PersonalityWizard().junoSheet() }
         .alert("Import from a link", isPresented: $showImportURL) {
             TextField("https://…", text: $importURL)
             Button("Import") { importFromURL() }
@@ -165,7 +164,7 @@ struct MarketplaceView: View {
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            .background(Mono.raised, in: RoundedRectangle(cornerRadius: 8))
             Menu {
                 Picker("Tone", selection: $tone) {
                     Text("Any tone").tag("any")
@@ -249,16 +248,15 @@ struct MarketCard: View {
     let item: CatalogItem
     let installed: Bool
     let favourite: Bool
-    @Environment(\.junoTheme) private var theme
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
                 Text(item.emoji).font(.system(size: 26))
                     .frame(width: 40, height: 40)
-                    .background(theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Mono.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 Spacer()
-                if favourite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
-                if installed { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent).help("Installed") }
+                if favourite { Image(systemName: "star.fill").foregroundStyle(Mono.accent) }
+                if installed { Image(systemName: "checkmark.circle.fill").foregroundStyle(Mono.accent).help("Installed") }
             }
             Text(item.name).font(.headline).lineLimit(1)
             Text(item.summary).font(.callout).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
@@ -272,7 +270,7 @@ struct MarketCard: View {
         }
         .padding(12)
         .panelBackground(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(installed ? theme.accent.opacity(0.5) : Color.secondary.opacity(0.2)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(installed ? Mono.accent.opacity(0.5) : Mono.muted.opacity(0.2)))
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.name). \(item.summary). \(item.category). \(installed ? "Installed" : "Not installed")")
@@ -290,7 +288,7 @@ struct Chip: View {
         }
         .font(.caption2.weight(.medium))
         .padding(.horizontal, 6).padding(.vertical, 2)
-        .background(.quaternary, in: Capsule())
+        .background(Mono.raised, in: Capsule())
     }
 }
 
@@ -301,7 +299,6 @@ struct MarketDetail: View {
     @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var web: WebController
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.junoTheme) private var theme
     @State private var busy = ""
     @State private var editing: CatalogItem?
 
@@ -312,7 +309,7 @@ struct MarketDetail: View {
             HStack(alignment: .top, spacing: 14) {
                 Text(item.emoji).font(.system(size: 40))
                     .frame(width: 64, height: 64)
-                    .background(theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(Mono.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.name).font(.title2.weight(.semibold))
                     Text(item.summary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -327,7 +324,7 @@ struct MarketDetail: View {
                 Button { market.toggleFavourite(item.id) } label: {
                     Image(systemName: market.favourites.contains(item.id) ? "star.fill" : "star")
                 }
-                .buttonStyle(.borderless).font(.title2).foregroundStyle(.yellow)
+                .buttonStyle(.borderless).font(.title2).foregroundStyle(Mono.accent)
                 .help("Favourite")
             }
             .padding(20)
@@ -409,7 +406,7 @@ struct MarketDetail: View {
                     if !item.removed.isEmpty {
                         Label("\(item.removed.count) line(s) were removed because they tried to override Juno's safety, confirmation or privacy rules.",
                               systemImage: "shield.lefthalf.filled")
-                            .font(.callout).foregroundStyle(.orange)
+                            .font(.callout).foregroundStyle(Mono.warn)
                     }
                     GroupBox("Source") {
                         VStack(alignment: .leading, spacing: 4) {
@@ -428,14 +425,14 @@ struct MarketDetail: View {
             }
             Divider()
             HStack {
-                if let e = market.lastError { Text(e).font(.caption).foregroundStyle(.orange).lineLimit(2) }
+                if let e = market.lastError { Text(e).font(.caption).foregroundStyle(Mono.warn).lineLimit(2) }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(14)
         }
         .frame(width: 640, height: 640)
-        .sheet(item: $editing) { it in PersonalityWizard(editing: it) }
+        .sheet(item: $editing) { it in PersonalityWizard(editing: it).junoSheet() }
     }
 
     private func install() {
@@ -570,6 +567,7 @@ struct PersonalityWizard: View {
                 }
             }
             .formStyle(.grouped)
+            .amoledList()
             Divider()
             HStack {
                 Text("Juno's core rules (confirmations, privacy, no made-up facts, \(AssistantName.current)'s identity) always apply.")

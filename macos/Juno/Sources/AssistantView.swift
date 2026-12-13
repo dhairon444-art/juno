@@ -263,8 +263,8 @@ struct AssistantView: View {
                             page: UserDefaults.standard.string(forKey: "JunoAssistantPanel") == "all" ? 1 : 0)
                     .frame(width: 320)
                     .frame(maxHeight: .infinity)
-                    .background(Color(nsColor: .windowBackgroundColor))
-                    .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 1) }
+                    .background(Mono.bg)
+                    .overlay(alignment: .leading) { Rectangle().fill(Mono.muted.opacity(0.25)).frame(width: 1) }
                     .transition(.move(edge: .trailing))
             }
         }
@@ -280,8 +280,7 @@ struct AssistantView: View {
         .onReceive(NotificationCenter.default.publisher(for: .junoFiled)) { _ in Task { await store.reload() } }
         .sheet(isPresented: $board) {
             TaskBoard().frame(minWidth: 860, minHeight: 560)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .junoThemed()
+                .junoSheet()
         }
     }
 
@@ -357,7 +356,7 @@ struct SummaryPill: View {
                 HStack(spacing: 6) {
                     Text("Now \(now)"); Text("·").foregroundStyle(.tertiary)
                     Text("Pending \(pending)"); Text("·").foregroundStyle(.tertiary)
-                    Text("Overdue \(overdue)").foregroundStyle(overdue > 0 ? Color.orange : Color.primary)
+                    Text("Overdue \(overdue)").foregroundStyle(overdue > 0 ? Mono.warn : Mono.text)
                 }
                 .font(.caption.weight(.semibold)).monospacedDigit()
                 ForEach(next) { t in
@@ -366,8 +365,8 @@ struct SummaryPill: View {
             }
             .frame(maxWidth: 240, alignment: .trailing)
             .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 16).fill(.thinMaterial))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.secondary.opacity(0.25)))
+            .background(RoundedRectangle(cornerRadius: 16).fill(Mono.surface))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Mono.muted.opacity(0.25)))
         }
         .buttonStyle(.plain)
         .help("Your tasks: this conversation, everything open, and what's overdue")
@@ -419,7 +418,7 @@ struct FilePlanCard: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(.thinMaterial))
+        .background(RoundedRectangle(cornerRadius: 14).fill(Mono.surface))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(red: 0.98, green: 0.76, blue: 0.32).opacity(0.5)))
     }
 
@@ -492,7 +491,7 @@ struct TaskSidebar: View {
                 ForEach(web.filed) { it in
                     HStack(spacing: 8) {
                         Image(systemName: it.ok == false ? "exclamationmark.triangle" : it.symbol)
-                            .foregroundStyle(it.ok == false ? Color.orange : Color.secondary).frame(width: 18)
+                            .foregroundStyle(it.ok == false ? Mono.warn : Mono.muted).frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(it.text).font(.callout).lineLimit(2)
                             Text(it.ok == false ? (it.error ?? "Not filed") : it.destination).font(.caption).foregroundStyle(.secondary)
@@ -510,11 +509,11 @@ struct TaskSidebar: View {
     private var allPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let e = store.lastError { Text(e).font(.caption).foregroundStyle(.orange) }
+                if let e = store.lastError { Text(e).font(.caption).foregroundStyle(Mono.warn) }
                 ForEach(store.groups(store.tasks), id: \.0) { title, list in
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(title) · \(list.count)").font(.caption.weight(.semibold))
-                            .foregroundStyle(title == "Overdue" ? Color.orange : Color.secondary)
+                            .foregroundStyle(title == "Overdue" ? Mono.warn : Mono.muted)
                         ForEach(list) { t in TaskRow(task: t) }
                     }
                 }
@@ -587,7 +586,7 @@ struct TaskBoard: View {
                     } else {
                         let g = Dictionary(uniqueKeysWithValues: store.groups(store.tasks))
                         ForEach(statuses, id: \.self) { s in
-                            column(s, g[s] ?? [], tint: s == "Overdue" ? .orange : .secondary) { id in
+                            column(s, g[s] ?? [], tint: s == "Overdue" ? Mono.warn : Mono.muted) { id in
                                 Task { await store.reschedule(id, to: Self.date(for: s)) }
                             }
                         }
@@ -595,7 +594,7 @@ struct TaskBoard: View {
                 }
                 .padding(.bottom, 6)
             }
-            if let e = store.lastError { Text(e).font(.caption).foregroundStyle(.orange) }
+            if let e = store.lastError { Text(e).font(.caption).foregroundStyle(Mono.warn) }
         }
         .padding(16)
     }
@@ -608,7 +607,7 @@ struct TaskBoard: View {
                     ForEach(list) { t in
                         TaskRow(task: t)
                             .padding(8)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.secondary.opacity(0.08)))
+                            .background(RoundedRectangle(cornerRadius: 9).fill(Mono.muted.opacity(0.08)))
                             .draggable(t.id)
                     }
                 }
@@ -617,7 +616,7 @@ struct TaskBoard: View {
         .frame(width: 220)
         .frame(maxHeight: .infinity, alignment: .top)
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(Mono.muted.opacity(0.05)))
         .dropDestination(for: String.self) { ids, _ in
             for id in ids { drop(id) }
             return !ids.isEmpty
@@ -653,7 +652,7 @@ struct WeekStrip: View {
                     Text("\(n)").font(.callout.weight(.semibold)).monospacedDigit()
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(i == 0 ? 0.16 : 0.07)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Mono.muted.opacity(i == 0 ? 0.16 : 0.07)))
             }
         }
     }
@@ -682,7 +681,7 @@ struct CheckinCard: View {
             Text(today.isEmpty ? "Nothing due today." : "Due today: " + today.map(\.title).prefix(5).joined(separator: "; "))
                 .font(.callout)
             if !store.overdue.isEmpty {
-                Text("Overdue: " + store.overdue.map(\.title).prefix(4).joined(separator: "; ")).font(.callout).foregroundStyle(.orange)
+                Text("Overdue: " + store.overdue.map(\.title).prefix(4).joined(separator: "; ")).font(.callout).foregroundStyle(Mono.warn)
             }
             if kind == "wrapup", web.mode == "assistant", !web.filed.isEmpty {
                 Text("Filed today: \(web.filed.count)").font(.callout)
@@ -696,7 +695,7 @@ struct CheckinCard: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(.thinMaterial))
+        .background(RoundedRectangle(cornerRadius: 14).fill(Mono.surface))
         .task {
             let r = await ToolRunner.shared.run(name: "calendar_events", args: [:])
             events = ((r["events"] as? [[String: Any]]) ?? []).prefix(5).compactMap { e in

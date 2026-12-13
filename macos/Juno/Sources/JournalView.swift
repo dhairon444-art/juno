@@ -22,6 +22,7 @@ struct JournalView: View {
                     Text(Self.title(u)).tag(u)
                 }
             }
+            .amoledList()
             .frame(width: sizes.width(.journalList))
             PaneDivider(direction: .columns, current: { sizes.width(.journalList) },
                         update: { sizes.setWidth(.journalList, $0) }, onEnd: sizes.save,

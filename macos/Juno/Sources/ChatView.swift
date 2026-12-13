@@ -64,7 +64,6 @@ struct ChatView: View {
     @EnvironmentObject var web: WebController
     @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var model: ModelProcess
-    @Environment(\.junoTheme) private var theme
     @State private var draft = ""
     @State private var image: URL?
     @State private var mem = MemoryReading.now()
@@ -151,19 +150,19 @@ struct ChatView: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
                     .padding(10)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Mono.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .onSubmit(send)
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill").font(.title)
                 }
-                .buttonStyle(.plain).foregroundStyle(theme.accent)
+                .buttonStyle(.plain).foregroundStyle(Mono.accent)
                 .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty && image == nil || !web.live)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Send (Return, or ⌘Return)")
             }
         }
         .padding(12)
-        .surface(.bar)
+        .surface(Mono.surface)
     }
 
     private func send() {
@@ -193,12 +192,12 @@ struct MemoryGauge: View {
         HStack(spacing: 8) {
             Gauge(value: frac) { EmptyView() }
                 .gaugeStyle(.accessoryLinearCapacity)
-                .tint(frac > 0.85 ? .red : (frac > 0.7 ? .orange : .green))
+                .tint(frac > 0.85 ? Mono.danger : (frac > 0.7 ? Mono.warn : Mono.ok))
                 .frame(width: 90)
             Text(String(format: "%.1f / %.0f GB", reading.usedGB, reading.totalGB)).font(.caption.monospacedDigit())
             if reading.swapGB > 1 {
                 Label(String(format: "swap %.1f GB", reading.swapGB), systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(Mono.warn)
                     .help("macOS is swapping: bigger models will be slower. A smaller model or closing apps helps.")
             }
         }
@@ -213,12 +212,11 @@ struct ChatBubble: View {
     /// Still arriving: diagrams and charts wait for their block to finish.
     var streaming = false
     @EnvironmentObject var prefs: Prefs
-    @Environment(\.junoTheme) private var theme
     var body: some View {
         if turn.speaker == .you {
             HStack { Spacer(minLength: 60)
                 Text(turn.text).textSelection(.enabled).padding(10)
-                    .background(theme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Mono.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {

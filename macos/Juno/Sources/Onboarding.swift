@@ -4,7 +4,6 @@ import SwiftUI
 
 /// First-launch welcome: microphone and headphones, voice and personality, optional permissions.
 struct OnboardingView: View {
-    @Environment(\.junoTheme) private var theme
     @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var ui: UIState
     @State private var step = 0
@@ -16,7 +15,7 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 ForEach(0..<3) { i in
-                    Capsule().fill(i <= step ? theme.accent : Color.secondary.opacity(0.25)).frame(width: 28, height: 4)
+                    Capsule().fill(i <= step ? Mono.accent : Mono.muted.opacity(0.25)).frame(width: 28, height: 4)
                 }
             }
             .padding(.top, 20)
@@ -55,7 +54,7 @@ struct OnboardingView: View {
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             HStack(spacing: 12) {
                 Image(systemName: mic == .authorized ? "checkmark.circle.fill" : "mic.circle")
-                    .font(.title).foregroundStyle(mic == .authorized ? Color.green : theme.accent)
+                    .font(.title).foregroundStyle(mic == .authorized ? Mono.ok : Mono.accent)
                 VStack(alignment: .leading) {
                     Text("Microphone").font(.headline)
                     Text(mic == .authorized ? "Allowed. Thank you." : "Needed so \(AssistantName.current) can hear you.").foregroundStyle(.secondary)
@@ -70,7 +69,7 @@ struct OnboardingView: View {
                 }
             }
             .padding(14)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            .background(Mono.raised, in: RoundedRectangle(cornerRadius: 12))
             Label("Use headphones: \(AssistantName.current) stops talking when she hears you, so through speakers she may interrupt herself.",
                   systemImage: "headphones")
                 .font(.callout).foregroundStyle(.secondary)
@@ -86,7 +85,7 @@ struct OnboardingView: View {
                     HStack(spacing: 4) {
                         Button(v.name) { prefs.voice = v.id }
                             .buttonStyle(.bordered)
-                            .tint(prefs.voice == v.id ? theme.accent : nil)
+                            .tint(prefs.voice == v.id ? Mono.accent : nil)
                             .accessibilityAddTraits(prefs.voice == v.id ? .isSelected : [])
                         PreviewButton(voice: v.id)
                     }
@@ -121,17 +120,17 @@ struct OnboardingView: View {
 
     private func permission(_ title: String, _ symbol: String, _ granted: Bool, _ ask: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(theme.accent).frame(width: 30)
+            Image(systemName: symbol).font(.title2).foregroundStyle(Mono.accent).frame(width: 30)
             Text(title).font(.headline)
             Spacer()
             if granted {
-                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Mono.ok)
             } else {
                 Button("Allow…", action: ask)
             }
         }
         .padding(12)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .background(Mono.raised, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func finish() {

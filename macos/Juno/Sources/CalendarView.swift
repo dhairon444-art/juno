@@ -445,7 +445,7 @@ struct CalendarView: View {
                 .help(listsMode ? "Lists" : "Month")
             MonoIconButton(symbol: "plus", help: "New for the selected day (N)") { newFocus = true }
             MonoIconButton(symbol: "gearshape", help: "Calendar settings") { showSettings.toggle() }
-                .popover(isPresented: $showSettings, arrowEdge: .bottom) { CalendarSettings().frame(width: 280).padding(14) }
+                .popover(isPresented: $showSettings, arrowEdge: .bottom) { CalendarSettings().frame(width: 280).padding(14).junoSheet() }
         }
         .padding(.horizontal, 14).padding(.top, 44).padding(.bottom, 10)
         .overlay(alignment: .bottom) { Rectangle().fill(Mono.line).frame(height: 1) }

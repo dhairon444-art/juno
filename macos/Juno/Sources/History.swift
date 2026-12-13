@@ -206,7 +206,7 @@ struct HistoryView: View {
                     HistoryMonthCalendar(entries: filtered) { u in selection = u; layout = "list" } showDay: { d in day = d; layout = "list" }
                         .padding(.horizontal, 20).padding(.vertical, 12)
                 }
-                .surface(.background)
+                .surface(Mono.bg)
             } else {
                 split
             }
@@ -280,7 +280,7 @@ struct HistoryView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .surface(.background)
+            .surface(Mono.bg)
         }
         }
     }
@@ -318,7 +318,7 @@ struct HistoryView: View {
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            .background(Mono.raised, in: RoundedRectangle(cornerRadius: 8))
             Menu {
                 Picker("Date", selection: $range) {
                     Text("Any time").tag("all"); Text("Today").tag("today"); Text("Last 7 days").tag("7"); Text("Last 30 days").tag("30")
@@ -391,7 +391,7 @@ func highlighted(_ s: String, _ query: String) -> AttributedString {
     for w in query.lowercased().split(separator: " ") where w.count > 1 {
         var start = a.startIndex
         while let r = a[start...].range(of: String(w), options: .caseInsensitive) {
-            a[r].backgroundColor = .yellow.opacity(0.35)
+            a[r].backgroundColor = Mono.accent.opacity(0.35)
             a[r].font = .callout.weight(.semibold)
             start = r.upperBound
         }
@@ -419,7 +419,7 @@ struct EntryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                if store.isPinned(entry) { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange) }
+                if store.isPinned(entry) { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Mono.warn) }
                 Text(ProSpecs.all.first { $0.name == entry.note.personality }?.emoji ?? "💬")
                 Text(store.title(entry)).font(.callout.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 4)
@@ -443,13 +443,12 @@ struct EntryCard: View {
     let query: String
     let selected: Bool
     @ObservedObject private var store = HistoryStore.shared
-    @Environment(\.junoTheme) private var theme
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(ProSpecs.all.first { $0.name == entry.note.personality }?.emoji ?? "💬").font(.title3)
                 Spacer()
-                if store.isPinned(entry) { Image(systemName: "pin.fill").foregroundStyle(.orange) }
+                if store.isPinned(entry) { Image(systemName: "pin.fill").foregroundStyle(Mono.warn) }
                 Badges(entry: entry)
             }
             Text(store.title(entry)).font(.headline).lineLimit(2)
@@ -461,7 +460,7 @@ struct EntryCard: View {
         .padding(10)
         .frame(height: 150)
         .panelBackground(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? theme.accent : Color.secondary.opacity(0.2), lineWidth: selected ? 2 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Mono.accent : Mono.muted.opacity(0.2), lineWidth: selected ? 2 : 1))
         .contentShape(RoundedRectangle(cornerRadius: 12))
     }
 }
@@ -470,7 +469,6 @@ struct EntryCard: View {
 struct CalendarStrip: View {
     let entries: [HistoryEntry]
     @Binding var day: Date?
-    @Environment(\.junoTheme) private var theme
     var body: some View {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
@@ -491,12 +489,12 @@ struct CalendarStrip: View {
                         VStack(spacing: 2) {
                             Text("\(cal.component(.day, from: d))").font(.caption2)
                             HStack(spacing: 1) {
-                                ForEach(0..<min(n, 4), id: \.self) { _ in Circle().fill(theme.accent).frame(width: 4, height: 4) }
+                                ForEach(0..<min(n, 4), id: \.self) { _ in Circle().fill(Mono.accent).frame(width: 4, height: 4) }
                             }
                             .frame(height: 4)
                         }
                         .frame(maxWidth: .infinity).padding(.vertical, 3)
-                        .background(day == d ? theme.accent.opacity(0.2) : (n > 0 ? Color.secondary.opacity(0.08) : .clear),
+                        .background(day == d ? Mono.accent.opacity(0.2) : (n > 0 ? Mono.muted.opacity(0.08) : .clear),
                                     in: RoundedRectangle(cornerRadius: 5))
                     }
                     .buttonStyle(.plain)
@@ -522,7 +520,7 @@ struct HistoryDetail: View {
     @State private var confirmDelete = false
     @State private var error: String?
     /// v0.17: Map (the Conversation map), Recap, or the raw Transcript (v0.13 had Note and Transcript).
-    @State private var tab: Tab?
+    @State private var tab: Tab? = UserDefaults.standard.string(forKey: "JunoHistoryDetailTab").flatMap(Tab.init(rawValue:))   // test copies
     @State private var flash: Int?
 
     enum Tab: String, CaseIterable { case map = "Map", note = "Recap", transcript = "Transcript" }
@@ -695,14 +693,14 @@ struct HistoryDetail: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(l.time).font(.caption.monospacedDigit()).foregroundStyle(.tertiary).frame(width: 40, alignment: .leading)
-                                Text(l.speaker).font(.callout.weight(.semibold)).foregroundStyle(l.speaker == "You" ? .secondary : Color.accentColor)
+                                Text(l.speaker).font(.callout.weight(.semibold)).foregroundStyle(l.speaker == "You" ? .secondary : Mono.accent)
                                     .frame(width: 40, alignment: .leading)
                                 Text(highlighted(l.text, query)).textSelection(.enabled)
                             }
                             ForEach(l.blocks) { DisplayBlockView(block: $0).padding(.leading, 96) }
                         }
                         .padding(4)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(flash == l.id ? 0.14 : 0)))
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Mono.accent.opacity(flash == l.id ? 0.14 : 0)))
                         .id(l.id)
                     }
                 }
@@ -723,7 +721,7 @@ struct HistoryDetail: View {
                         }.padding(.top, 6)
                     }
                 }
-                if let error { Text(error).foregroundStyle(.orange).font(.caption) }
+                if let error { Text(error).foregroundStyle(Mono.warn).font(.caption) }
             }
             .padding(20)
         }

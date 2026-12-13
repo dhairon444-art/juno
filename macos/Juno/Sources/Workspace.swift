@@ -269,7 +269,7 @@ struct TalkHome: View {
     var body: some View {
         VStack(spacing: 0) {
             if let err = web.error {
-                Banner(symbol: "exclamationmark.triangle.fill", tint: .orange, text: err) { web.error = nil }
+                Banner(symbol: "exclamationmark.triangle.fill", tint: Mono.warn, text: err) { web.error = nil }
                     .padding(.horizontal, 20).padding(.top, 48)
             }
             if hasHistory {
@@ -504,7 +504,7 @@ struct JunoMark: View {
 struct ThinkingPop: View {
     @EnvironmentObject var web: WebController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var open = false
+    @State private var open = UserDefaults.standard.bool(forKey: "JunoThinkingPopOpen")   // test copies: the pop-up open
 
     private var busy: Bool { web.live && [.thinking, .checking, .working].contains(web.state) }
     /// This turn's trace (since what was heard), oldest first.
@@ -539,6 +539,7 @@ struct ThinkingPop: View {
                 .padding(12)
             }
             .frame(width: 360).frame(maxHeight: 420)
+            .junoSheet()
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: web.heading)
         .animation(.easeOut(duration: 0.3), value: busy)
@@ -632,7 +633,7 @@ struct DaySummary: View {
                 if !store.overdue.isEmpty {
                     Button("Review") { review = true }.buttonStyle(.plain).font(.system(size: 11, weight: .semibold))
                         .help("Move them to today, tomorrow or next week, mark them done, or let \(AssistantName.current) help")
-                        .popover(isPresented: $review, arrowEdge: .leading) { OverdueReview { review = false } }
+                        .popover(isPresented: $review, arrowEdge: .leading) { OverdueReview { review = false }.junoSheet() }
                 }
             }
         }
@@ -706,7 +707,7 @@ struct NeedsYouList: View {
                 quick("Reschedule", primary: true) { review = true }
                 quick("Review") { UserDefaults.standard.set(2, forKey: "junoDayPage"); ui.tab = .day }
             }
-            .popover(isPresented: $review, arrowEdge: .leading) { OverdueReview { review = false } }
+            .popover(isPresented: $review, arrowEdge: .leading) { OverdueReview { review = false }.junoSheet() }
         }
     }
 
@@ -1050,7 +1051,7 @@ struct RAMMeter: View {
         .help(String(format: "%.1f / %.0f GB in use", r.usedGB, r.totalGB) + (strained ? ". macOS reports memory pressure: closing apps or a smaller brain helps." : ". Click for the breakdown."))
         .accessibilityLabel(String(format: "Memory %.1f of %.0f gigabytes used", r.usedGB, r.totalGB)
                             + (ram.level == .heavy ? ", heavy use" : (ram.level == .tight ? ", running low" : "")))
-        .popover(isPresented: $open, arrowEdge: .trailing) { breakdown.padding(14).frame(width: 290) }
+        .popover(isPresented: $open, arrowEdge: .trailing) { breakdown.padding(14).frame(width: 290).junoSheet() }
     }
 
     private var breakdown: some View {
