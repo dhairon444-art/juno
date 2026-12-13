@@ -12,6 +12,9 @@ struct ModelPanel: View {
     @EnvironmentObject var web: WebController
     @EnvironmentObject var model: ModelProcess
     @ObservedObject private var ram = RAMMonitor.shared
+    @ObservedObject private var cloud = CloudStore.shared
+    @AppStorage("junoCloudNotes") private var cloudNotes = true
+    @AppStorage("junoCloudNotesProvider") private var notesProvider = "anthropic"
     @Environment(\.junoPalette) private var palette
     @AppStorage(ModelRole.talker.key) private var talkerKey = JunoModels.defaults[.talker] ?? ""
     @AppStorage(ModelRole.thinker.key) private var thinkerKey = JunoModels.defaults[.thinker] ?? ""
@@ -107,6 +110,7 @@ struct ModelPanel: View {
                 .background(RoundedRectangle(cornerRadius: 6).fill(Mono.raised))
                 .padding(.top, 3)
             }
+            cloudSection
             if let note {
                 Text(note).font(.system(size: 10.5)).foregroundStyle(Mono.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
             }
@@ -264,6 +268,92 @@ struct ModelPanel: View {
             pending = nil
             note = "\(gone) is no longer in the Brain map, so Auto is back on."
             send(.auto)
+        }
+    }
+
+    // MARK: cloud models (v0.19.2)
+
+    private struct CloudUse: Identifiable {
+        let id: String
+        let provider: CloudProvider
+        let name: String
+        let use: String
+    }
+
+    /// The cloud models Juno uses, from the saved keys and the Brain map: the notes model behind the talker, a cloud
+    /// heavy brain, and any key saved without a role. Nothing is sent to check them unless the bolt is clicked.
+    private var cloudUses: [CloudUse] {
+        var out: [CloudUse] = []
+        let want = CloudProvider(rawValue: notesProvider) ?? .anthropic
+        if cloudNotes, let a = cloud.hasKey[want] == true ? want : CloudProvider.allCases.first(where: { cloud.hasKey[$0] == true }) {
+            out.append(CloudUse(id: "notes", provider: a, name: a == .anthropic ? "Claude Haiku" : "Gemini",
+                                use: "Notes behind the talker, and hard requests"))
+        }
+        if let ref = CloudRef(heavyKey), cloud.hasKey[ref.provider] == true {
+            let m = ref.model == "default" ? cloud.selectedModel(ref.provider) : ref.model
+            out.append(CloudUse(id: "heavy", provider: ref.provider, name: m.isEmpty || m == "default" ? ref.provider.short : m,
+                                use: "Heavy brain: asks before each use"))
+        }
+        for p in CloudProvider.allCases where cloud.hasKey[p] == true && !out.contains(where: { $0.provider == p }) {
+            out.append(CloudUse(id: "key-" + p.rawValue, provider: p, name: p.short, use: "Key saved, no role yet (Brain map)"))
+        }
+        return out
+    }
+
+    @ViewBuilder private var cloudSection: some View {
+        let uses = cloudUses
+        if !uses.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(palette == .grid ? "> cloud" : palette == .atomic ? "CLOUD" : "Cloud")
+                    .font(.system(size: 10, weight: .semibold)).tracking(palette == .atomic ? 1 : 0).foregroundStyle(Mono.faint)
+                    .padding(.top, 6).padding(.horizontal, 6)
+                ForEach(uses) { u in cloudRow(u) }
+            }
+        }
+    }
+
+    private func cloudRow(_ u: CloudUse) -> some View {
+        let restart = (cloud.changedAt ?? .distantPast) > model.startedAt
+        let st: (String, Color) = !web.online ? ("offline", Mono.warn)
+            : restart ? ("used from the next start", Mono.warn)
+            : (cloud.state[u.provider]?.label ?? "not checked yet", CloudStore.color(cloud.state[u.provider]))
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "cloud").font(.system(size: 10, weight: .semibold)).foregroundStyle(Mono.muted).frame(width: 12).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(u.name).font(.system(size: 12)).foregroundStyle(Mono.text).lineLimit(1)
+                    cloudBadge
+                    Spacer(minLength: 4)
+                    if cloud.testing == u.provider { ProgressView().controlSize(.mini) } else {
+                        Button { Task { await cloud.test(u.provider) } } label: { Image(systemName: "bolt.horizontal").font(.system(size: 10)) }
+                            .buttonStyle(.plain).foregroundStyle(Mono.muted).help("Check the \(u.provider.short) key now")
+                            .accessibilityLabel("Check the \(u.provider.short) key")
+                    }
+                }
+                HStack(spacing: 4) {
+                    Circle().fill(st.1).frame(width: 5, height: 5)
+                    Text(st.0).foregroundStyle(st.1)
+                    Text("· " + u.use).foregroundStyle(Mono.faint).lineLimit(1)
+                }
+                .font(.system(size: 10))
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .help("\(u.provider.name): \(u.use). Status: \(st.0).")
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var cloudBadge: some View {
+        switch palette {
+        case .grid:
+            Text("<CLOUD>").font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundStyle(Mono.accent).fixedSize()
+        case .atomic:
+            Text("CLOUD").font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(0.6).foregroundStyle(Mono.accentInk)
+                .padding(.horizontal, 4).padding(.vertical, 1).background(Rectangle().fill(Mono.accent)).fixedSize()
+        case .mono:
+            Text("Cloud").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Mono.muted)
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Mono.line)).fixedSize()
         }
     }
 }

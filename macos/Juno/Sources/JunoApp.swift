@@ -77,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let p = ud.string(forKey: "JunoPaletteFlip"), let to = JunoPalette(rawValue: p) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { JunoPalette.set(to) }
         }
+        CloudStore.shared.selfTest()   // test copies only (-JunoCloudSelfTest; never the installed app)
         if let dir = ud.string(forKey: "JunoSnapDir") { startSnapshots(dir, every: max(2, ud.double(forKey: "JunoSnapEvery"))) }
         if let title = ud.string(forKey: "JunoSyncTest"), title.hasPrefix("JUNO TEST") {
             // Two-way sync check: wait for an item made in Reminders to arrive (change notification),
