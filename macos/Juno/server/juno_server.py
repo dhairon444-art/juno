@@ -136,6 +136,8 @@ DEFAULT_PERSONA = _default_persona()
 # v0.10.3: end the turn after ~0.35-0.45 s of quiet when what was said sounds finished (JUNO_EOS_ADAPT=0: the fixed wait).
 EOS_ADAPT = os.environ.get("JUNO_EOS_ADAPT", "1") != "0"
 FIRST_INTERVAL = float(os.environ.get("JUNO_FIRST_INTERVAL", "0.25"))
+# v0.19.1: warm the voice when you start talking after it has been quiet this long (0 turns the warm-up off).
+VOICE_WARM_AFTER_S = float(os.environ.get("JUNO_VOICE_WARM_AFTER_S", "10")) or float("inf")
 SPOKEN_STYLE = (
     "VOICE FORMAT: you are heard through a voice interface, not read. Reply in spoken English sentences: no "
     "markdown, no bullet points or numbered lists, no headings, no emojis, no URLs (except inside screen blocks "
@@ -565,14 +567,19 @@ def main() -> None:
     # 23.5 GB swap in use) the first reply after a quiet spell ran at 1.4 tokens/s with 4.6 s of speech
     # recognition. The limit covers what is loaded now (not the thinker, which comes and goes) and is
     # capped at 45% of the Mac's memory. JUNO_WIRED_GB sets it; 0 turns it off.
-    wired_box = {"gb": 0.0}
+    wired_box = {"gb": 0.0, "exclude_gb": 0.0}
 
-    def keep_resident() -> None:
+    def keep_resident(quiet: bool = False) -> None:
+        """v0.19.1: re-applied after each reply and when the thinker loads or unloads (the talker's caches grow over a
+        talk, and a limit set once at start left the voice's later buffers unwired). The thinker is never counted."""
         try:
             want = env("WIRED_GB")
-            gb = float(want) if want not in (None, "") else mx.get_active_memory() / 1e9 + 0.5
+            gb = (float(want) if want not in (None, "")
+                  else mx.get_active_memory() / 1e9 - wired_box["exclude_gb"] + 0.5)
             info = mx.device_info()
             gb = max(0.0, min(gb, 0.45 * info["memory_size"] / 1e9, info["max_recommended_working_set_size"] / 1e9))
+            if quiet and abs(gb - wired_box["gb"]) < 0.25:
+                return   # no real change: leave the residency set alone
             mx.set_wired_limit(int(gb * 1e9))
             wired_box["gb"] = gb
             emit("MEMORY", f"kept resident: {gb:.1f} GB (talker, speech recognition, voice)" if gb else "memory wiring off")
@@ -856,7 +863,8 @@ def main() -> None:
     idle_jobs: list = []   # generators stepped only while no job waits (GPU thread)
     # The thinker leaves memory after THINKER_IDLE_S without a thinker turn and comes back for the next one
     # (load ~3 s + its prompt cache from disk ~1 s, measured on the M4 Air). 0 keeps it loaded.
-    THINKER_IDLE_S = float(env("THINKER_IDLE_S") or 300)
+    # v0.19.1: 120 s in brief mode, where the thinker only takes hard requests while offline (it frees ~5 GB sooner).
+    THINKER_IDLE_S = float(env("THINKER_IDLE_S") or (120 if args.conversation == "brief" else 300))
     # v0.10.2: a thinker turn must start answering within THINKER_FIRST_S of starting its prompt, or the talker
     # answers instead (the part already read stays in the thinker's cache and the rest is read in the background).
     # Its view of the conversation is capped at THINKER_HISTORY_CHARS (older turns become a one-line summary).
@@ -917,15 +925,27 @@ def main() -> None:
              "inline": inline_for(tok_), "load_s": round(time.time() - t_, 1)}
         emit("MEMORY", f"{model_name(repo)} loaded in {b['load_s']}s, active={mx.get_active_memory() / 1e9:.2f}GB")
         report_model_memory(repo, lm_, dr_)
+        try:
+            from mlx.utils import tree_flatten
+            b["gb"] = sum(v_.nbytes for m_ in (lm_, dr_) if m_ is not None for _, v_ in tree_flatten(m_.parameters())) / 1e9
+        except Exception:
+            b["gb"] = 0.0
+        if not args.chat:
+            wired_box["exclude_gb"] += b["gb"]   # v0.19.1: the wired limit keeps covering only the voice path
+            keep_resident(quiet=True)
         return b
 
     def unload_brain(box: dict, key: str) -> None:
         import gc
         if box.get(key) is not None:
+            gb_ = box[key].get("gb", 0.0) if isinstance(box[key], dict) else 0.0
             box[key] = None
             gc.collect()
             mx.clear_cache()
             emit("MEMORY", f"{key} unloaded, active={mx.get_active_memory() / 1e9:.2f}GB")
+            if not args.chat:
+                wired_box["exclude_gb"] = max(0.0, wired_box["exclude_gb"] - gb_)
+                keep_resident(quiet=True)
 
     def cache_offset(cache) -> int | None:
         """Tokens held: hybrid models (Qwen3.5) start with linear-attention layers that have no offset."""
@@ -1692,16 +1712,24 @@ def main() -> None:
 
             def alive() -> bool:
                 return not st["closed"] and brief.turn < turn_no and brief_st["turn"] == turn_no
-            idle_jobs.append(("brief", local_steps(lm, tokenizer, brief, brief_turns(), turn_no, ASSISTANT_NAME["v"],
-                                                   topic_quiet, alive,
-                                                   lambda t_, n_, ms_: brief_landed(t_, n_, ms_, "local"))))
+            # v0.19.1: ahead of the topic map (whose update took the whole pause, so local notes never arrived);
+            # behind anything already running for this turn (a voice warm-up, a thinker catch-up).
+            at_ = next((i_ for i_, j_ in enumerate(idle_jobs) if isinstance(j_[0], tuple) and j_[0][:1] == ("topics",)),
+                       len(idle_jobs))
+            idle_jobs.insert(at_, ("brief", local_steps(lm, tokenizer, brief, brief_turns(), turn_no, ASSISTANT_NAME["v"],
+                                                        topic_quiet, alive,
+                                                        lambda t_, n_, ms_: brief_landed(t_, n_, ms_, "local"))))
             gpu_jobs.put(lambda: None)
 
-        def brief_note(text_: str, turn_no: int) -> str:
+        def brief_note(text_: str, turn_no: int, commit: bool = False) -> str:
             if not BRIEF_MODE or args.chat:
                 return ""
             emb_ = (lambda xs_: router.embed(xs_)) if router is not None else None
-            return talker_note(brief, turn_no, is_new_topic(text_, brief, emb_), text_)
+            prev_ = next((t_ for r_, t_ in reversed(brief_turns()) if r_ == "user" and t_ != text_), "")
+            new_ = is_new_topic(text_, brief, emb_, prev_)
+            if new_ and commit and not brief.empty():
+                brief.new_subject()   # v0.19.1: the analyst starts this subject's lines afresh
+            return talker_note(brief, turn_no, new_, text_)
 
         def noted(text_: str, rc_: str, internal_: bool) -> str:
             """The owner's turn as the talker gets it: their words, the analyst's note, then the usual hints.
@@ -1709,7 +1737,7 @@ def main() -> None:
             if not BRIEF_MODE or args.chat or internal_ or text_.startswith("("):
                 return rc_
             brief_st["turn"] += 1
-            n_ = brief_note(text_, brief_st["turn"])
+            n_ = brief_note(text_, brief_st["turn"], commit=True)
             asked_ = cloud_brief_ok()
             if asked_:
                 cloud_analyst.submit(brief, brief_turns() + [("user", text_)], brief_st["turn"])
@@ -1797,6 +1825,33 @@ def main() -> None:
                         except Exception as exc:
                             emit("ERROR", f"early prefill failed: {exc!r}")
             gpu_jobs.put(job)
+
+        def voice_warm_later() -> None:
+            """GPU thread, v0.19.1: you started talking after a quiet spell. Under memory pressure macOS compresses the
+            idle voice's process memory, and the reply's first sentence then took 1.9-2.3 s to its first audio (RTF
+            1.7-3.2) instead of 0.5 s. A short throwaway phrase made now, while you talk, brings it back (measured:
+            first piece 0.50 s, RTF 0.92-0.96; docs/measurements/v0.19-breeze-memory-pressure.txt). Nothing is played;
+            one piece per idle step, so the early transcription waits at most one piece; a reply stops it."""
+            if st["closed"] or st["busy"] or st.get("mute_voice") or not pack_of(voice) or not packs.models:
+                return
+            g0_ = st["gen"]
+
+            def steps():
+                t_ = time.monotonic()
+                n_ = 0
+                try:
+                    for _ in packs.generate(voice, "Okay."):
+                        n_ += 1
+                        if st["closed"] or st["busy"] or st["gen"] != g0_:
+                            return
+                        yield
+                except Exception as exc:
+                    emit("STATUS", f"voice warm-up skipped: {exc!r}")
+                    return
+                emit("SPEECH", f"voice warmed while you talked: {n_} piece(s) in {time.monotonic() - t_:.2f}s (not played)")
+            idle_jobs[:] = [j_ for j_ in idle_jobs if j_[0] != "warm"]
+            idle_jobs.insert(0, ("warm", steps()))
+            gpu_jobs.put(lambda: None)
 
         def spec_drop() -> None:
             if spec["on"]:
@@ -1899,6 +1954,9 @@ def main() -> None:
                             pre.clear()
                             if assistant_audible():
                                 barge_in()
+                            elif time.monotonic() - max(st["play_until"], st.get("warmed", 0.0)) > VOICE_WARM_AFTER_S:
+                                st["warmed"] = time.monotonic()
+                                gpu_jobs.put(voice_warm_later)   # queued from the GPU thread (it owns idle_jobs)
                             set_state("hearing")
                     elif turn["speaking"]:
                         turn["silence_ms"] += 20
@@ -3573,7 +3631,9 @@ def main() -> None:
                         if topics_on["pending"]:
                             topic_later()
                         if BRIEF_MODE and not cloud_brief_ok():
-                            local_brief_later(brief_st["turn"])   # after the map: both only run while nobody speaks
+                            local_brief_later(brief_st["turn"])   # ahead of the map: both only run while nobody speaks
+                        if not args.chat:
+                            keep_resident(quiet=True)   # v0.19.1: the talker's caches grew this turn
 
         # ---------------- websocket plumbing ----------------
         async def sender():

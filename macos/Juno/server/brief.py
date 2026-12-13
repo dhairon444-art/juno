@@ -39,6 +39,8 @@ ANALYST_SYSTEM = (
     "EXPLAIN: if they ask why or how, the gist of a clear explanation in a few words\n"
     "AVOID: what not to repeat (already said) or not to do\n"
     "CHECK: a claim that should be verified before it is stated as fact\n"
+    "If the latest user turn is about a different subject, rewrite TOPIC, OPEN, NEXT and EXPLAIN for the new subject "
+    "and clear FACTS and CHECK lines that belong to the old one.\n"
     "Rules: each line under 25 words. Plain words, no markdown. Write 'LABEL: -' to clear a line. Never invent facts "
     "the talk did not contain; put doubtful ones on CHECK. If nothing changed, write only END."
 )
@@ -92,6 +94,12 @@ class Brief:
     def topic(self) -> str:
         return self.f.get("TOPIC", "")
 
+    def new_subject(self) -> None:
+        """v0.19.1: the owner changed subject: drop the old subject's lines (what they want and avoid stays)."""
+        # TOPIC, NEXT, EXPLAIN and CHECK go; what they want, facts, open questions and AVOID stay (a follow-up that
+        # looked new loses little, and the analyst rewrites the topic lines from the talk on its next pass).
+        self.f = {k: v for k, v in self.f.items() if k in ("OWNER", "FACTS", "OPEN", "AVOID")}
+
 
 def talker_note(brief: Brief, owner_turn: int, new_topic: bool, text: str = "") -> str:
     """The note appended to the owner's words for the talker (after a blank line, in brackets, as other hints)."""
@@ -104,33 +112,42 @@ def talker_note(brief: Brief, owner_turn: int, new_topic: bool, text: str = "") 
 
 
 _FOLLOW = re.compile(r"^\W*(and|but|so|also|then|why|how come|what about|it|that|this|they|those|he|she|ok(ay)?|yes|"
-                     r"yeah|no|sure|right|really|more|go on|tell me more)\b", re.I)
+                     r"yeah|no|sure|right|really|more|go on|tell me more|(is|does|did|can|could|would|will|was|are) "
+                     r"(it|that|this|they|those)|which (one|is|of))\b", re.I)
+_STOP = {"the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "is", "are", "what", "how", "can", "you",
+         "me", "my", "i", "it", "do", "does", "about", "with", "should", "would", "could", "tell", "now", "your",
+         "there", "this", "that", "some", "any", "give", "one", "get", "want", "like", "know", "quick", "idea"}
+_REF_END = re.compile(r"\b(there|then|that|it|them|those|this one|that one)\W*$", re.I)   # "...food there?"
+SAME_SIM = 0.6   # bge-small, 13 Dec 2026 (19 pairs): new subjects 0.36-0.59, follow-ups 0.48-0.88: only a clear match counts
 
 
-def is_new_topic(text: str, brief: Brief, embed=None) -> bool:
-    """The owner moved to another subject: far from the brief's TOPIC (bge-small on the CPU, ~2 ms), and not a
-    follow-up ("why?", "and the price?"). Without an embedder, by shared content words."""
-    topic = brief.topic()
-    if not topic:
+def _content(t: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z']+", (t or "").lower()) if w not in _STOP and len(w) > 2}
+
+
+def is_new_topic(text: str, brief: Brief, embed=None, prev: str = "") -> bool:
+    """The owner moved to another subject. v0.19.1: stricter, because treating a new subject as the same one makes the
+    talker speak from notes about something else (the 13 Dec run kept 'dinner ideas' through sleep tips and the
+    Sydney Opera House). Same subject only when the words start like a follow-up ("why?", "is it cheaper?"), are close
+    to the brief's TOPIC or the owner's previous words (bge-small >= SAME_SIM), or share a content word with them."""
+    refs = [x for x in (brief.topic(), prev) if x]
+    if not refs:
         return True
     words = re.findall(r"[a-z']+", text.lower())
-    if len(words) < 4 or _FOLLOW.search(text):
+    if len(words) < 4 or _FOLLOW.search(text) or _REF_END.search(text):
         return False
     if embed is not None:
         try:
-            v = embed([text, topic])
-            # bge-small, 13 Dec 2026: same-subject follow-ups 0.48-0.88, new subjects 0.36-0.41 (12 pairs)
-            return float(v[0] @ v[1]) < 0.45
+            v = embed([text] + refs)
+            if max(float(v[0] @ v[i]) for i in range(1, len(refs) + 1)) >= SAME_SIM:
+                return False
         except Exception:
             pass
-    stop = {"the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "is", "are", "what", "how", "can", "you",
-            "me", "my", "i", "it", "do", "does", "about", "with", "should", "would", "could", "tell", "now"}
-    a = {w for w in words if w not in stop and len(w) > 2}
-    b = {w for w in re.findall(r"[a-z']+", topic.lower()) if w not in stop and len(w) > 2}
-    return bool(a) and not (a & b)
+    mine = _content(text)
+    return bool(mine) and not any(mine & _content(r) for r in refs)
 
 
-def analyst_input(brief: Brief, turns: list[tuple[str, str]]) -> str:
+def analyst_input(brief: Brief, turns: list[tuple[str, str]], max_chars: int = MAX_HISTORY_CHARS) -> str:
     """turns: (role, text) oldest first. The newest turns are kept in full, up to MAX_HISTORY_CHARS."""
     out, n = [], 0
     for role, text in reversed(turns):
@@ -138,7 +155,7 @@ def analyst_input(brief: Brief, turns: list[tuple[str, str]]) -> str:
         if not t:
             continue
         line = f"{'User' if role == 'user' else 'Assistant'}: {t[:1200]}"
-        if n + len(line) > MAX_HISTORY_CHARS:
+        if n + len(line) > max_chars:
             break
         out.append(line)
         n += len(line)
@@ -212,7 +229,8 @@ def local_steps(lm, tok, brief: Brief, turns, turn_no: int, name: str, quiet, al
         if not alive():
             return
         yield
-    msgs = [{"role": "user", "content": ANALYST_SYSTEM.format(name=name) + "\n\n" + analyst_input(brief, turns)}]
+    # v0.19.1: a shorter view of the talk (2,400 characters) so a refresh fits the pause between turns on the Mac.
+    msgs = [{"role": "user", "content": ANALYST_SYSTEM.format(name=name) + "\n\n" + analyst_input(brief, turns, 2400)}]
     try:
         toks = list(tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=True, enable_thinking=False))
     except TypeError:
